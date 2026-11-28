@@ -41,6 +41,7 @@ The dashboard currently exposes the following read-only routes:
 - `/traces`: server-side filtered/paginated turn traces
 - `/traces/{turn_id}`: correlated stored turn + event/usage/exchange timeline
 - `/analytics`: model/search routing and API usage analytics
+- `/usage`: daily and per-user API usage
 - `/conversations`: bounded raw-turn inspection with server-side filters
 - `/memory`: structured-memory list/filter view
 - `/memory/{id}`: memory provenance/source-turn detail
@@ -314,6 +315,39 @@ than runtime zero/false values.
 
 Rows without a valid `at` timestamp cannot be assigned to a specific epoch and are excluded from
 epoch-scoped views. They remain visible when `all` retained telemetry is selected.
+
+## Daily usage dashboard
+
+`/usage` groups logical API request rows from the retained `usage.jsonl` and its rotating
+backups by local calendar date in the configured dashboard timezone. Presets include today.
+Custom ranges are inclusive and limited to 366 days. The URL retains the period, filters
+and user ranking sort. User selections can be combined.
+
+- One recorded logical request counts once, including errors and timeouts. Retries inside
+  that request count with their parent; separately logged calls such as tool continuations
+  count separately. This is a count of logical requests, not provider HTTP attempts. Routing
+  events and Discord exchange totals contribute no requests or tokens.
+- New calls have an opaque request ID. Legacy OpenRouter calls with a generation ID are
+  deduplicated by generation ID. Other legacy records can only be deduplicated if their
+  JSON rows are identical. Token totals sum known fields, including recorded partial usage
+  on errors, and retain Gemini interaction deltas when supplied by the writer.
+- Returned model identifiers appear when recorded. Requested names carry a
+  `(requested)` label when the provider's actual model is unavailable. This includes much
+  of the legacy Gemini history and Decision calls. A Gemini generateContent response
+  contributes its returned model version when provided.
+- Linked turns count distinct trace IDs among matching requests. A turn can appear in
+  multiple model or purpose groups. The dashboard resolves user/server/channel using
+  exact trace matches in retained successful, failed and archived DB rows. Existing
+  scope-only telemetry can identify DM or server even without a DB match. System tasks,
+  older unlinked calls and pruned or privacy-limited turns can appear as Unknown / system.
+- Days with no request log entries show missing coverage. An observed day with no matching
+  requests displays zero recorded matches. The observed date range and token row counts
+  are evidence of availability, since gaps, retention and partial days limit completeness.
+
+The dashboard reads the operational database through its existing read-only connection
+and turn-ID indexes. Request rows are normalized into an in-memory SQLite table per page
+load for filtering and aggregation. There is no persistent usage or aggregate table,
+schema migration, or historical backfill.
 
 ## Routing and usage analytics
 
