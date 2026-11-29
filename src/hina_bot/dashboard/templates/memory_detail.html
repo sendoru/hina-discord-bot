@@ -21,8 +21,13 @@
 </section>
 {% endif %}
 
-<section class="panel">
-  <dl class="metadata">
+<section class="panel memory-record">
+  <div class="panel-heading">
+    <h2>Content</h2>
+    {{ status_badge(data.item.status) }}
+  </div>
+  <div class="message" data-copy-block>{{ data.item.content }}</div>
+  <dl class="metadata compact">
     <div><dt>User</dt><dd>{% if data.item.user_name %}{{ data.item.user_name }} · {% endif %}<code>{{ data.item.user_id }}</code></dd></div>
     <div><dt>Kind</dt><dd>{{ data.item.kind }}</dd></div>
     <div><dt>Disclosure</dt><dd>{{ data.item.disclosure }}</dd></div>
@@ -33,11 +38,8 @@
     <div><dt>Origin channel</dt><dd>{{ channel_ref(data.item.origin_channel_id, data.item.channel_name) }}</dd></div>
     <div><dt>Created</dt><dd>{{ data.item.created_at | localtime }}</dd></div>
     <div><dt>Updated</dt><dd>{{ data.item.updated_at | localtime }}</dd></div>
-    <div><dt>Status</dt><dd>{{ status_badge(data.item.status) }}</dd></div>
     <div><dt>Superseded by</dt><dd>{% if data.item.superseded_by %}<a href="/memory/{{ data.item.superseded_by }}">#{{ data.item.superseded_by }}</a>{% else %}—{% endif %}</dd></div>
   </dl>
-  <h3>Content</h3>
-  <div class="message">{{ data.item.content }}</div>
 </section>
 
 {% set ann = data.annotation.row %}

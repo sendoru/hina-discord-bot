@@ -10,7 +10,7 @@
   </div>
 </section>
 
-<form class="filters filter-layout filter-layout-compact" method="get">
+<form class="filters filter-layout filter-layout-compact progress-filters" method="get">
   <fieldset class="filter-cluster filter-cluster-4">
     <legend>Match</legend>
     <div class="filter-field"><label for="filter-memory-cursors-q">Search</label><input id="filter-memory-cursors-q" name="q" value="{{ data.filters.q }}" placeholder="scope / user name"></div>
@@ -31,28 +31,24 @@
   {{ active_filter_chips(request, "/memory/cursors", data) }}
 </form>
 
-<section class="notice info">
-  초기화되지 않은 cursor는 0에서 시작합니다. 구형 DB의 personal-summary cursor 이전은 #463 이전 버전의 오프라인 hina-upgrade-legacy-db로만 할 수 있습니다.
-</section>
-
 <section class="panel flush">
   {% if data.rows %}
-  <div class="table-wrap" tabindex="0" role="region" aria-label="가로 스크롤 데이터 표">
-    <table class="wide-table cursor-table">
-      <thead>
-        <tr><th>Realm</th><th>Channel</th><th>User</th><th>Initialized</th><th>Extraction through</th><th>Latest retained</th><th>Pending</th><th>Updated</th></tr>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Memory extraction progress">
+    <table class="wide-table cursor-table responsive-table" role="table">
+      <thead role="rowgroup">
+        <tr role="row"><th scope="col" role="columnheader">Realm</th><th scope="col" role="columnheader">Channel</th><th scope="col" role="columnheader">User</th><th scope="col" role="columnheader">Initialized</th><th scope="col" role="columnheader">Extraction through</th><th scope="col" role="columnheader">Latest retained</th><th scope="col" role="columnheader">Pending</th><th scope="col" role="columnheader">Updated</th></tr>
       </thead>
-      <tbody>
+      <tbody role="rowgroup">
       {% for row in data.rows %}
-      <tr>
-        <td>{{ scope_realm(row.realm_display, row.guild_name) }}{{ scope_raw(row.scope_display) }}</td>
-        <td>{{ scope_channel(row.scope_display, row.channel_name) }}</td>
-        <td>{{ scope_user(row.user_id, row.user_name) }}</td>
-        <td>{{ "yes" if row.initialized else "no" }}</td>
-        <td class="numeric">{{ row.extraction_through_id if row.extraction_through_id is not none else "—" }}</td>
-        <td class="numeric">{{ row.latest_turn_id or "—" }}</td>
-        <td class="numeric">{{ row.pending_turns }}</td>
-        <td>{{ row.extraction_updated_at | localtime if row.extraction_updated_at else "—" }}</td>
+      <tr role="row">
+        <td role="cell" data-label="Realm">{{ scope_realm(row.realm_display, row.guild_name) }}{{ scope_raw(row.scope_display) }}</td>
+        <td role="cell" data-label="Channel">{{ scope_channel(row.scope_display, row.channel_name) }}</td>
+        <td role="cell" data-label="User">{{ scope_user(row.user_id, row.user_name) }}</td>
+        <td role="cell" data-label="Initialized">{{ "yes" if row.initialized else "no" }}</td>
+        <td class="numeric" role="cell" data-label="Extraction through">{{ row.extraction_through_id if row.extraction_through_id is not none else "—" }}</td>
+        <td class="numeric" role="cell" data-label="Latest retained">{{ row.latest_turn_id or "—" }}</td>
+        <td class="numeric" role="cell" data-label="Pending">{{ row.pending_turns }}</td>
+        <td role="cell" data-label="Updated">{{ row.extraction_updated_at | localtime if row.extraction_updated_at else "—" }}</td>
       </tr>
       {% endfor %}
       </tbody>
@@ -60,4 +56,7 @@
   </div>
   {% else %}<p class="empty">조건에 맞는 추출 진행 상태가 없습니다.</p>{% endif %}
 </section>
+<details class="notice info"><summary>Cursor baseline</summary>
+  초기화되지 않은 cursor는 0에서 시작합니다. 구형 DB의 personal-summary cursor 이전은 #463 이전 버전의 오프라인 hina-upgrade-legacy-db로만 할 수 있습니다.
+</details>
 {% endblock %}

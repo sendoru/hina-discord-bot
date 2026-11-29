@@ -16,7 +16,7 @@ import uvicorn
 from playwright.sync_api import sync_playwright
 from test_app import dashboard_client
 
-from hina_bot.core.db_schema import initialize_connection
+from hina_bot.core.memory_items import MEMORY_CONTENT_MAX_CHARS
 from hina_bot.core.observability import CURRENT_TURN_ID
 from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
@@ -25,7 +25,6 @@ from hina_bot.core.store import Store
 def build_fixture(root: Path):
     app = dashboard_client(root).app
     store = Store.create(str(root / "hina.sqlite3"))
-    initialize_connection(store.db, ("admin",))
     scope = Scope(None, 10, 100)
     content = "긴 한국어 본문과 식별자의 줄바꿈·모바일 탐색을 확인합니다. " * 35
     for index in range(55):
@@ -35,7 +34,7 @@ def build_fixture(root: Path):
                       name="화면 검증 사용자")
         finally:
             CURRENT_TURN_ID.reset(token)
-        store.add_memory_item(scope, content, kind="fact", disclosure="local", confidence=0.7)
+        store.add_memory_item(scope, content[:MEMORY_CONTENT_MAX_CHARS], kind="fact", disclosure="local", confidence=0.7)
     with store.db:
         store.db.execute("UPDATE memory_items SET content=? WHERE id IN (1,2)", (content,))
     store.close()
@@ -66,7 +65,7 @@ def review(base_url: str, root: Path, long_id: str, browser_path: str | None):
         "/traces/trace-ui", "/analytics", "/memory?confidence_min=2",
         "/traces?after=bad-date", "/memory?q=no-results", "/memory/999999", "/traces?page=bad",
         "/conversations?q=한국어&page=2", "/summaries", "/memory/cursors", "/state",
-        "/relationships", "/traces/" + long_id,
+        "/relationships", "/traces/" + long_id, "/usage", "/server-memory",
     ]
     screenshots = root / "screenshots"
     screenshots.mkdir()
@@ -134,8 +133,25 @@ def review(base_url: str, root: Path, long_id: str, browser_path: str | None):
             for link in page.locator("[aria-label='Trace sections'] a").all():
                 target = link.get_attribute("href")
                 assert page.locator(target).count() == 1
+            page.goto(base_url + "/traces/" + long_id)
+            page.locator(".trace-identifier > summary").click()
+            assert page.locator(".trace-identifier .message").inner_text() == long_id
+            page.goto(base_url + "/memory?origin_scope_type=dm")
+            page.locator('a[href^="/server-memory"]').click()
+            assert page.locator(".sidebar-nav a[aria-current=location]").get_attribute("href") == "/memory"
+            assert page.locator("a.back").get_attribute("href") == "/memory?origin_scope_type=dm"
             page.set_viewport_size({"width": 390, "height": 1000})
+            page.goto(base_url + "/usage?period=custom&start=2026-09-20&end=2026-09-25")
+            assert page.locator(".cards").bounding_box()["y"] < 1000
+            assert page.locator(".usage-chart-scroll").first.bounding_box()["y"] <= 1300
+            assert page.locator('[name="start"]').is_visible()
+            page.locator("#usage-period").select_option("14")
+            assert page.locator('[name="start"]').is_hidden()
+            page.locator(".usage-chart-panel a[href='#usage-daily-values']").first.click()
+            assert page.locator("#usage-daily-values").get_attribute("open") is not None
             page.goto(base_url + "/analytics")
+            page.evaluate("window.scrollTo(0, 900)")
+            assert page.locator(".sidebar").bounding_box()["y"] == 0
             scrollable = next(region for region in page.locator(".table-wrap").all()
                               if region.evaluate("el => el.scrollWidth > el.clientWidth"))
             scrollable.focus()

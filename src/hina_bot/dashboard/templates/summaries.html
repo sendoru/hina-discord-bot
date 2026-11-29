@@ -10,7 +10,7 @@
   </div>
 </section>
 
-<form class="filters filter-layout filter-layout-compact" method="get">
+<form class="filters filter-layout filter-layout-compact progress-filters" method="get">
   <fieldset class="filter-cluster filter-cluster-3">
     <legend>Match</legend>
     <div class="filter-field"><label for="filter-summaries-q">Search</label><input id="filter-summaries-q" name="q" value="{{ data.filters.q }}" placeholder="scope / name / summary text"></div>
@@ -28,20 +28,20 @@
 
 <section class="panel">
   {% if data.shared %}
-  <div class="table-wrap" tabindex="0" role="region" aria-label="가로 스크롤 데이터 표">
-    <table class="wide-table summary-table">
-      <thead><tr><th>Realm</th><th>Channel</th><th>User</th><th>Through</th><th>Latest retained call</th><th>Pending calls</th></tr></thead>
-      <tbody>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Shared summaries progress">
+    <table class="wide-table summary-table responsive-table" role="table">
+      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Realm</th><th scope="col" role="columnheader">Channel</th><th scope="col" role="columnheader">User</th><th scope="col" role="columnheader">Through</th><th scope="col" role="columnheader">Latest retained call</th><th scope="col" role="columnheader">Pending calls</th></tr></thead>
+      <tbody role="rowgroup">
       {% for row in data.shared %}
-      <tr>
-        <td>{{ scope_realm(row.realm_display, row.guild_name) }}{{ scope_raw(row.scope_display) }}</td>
-        <td>{{ scope_channel(row.scope_display, row.channel_name) }}</td>
-        <td>{{ scope_user(row.user_id, row.user_name) }}</td>
-        <td class="numeric">{{ row.through_id }}</td>
-        <td class="numeric">{{ row.latest_call_id or "—" }}</td>
-        <td class="numeric">{{ row.pending_calls }}</td>
+      <tr role="row">
+        <td role="cell" data-label="Realm">{{ scope_realm(row.realm_display, row.guild_name) }}{{ scope_raw(row.scope_display) }}</td>
+        <td role="cell" data-label="Channel">{{ scope_channel(row.scope_display, row.channel_name) }}</td>
+        <td role="cell" data-label="User">{{ scope_user(row.user_id, row.user_name) }}</td>
+        <td class="numeric" role="cell" data-label="Through">{{ row.through_id }}</td>
+        <td class="numeric" role="cell" data-label="Latest retained call">{{ row.latest_call_id or "—" }}</td>
+        <td class="numeric" role="cell" data-label="Pending calls">{{ row.pending_calls }}</td>
       </tr>
-      <tr class="content-row"><td colspan="6"><details><summary>Summary text</summary><div class="message">{{ row.text }}</div></details></td></tr>
+      <tr class="content-row" role="row"><td colspan="6" role="cell"><details><summary>Summary text</summary><div class="message" data-copy-block="">{{ row.text }}</div></details></td></tr>
       {% endfor %}
       </tbody>
     </table>

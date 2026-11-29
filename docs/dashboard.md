@@ -42,9 +42,10 @@ The dashboard currently exposes the following read-only routes:
 - `/traces/{turn_id}`: correlated stored turn + event/usage/exchange timeline
 - `/analytics`: model/search routing and API usage analytics
 - `/usage`: daily and per-user API usage
-- `/conversations`: bounded raw-turn inspection with server-side filters
+- `/conversations` and `/conversations/{id}/context`: bounded raw-turn inspection and nearby turns
 - `/memory`: structured-memory list/filter view
 - `/memory/{id}`: memory provenance/source-turn detail
+- `/server-memory`: server shared memories, evidence, and review status
 - `/relationships`: target-scope FULL/raw relationships + effective relationship profile
 - `/state`: effective memory/chat-log inheritance and manual notes
 - `/summaries`: retained shared/public summary status
@@ -138,9 +139,10 @@ runtime commands so they cannot silently reintroduce overrides on startup. The l
 restores the **running process's startup values**, not edits to dotenv files made since startup;
 restart to load those edits.
 
-The page shows persisted DB overrides and whether a key currently falls back to startup configuration.
-It intentionally does not reconstruct the bot process's startup fallback value inside the dashboard
-process; a separate read-only effective-config surface can add that later.
+The editor shows the persisted DB override, its source, and the startup value captured by the
+bot when a snapshot is available. Startup values without a snapshot are marked unavailable.
+Settings can be searched in either access mode. On narrower screens, each setting places its
+value and editor on a full-width row. Override maintenance contains the bulk reset action.
 
 ## Turn correlation
 
@@ -281,19 +283,12 @@ selected result. This is a read-only inspection helper and does not expand runti
 The dashboard uses the same server-rendered HTML on desktop and mobile. No separate mobile app or
 JavaScript navigation layer is required.
 
-On narrow screens:
-
-- the sticky section navigation becomes a horizontally scrollable touch row,
-- metric cards collapse from six columns to two and then one,
-- filter controls collapse from wrapped desktop controls to a two-column and then one-column form,
-- metadata and comparison grids collapse to one column where needed,
-- wide data tables scroll inside their own table container instead of widening the whole page,
-- message/provenance content wraps while code/JSON remains locally scrollable,
-- controls use mobile-friendly touch heights and the page respects safe-area insets.
-
-The dashboard remains intended for administrative inspection rather than dense mobile editing, so
-large analytical tables keep their column structure and use local horizontal scrolling instead of
-hiding fields.
+At 1000px and below the grouped sidebar becomes a native disclosure showing the current section.
+The header includes the access mode and display timezone. Metric groups use two columns on phones.
+Traces, Memory, and Reconciliation use compact result cards at phone widths. Shared summaries and
+Cursors reflow table rows into labeled fields. Dense analytical tables retain local horizontal
+scrolling. Conversation results keep their full Input and Reply in a disclosure, with search
+matches or previews in the list. All raw IDs and values remain available.
 
 ## Observability epochs
 
@@ -321,7 +316,10 @@ epoch-scoped views. They remain visible when `all` retained telemetry is selecte
 `/usage` groups logical API request rows from the retained `usage.jsonl` and its rotating
 backups by local calendar date in the configured dashboard timezone. Presets include today.
 Custom ranges are inclusive and limited to 366 days. The URL retains the period, filters
-and user ranking sort. User selections can be combined.
+and user ranking sort. User selections can be combined in the request filters. Custom date
+fields are shown when the custom period is selected. The usage summary includes coverage and
+unattributed requests. Daily charts use a denser layout for longer periods and link to the exact
+daily values, including zero and unobserved values.
 
 - One recorded logical request counts once, including errors and timeouts. Retries inside
   that request count with their parent; separately logged calls such as tool continuations
@@ -653,7 +651,7 @@ HTML 상세의 404와 잘못된 페이지·식별자의 422는 공통 오류 화
 
 표시 용어: 메뉴·필드명은 기존 영문을 유지하며 설명·빈 결과·입력 오류는 한국어로
 제공합니다. `—`는 미관측·미보존·해당 없음, `Unknown`은 상태 판단 불가입니다. 작은 보조
-텍스트는 최소 12px로 조정하고 낮은 대비의 보조 색을 밝힙니다. 넓은 CSS 재정리는 포함하지 않습니다.
+텍스트는 최소 12px를 사용하고 입력·정보·위험 상태에 공통 색상을 적용합니다.
 
 Trace 상세의 Summary·Stored turn·Context·Timeline 이동 링크는 해당 구간이 있을 때
 표시합니다. 600px 이하에서는 Traces·Memory·Reconciliation을 카드로 보여주며 시간·상태·

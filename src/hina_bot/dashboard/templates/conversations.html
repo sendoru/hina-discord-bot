@@ -20,7 +20,7 @@
       <button type="submit">Search</button>
     </div>
   </div>
-  <details class="advanced-filters" {% if data.filters.scope or data.filters.realm or data.filters.user_id or data.filters.after or data.filters.before %}open{% endif %}>
+  <details class="advanced-filters"{% if data.filter_errors %} open{% endif %}>
     <summary>Advanced filters</summary>
     <div class="filter-row grouped-filter-row">
       <fieldset class="filter-cluster filter-cluster-3">
@@ -89,19 +89,25 @@
       {% endfor %}
     </div>
     {% endif %}
-    <h3>Input</h3>
-    <div class="message" data-copy-block>{{ row.content }}</div>
-    <h3>{% if row.record_type == "failed" %}Fallback reply{% else %}Reply{% endif %}</h3>
-    {% if row.reply %}
-    <div class="message assistant" data-copy-block>{{ row.reply }}</div>
-    {% elif row.record_type == "failed" %}
-    <div class="message assistant muted">No reply was delivered.</div>
-    {% else %}
-    <div class="message assistant"></div>
-    {% endif %}
-    {% if row.memory_context %}
-    <details><summary>memory_context</summary><pre>{{ row.memory_context }}</pre></details>
-    {% endif %}
+    <details class="turn-content"{% if loop.first and not row.search_matches and row.content|length < 160 %} open{% endif %}>
+      <summary>
+        <strong>Input / {{ "Fallback reply" if row.record_type == "failed" else "Reply" }}</strong>
+        {% if not row.search_matches %}<span class="turn-content-preview">{{ row.content | truncate(130, true, "…") }}</span>{% endif %}
+      </summary>
+      <h3>Input</h3>
+      <div class="message" data-copy-block>{{ row.content }}</div>
+      <h3>{% if row.record_type == "failed" %}Fallback reply{% else %}Reply{% endif %}</h3>
+      {% if row.reply %}
+      <div class="message assistant" data-copy-block>{{ row.reply }}</div>
+      {% elif row.record_type == "failed" %}
+      <div class="message assistant muted">No reply was delivered.</div>
+      {% else %}
+      <div class="message assistant"></div>
+      {% endif %}
+      {% if row.memory_context %}
+      <details><summary>memory_context</summary><pre>{{ row.memory_context }}</pre></details>
+      {% endif %}
+    </details>
   </article>
   {% endfor %}
 {% else %}

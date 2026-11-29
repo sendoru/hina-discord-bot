@@ -70,9 +70,18 @@
   const clearQueuedParamAndReload = () => {
     const url = new URL(window.location.href);
     url.searchParams.delete("queued");
+    if (notice.hasAttribute("data-command-result")) {
+      const refresh = document.createElement("a");
+      refresh.href = url.toString();
+      refresh.textContent = "목록 새로고침";
+      notice.textContent = "관리 작업 #" + commandId + " 완료. ";
+      notice.append(refresh);
+      return;
+    }
     window.location.replace(url.toString());
   };
   const failNotice = (message) => {
+    notice.classList.remove("info");
     notice.classList.add("warning");
     notice.textContent = message;
   };

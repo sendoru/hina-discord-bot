@@ -13,6 +13,8 @@
 </section>
 
 {% if data.filter_errors %}<p class="notice warning" role="alert">입력 오류로 조회하지 않았습니다. 표시된 필드를 수정해 다시 적용하세요.</p>{% endif %}
+<details class="filter-disclosure"{% if data.filter_errors %} open{% endif %}>
+<summary>Analytics filters</summary>
 <form class="filters filter-layout" method="get">
   <fieldset class="filter-cluster filter-cluster-4">
     <legend>Match</legend>
@@ -38,16 +40,17 @@
       {% endfor %}
     </div>
   </div>
-  {{ active_filter_chips(request, "/analytics", data) }}
 </form>
+</details>
+{{ active_filter_chips(request, "/analytics", data) }}
 
 <nav class="section-nav" aria-label="Analytics sections">
   <a href="#analytics-summary">Summary</a>
+  <a href="#pdf-transport">PDF</a>
   <a href="#runtime-performance">Performance</a>
   <a href="#model-routing">Routing</a>
   <a href="#web-search-routing">Search</a>
-  <a href="#usage-breakdown">Usage</a>
-  <a href="#pdf-transport">PDF</a>
+  <a href="#usage-breakdown">Usage breakdown</a>
 </nav>
 
 {{ epoch_notice(data) }}

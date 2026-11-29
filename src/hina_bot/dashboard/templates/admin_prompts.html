@@ -20,7 +20,7 @@
 </section>
 {% endif %}
 {% if data.queued %}
-<section class="notice" data-admin-command-watch="{{ data.queued }}">
+<section class="notice info" role="status" data-admin-command-watch="{{ data.queued }}">
   Admin command <strong>#{{ data.queued }}</strong>를 적용 중입니다…
 </section>
 {% endif %}
@@ -33,10 +33,11 @@
     </div>
   </div>
 
+  <details class="admin-disclosure">
+    <summary>Add instruction{% if not dashboard_write_enabled %} · read-only{% endif %}</summary>
   <form method="post" action="/admin/prompts/instruction" class="panel prompt-editor-card prompt-add-card">
     {{ command_fields() }}
     <input type="hidden" name="action" value="add">
-    <h3>Add instruction</h3>
     <div class="prompt-form-grid prompt-instruction-grid">
       <label class="prompt-field">ID
         <input name="id" type="text" maxlength="64" placeholder="example.instruction" {% if not dashboard_write_enabled %}disabled{% endif %}>
@@ -49,6 +50,7 @@
       <button type="submit" {% if not dashboard_write_enabled %}disabled{% endif %}>Add instruction</button>
     </div>
   </form>
+  </details>
 
   {% if data.instructions %}
   {% for row in data.instructions %}
@@ -93,10 +95,11 @@
     </div>
   </div>
 
+  <details class="admin-disclosure">
+    <summary>Add knowledge{% if not dashboard_write_enabled %} · read-only{% endif %}</summary>
   <form method="post" action="/admin/prompts/knowledge" class="panel prompt-editor-card prompt-add-card">
     {{ command_fields() }}
     <input type="hidden" name="action" value="add">
-    <h3>Add knowledge</h3>
     <div class="prompt-form-grid">
       <label class="prompt-field">Kind
         <select name="kind" {% if not dashboard_write_enabled %}disabled{% endif %}>
@@ -129,6 +132,7 @@
       <button type="submit" {% if not dashboard_write_enabled %}disabled{% endif %}>Add knowledge</button>
     </div>
   </form>
+  </details>
 
   {% if data.knowledge %}
   {% for row in data.knowledge %}

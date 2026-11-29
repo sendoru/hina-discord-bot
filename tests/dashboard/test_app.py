@@ -591,18 +591,22 @@ def test_dashboard_read_only_pages_render(tmp_path):
     assert "dashboard server note" in state.text
     assert '<code class="scope-raw-key">guild:1:user:100</code>' in state.text
     assert "dashboard user note" in state.text
+    assert 'for="user-note"' in state.text and 'id="user-note"' in state.text
+    assert 'for="server-note"' in state.text and 'id="server-note"' in state.text
     assert "read_only" in state.text
     assert "direct" in state.text
     assert 'class="wide-table"' not in state.text
     assert "shared dashboard summary" in summaries.text
     assert '<code class="scope-id" data-copy-text="100">100</code>' in summaries.text
     assert "Dashboard User" in summaries.text
-    assert "<th>Realm</th><th>Channel</th><th>User</th>" in summaries.text
+    for label in ("Realm", "Channel", "User"):
+        assert f'<th scope="col" role="columnheader">{label}</th>' in summaries.text
     assert "Raw scope" not in summaries.text
     assert "Memory Extraction Cursors" in cursors.text
     assert '<code class="scope-id" data-copy-text="100">100</code>' in cursors.text
     assert "Dashboard User" in cursors.text
-    assert "<th>Realm</th><th>Channel</th><th>User</th>" in cursors.text
+    for label in ("Realm", "Channel", "User"):
+        assert f'<th scope="col" role="columnheader">{label}</th>' in cursors.text
     assert "Raw scope" not in cursors.text
     assert "dashboard memory updated" in reconciliation.text
     assert "Dashboard User" in reconciliation.text
@@ -627,7 +631,6 @@ def test_dashboard_read_only_pages_render(tmp_path):
     assert "@media (max-width: 720px)" in static.text
     assert ".advanced-filters > summary {\n    display: list-item;" in static.text
     assert "@media (max-width: 480px)" in static.text
-    assert "Some mobile browsers expose an effective CSS viewport wider than 720px" in static.text
     assert "white-space: nowrap" in static.text
     assert "overscroll-behavior-x: contain" in static.text
     assert ".app-shell" in static.text

@@ -7,7 +7,13 @@
 <section class="page-heading">
   <div>
     <a class="back" href="{{ back_url(request, '/traces') }}">← Traces</a>
-    <h1>Trace <code data-copy-text="{{ data.turn_id }}">{{ data.turn_id }}</code></h1>
+    <h1>Trace{% if data.turn_id | length <= 36 %} <code data-copy-text="{{ data.turn_id }}">{{ data.turn_id }}</code>{% endif %}</h1>
+    {% if data.turn_id | length > 36 %}
+    <details class="identifier-disclosure trace-identifier">
+      <summary><code>{{ data.turn_id[:16] }}…{{ data.turn_id[-8:] }}</code> <span>전체 ID</span></summary>
+      <div class="message" data-copy-block>{{ data.turn_id }}</div>
+    </details>
+    {% endif %}
   </div>
 </section>
 

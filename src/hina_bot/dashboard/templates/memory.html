@@ -10,7 +10,7 @@
 <section class="page-heading" data-memory-heading>
   <div>
     <h1>Structured Memory</h1>
-    <a href="/server-memory">서버 공유 기억 관리</a>
+    <a href="{{ detail_url('/server-memory', request, '/memory') }}">서버 공유 기억 관리</a>
     <p>현재 조건에 맞는 메모리 {{ data.page.total }}개입니다.</p>
   </div>
   <div class="window">
@@ -33,7 +33,7 @@
       <button type="submit">Search</button>
     </div>
   </div>
-  <details class="advanced-filters" {% if data.filters.user_id or data.filters.origin_scope_type or data.filters.origin_realm or data.filters.origin_channel_id or data.filters.kind or data.filters.disclosure or data.filters.status or data.filters.relationship or data.filters.annotation or data.filters.confidence_min or data.filters.confidence_max or data.filters.created_after or data.filters.created_before or data.filters.updated_after or data.filters.updated_before %}open{% endif %}>
+  <details class="advanced-filters"{% if data.filter_errors %} open{% endif %}>
     <summary>Advanced filters</summary>
     <div class="filter-row grouped-filter-row">
       <fieldset class="filter-cluster filter-cluster-1">

@@ -10,42 +10,60 @@
   <div><h1>Usage</h1><p>보존된 API 요청 기준 · {{ dashboard_timezone }}</p></div>
 </section>
 
-{% if error %}<p class="notice warning" role="alert">{{ error }}</p>{% endif %}
-<form class="filters filter-layout" method="get" action="/usage">
+{% if error %}<p id="usage-date-error" class="notice warning" role="alert">{{ error }}</p>{% endif %}
+<form class="filters usage-filters" method="get" action="/usage">
   <input type="hidden" name="sort" value="{{ sort }}">
-  <fieldset class="filter-cluster filter-cluster-4">
-    <legend>기간</legend>
-    <div class="filter-field"><label for="usage-period">Period</label>
-      <select id="usage-period" name="period">
+  <div class="usage-period">
+    <div class="filter-field"><label for="usage-period">기간</label>
+      <select id="usage-period" name="period" aria-describedby="usage-period-help">
         {% for days in periods %}<option value="{{ days }}" {% if period == days %}selected{% endif %}>최근 {{ days }}일</option>{% endfor %}
         <option value="custom" {% if period == "custom" or error %}selected{% endif %}>직접 지정</option>
       </select>
     </div>
-    <label class="time-field">시작일<input type="date" name="start" value="{{ start or first or '' }}"></label>
-    <label class="time-field">종료일<input type="date" name="end" value="{{ end or last or '' }}"></label>
-  </fieldset>
-  {% if data %}
-  <fieldset class="filter-cluster filter-cluster-4">
-    <legend>요청 필터</legend>
-    {% for dimension, title in dimensions.items() %}
-    <div class="filter-field"><label for="usage-{{ dimension }}">{{ title }}{% if dimension == "user_id" %} (복수 선택 가능){% endif %}</label>
-      <select id="usage-{{ dimension }}" name="{{ dimension }}" {% if dimension == "user_id" %}multiple size="4"{% endif %}>
-        <option value="" {% if not filters[dimension] %}selected{% endif %}>전체</option>
-        {% for choice in data.options[dimension] %}
-        <option value="{{ choice }}" {% if choice in filters[dimension] %}selected{% endif %}>{{ label(dimension, choice) }}</option>
-        {% endfor %}
-      </select>
+    <div class="usage-custom-dates" data-usage-custom-dates>
+      <label class="time-field">시작일<input type="date" name="start" value="{{ start or first or '' }}"{% if error %} aria-invalid="true" aria-describedby="usage-date-error usage-period-help"{% endif %}></label>
+      <label class="time-field">종료일<input type="date" name="end" value="{{ end or last or '' }}"{% if error %} aria-invalid="true" aria-describedby="usage-date-error usage-period-help"{% endif %}></label>
     </div>
+    <div class="filter-actions">
+      <button type="submit">적용</button><a class="button secondary" href="/usage">초기화</a>
+    </div>
+  </div>
+  <p id="usage-period-help" class="muted usage-period-help">날짜 입력은 ‘직접 지정’에 적용됩니다. 프리셋은 {{ dashboard_timezone }} 기준입니다.</p>
+  {% if data %}
+  {% set selected_dimensions = filters.values() | select | list | length %}
+  <details class="usage-request-filters">
+    <summary>요청 필터{% if selected_dimensions %} · {{ selected_dimensions }}개 적용{% endif %}</summary>
+    <fieldset class="filter-cluster filter-cluster-4">
+      <legend class="sr-only">요청 필터</legend>
+      {% for dimension, title in dimensions.items() %}
+      <div class="filter-field"><label for="usage-{{ dimension }}">{{ title }}{% if dimension == "user_id" %} (복수 선택 가능){% endif %}</label>
+        <select id="usage-{{ dimension }}" name="{{ dimension }}"{% if dimension == "user_id" %} multiple size="4"{% endif %}>
+          <option value="" {% if not filters[dimension] %}selected{% endif %}>전체</option>
+          {% for choice in data.options[dimension] %}
+          <option value="{{ choice }}" {% if choice in filters[dimension] %}selected{% endif %}>{{ label(dimension, choice) }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endfor %}
+    </fieldset>
+    <button type="submit">필터 적용</button>
+  </details>
+  {% if selected_dimensions %}
+  <div class="active-filter-bar" aria-label="Applied filters">
+    {% for dimension, title in dimensions.items() if filters[dimension] %}
+    <a class="filter-chip" href="{{ request.url.remove_query_params(dimension) }}" aria-label="{{ title }} 필터 해제">
+      <span>{{ title }}</span>
+      <strong>{% for value in filters[dimension] %}{{ label(dimension, value) }}{% if not loop.last %} · {% endif %}{% endfor %}</strong>
+      <span aria-hidden="true">×</span>
+    </a>
     {% endfor %}
-  </fieldset>
+  </div>
+  {% endif %}
   {% else %}
     {% for dimension, values in filters.items() %}
       {% for value in values %}<input type="hidden" name="{{ dimension }}" value="{{ value }}">{% endfor %}
     {% endfor %}
   {% endif %}
-  <div class="filter-footer"><div class="filter-actions">
-    <button type="submit">적용</button><a class="button secondary" href="/usage">초기화</a>
-  </div></div>
 </form>
 
 {% if data %}
@@ -60,49 +78,69 @@
     </article>
   {% endfor %}
 </section>
-<section class="notice">
-  <strong>{{ first }} ~ {{ last }} · API 요청 로그 관측 {{ data.observed_days }} / {{ data.day_count }}일</strong>
-  {% if data.coverage.first %}<p>선택 기간 내 첫·마지막 요청 기록 {{ data.coverage.first | localtime }} ~ {{ data.coverage.last | localtime }}</p>{% endif %}
-  <p>요청은 성공·실패·타임아웃을 포함하는 논리 호출 단위입니다. 호출 내부 재시도는 같은 요청으로 집계합니다.
-    Linked turns는 필터와 일치하는 요청의 고유 턴 ID 수입니다. 사용자 미귀속 요청은 {{ number(data.totals.unattributed if data.observed_days else none) }}건입니다.</p>
-  <p>보존 로그에 없는 날짜·토큰은 —로 표시합니다. 0은 로그가 있는 날짜에 필터와 일치하는 요청이 없거나 토큰 값이 0으로 기록된 경우입니다.
-    토큰 합계는 수집된 값의 합이며 누락되거나 회전된 로그가 있을 수 있습니다. 모델명에 (requested)가 붙으면 실제 응답 모델 미수집입니다.</p>
+<section class="usage-coverage">
+  <div class="usage-coverage-head">
+    <strong>{{ first }} ~ {{ last }} · API 요청 로그 관측 {{ data.observed_days }} / {{ data.day_count }}일</strong>
+    <span>미귀속 {{ number(data.totals.unattributed if data.observed_days else none) }}건</span>
+  </div>
+  <details>
+    <summary>집계 기준과 보존 범위</summary>
+    {% if data.coverage.first %}<p>선택 기간 내 첫·마지막 요청 기록 {{ data.coverage.first | localtime }} ~ {{ data.coverage.last | localtime }}</p>{% endif %}
+    <p>요청은 성공·실패·타임아웃을 포함하는 논리 호출 단위입니다. 호출 내부 재시도는 같은 요청으로 집계합니다.
+      Linked turns는 필터와 일치하는 요청의 고유 턴 ID 수입니다.</p>
+    <p>보존 로그에 없는 날짜·토큰은 —로 표시합니다. 0은 로그가 있는 날짜에 필터와 일치하는 요청이 없거나 토큰 값이 0으로 기록된 경우입니다.
+      토큰 합계는 수집된 값의 합이며 누락되거나 회전된 로그가 있을 수 있습니다. 모델명에 (requested)가 붙으면 실제 응답 모델 미수집입니다.</p>
+  </details>
 </section>
 
+<div class="usage-charts">
+
 {% for title, keys in charts %}
-<section class="panel">
-  <h2>{{ title }}</h2>
+<section class="panel usage-chart-panel">
+  <div class="panel-heading">
+    <h2>{{ title }}</h2>
+    <a href="#usage-daily-values">일별 수치</a>
+  </div>
   <div class="usage-chart-legend">
     {% for key in keys %}<span class="usage-series {{ key }}">{{ metrics[key] }}</span>{% endfor %}
+    <span class="muted">— 미관측</span>
   </div>
   {% set scale = namespace(max=0) %}
   {% for day in data.daily %}{% for key in keys %}{% if day[key] is not none and day[key] > scale.max %}{% set scale.max = day[key] %}{% endif %}{% endfor %}{% endfor %}
-  <p class="muted">차트 상단 {{ number(scale.max) }}</p>
+  <p class="usage-chart-scale">상단 {{ number(scale.max) }}</p>
   <div class="usage-chart-scroll" tabindex="0" role="region" aria-label="{{ title }}">
-    <div class="usage-chart">
-    {% for day in data.daily %}
-      <div class="usage-chart-day" title="{{ day.day }}{% for key in keys %} · {{ metrics[key] }} {{ number(day[key]) }}{% endfor %}">
-        <div class="usage-chart-bars" aria-hidden="true">
-          {% for key in keys %}
-            {% if day[key] is none %}<span class="usage-missing">—</span>
-            {% else %}<span class="usage-bar {{ key }}" style="height: {{ (100 * day[key] / ([scale.max, 1] | max)) | round(3) }}%"></span>{% endif %}
-          {% endfor %}
-        </div>
-        <time datetime="{{ day.day }}">{{ day.day[5:] }}</time>
+    <div class="usage-plot{% if data.day_count > 31 %} usage-plot-long{% endif %}" style="--usage-days: {{ data.day_count }}">
+      <div class="usage-chart">
+        {% for day in data.daily %}
+          <div class="usage-chart-day" title="{{ day.day }}{% for key in keys %} · {{ metrics[key] }} {{ number(day[key]) }}{% endfor %}">
+            <div class="usage-chart-bars" aria-hidden="true">
+              {% for key in keys %}
+                {% if day[key] is none %}<span class="usage-missing">—</span>
+                {% else %}<span class="usage-bar {{ key }}{% if day[key] == 0 %} usage-zero{% endif %}" style="height: {{ (100 * day[key] / ([scale.max, 1] | max)) | round(3) }}%"></span>{% endif %}
+              {% endfor %}
+            </div>
+          </div>
+        {% endfor %}
       </div>
-    {% endfor %}
+      <div class="usage-chart-dates" aria-hidden="true">
+        <time datetime="{{ first }}">{{ first }}</time>
+        {% if data.day_count > 6 %}<time class="usage-mid-date" datetime="{{ data.daily[data.day_count // 2].day }}">{{ data.daily[data.day_count // 2].day }}</time>{% endif %}
+        {% if first != last %}<time datetime="{{ last }}">{{ last }}</time>{% endif %}
+      </div>
     </div>
   </div>
+  {% if not data.observed_days %}<p class="muted">선택 기간에 보존된 요청 기록이 없습니다.</p>{% endif %}
 </section>
 {% endfor %}
+</div>
 
-<details class="panel">
+<details class="panel usage-daily-values section-anchor" id="usage-daily-values">
   <summary>일별 수치</summary>
-  <div class="table-wrap"><table>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="일별 API 요청 및 토큰 수치"><table>
     <thead><tr><th scope="col">Date</th><th scope="col">API requests</th><th scope="col">Input tokens</th><th scope="col">Output tokens</th></tr></thead>
-    <tbody>{% for day in data.daily %}<tr><th scope="row">{{ day.day }}</th><td>{{ number(day.calls) }}</td>
-      <td>{{ number(day.input_tokens) }}{% if day.calls %} <small>({{ day.input_known }}/{{ day.calls }})</small>{% endif %}</td>
-      <td>{{ number(day.output_tokens) }}{% if day.calls %} <small>({{ day.output_known }}/{{ day.calls }})</small>{% endif %}</td>
+    <tbody>{% for day in data.daily %}<tr><th scope="row">{{ day.day }}</th><td class="numeric">{{ number(day.calls) }}</td>
+      <td class="numeric">{{ number(day.input_tokens) }}{% if day.calls %} <small>({{ day.input_known }}/{{ day.calls }})</small>{% endif %}</td>
+      <td class="numeric">{{ number(day.output_tokens) }}{% if day.calls %} <small>({{ day.output_known }}/{{ day.calls }})</small>{% endif %}</td>
     </tr>{% endfor %}</tbody>
   </table></div>
 </details>
@@ -110,7 +148,7 @@
 {% for dimension, heading in (("user_id", "사용자별 순위"), ("model", "모델별 사용량"), ("operation", "호출 목적별 사용량")) %}
 <section class="panel" id="usage-{{ dimension }}-breakdown">
   <h2>{{ heading }}</h2>
-  <div class="table-wrap"><table>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="{{ heading }}"><table>
     <thead><tr><th scope="col">{{ dimensions[dimension] }}</th>
     {% for key, title in metrics.items() %}
       <th scope="col" {% if dimension == "user_id" and sort == key %}aria-sort="descending"{% endif %}>
@@ -122,7 +160,7 @@
     <tbody>
     {% for row in data.groups[dimension] %}
       <tr><th scope="row"><a href="{{ request.url.include_query_params(**{dimension: row.key}) }}">{{ label(dimension, row.key) }}</a></th>
-      {% for key in metrics %}<td>{{ number(none if key == "turns" and row.unlinked_calls == row.calls else row[key]) }}
+      {% for key in metrics %}<td class="numeric">{{ number(none if key == "turns" and row.unlinked_calls == row.calls else row[key]) }}
         {% if key in ("input_tokens", "output_tokens") %}<small>({{ row.input_known if key == "input_tokens" else row.output_known }}/{{ row.calls }})</small>{% endif %}
       </td>{% endfor %}</tr>
     {% else %}<tr><td colspan="5">조건에 맞는 요청 기록이 없습니다.</td></tr>{% endfor %}
