@@ -174,20 +174,23 @@ async def search_web(query: str, api_key: str) -> dict:
     if not api_key:
         raise LocalToolError("search_not_configured")
     try:
-        async with asyncio.timeout(TIMEOUT):
-            async with aiohttp.ClientSession(trust_env=False, cookie_jar=aiohttp.DummyCookieJar(),
-                                             auto_decompress=False) as session:
-                async with session.get(
-                    BRAVE_URL, params={"q": query.strip(), "count": 5},
-                    headers={"X-Subscription-Token": api_key, "Accept": "application/json",
-                             "Accept-Encoding": "identity"},
-                    allow_redirects=False,
-                ) as response:
-                    if response.status != 200:
-                        raise LocalToolError("search_http_error")
-                    if response.headers.get("Content-Encoding", "identity").lower() != "identity":
-                        raise LocalToolError("unsupported_encoding")
-                    payload = json.loads(await _read_bounded(response))
+        async with (
+            asyncio.timeout(TIMEOUT),
+            aiohttp.ClientSession(
+                trust_env=False, cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=False,
+            ) as session,
+            session.get(
+                BRAVE_URL, params={"q": query.strip(), "count": 5},
+                headers={"X-Subscription-Token": api_key, "Accept": "application/json",
+                         "Accept-Encoding": "identity"},
+                allow_redirects=False,
+            ) as response,
+        ):
+            if response.status != 200:
+                raise LocalToolError("search_http_error")
+            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                raise LocalToolError("unsupported_encoding")
+            payload = json.loads(await _read_bounded(response))
     except (aiohttp.ClientError, OSError, TimeoutError, ValueError) as exc:
         raise LocalToolError("search_failed") from exc
     if not isinstance(payload, dict) or not isinstance(payload.get("web", {}), dict):
