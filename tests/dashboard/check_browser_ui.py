@@ -52,6 +52,20 @@ def build_fixture(root: Path):
             {"at": timestamp, "turn_id": long_id, "operation": "answer", "total_tokens": 20},
         ],
     }
+    for turn_id, model in (
+        ("trace-wrap-compact", "synthetic-3.8-flash"),
+        ("trace-wrap-long", "synthetic-model-" + "longidentifier" * 14),
+    ):
+        streams["events.jsonl"].extend([
+            {"at": timestamp, "turn_id": turn_id, "event": "turn.reply_delivered",
+             "elapsed_ms": 10741},
+            {"at": timestamp, "turn_id": turn_id, "event": "turn.completed",
+             "status": "completed", "scope": "guild", "elapsed_ms": 10744, "memory_failures": 1},
+        ])
+        streams["usage.jsonl"].append(
+            {"at": timestamp, "turn_id": turn_id, "operation": "answer",
+             "model": model, "model_tier": "fixed", "total_tokens": 11165},
+        )
     for name, rows in streams.items():
         with (root / name).open("a", encoding="utf-8") as stream:
             for row in rows:
@@ -109,6 +123,22 @@ def review(base_url: str, root: Path, long_id: str, browser_path: str | None):
                     assert page.url.endswith("/traces")
                 page.close()
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            for width in (1158, 768):
+                page.set_viewport_size({"width": width, "height": 1000})
+                page.goto(base_url + "/traces?q=trace-wrap-")
+                table = page.get_by_role("table")
+                for value in ("2026-09-22 09:00:00 KST", "guild", "fixed", "11165", "10741 ms", "10744 ms"):
+                    cell = table.get_by_role("cell", name=value, exact=True).first
+                    assert cell.evaluate("""el => {
+                        const text = document.createRange();
+                        text.selectNodeContents(el);
+                        return new Set([...text.getClientRects()].map(rect => rect.y)).size === 1;
+                    }"""), (width, value)
+                assert page.locator(".brand-copy strong").evaluate("el => el.scrollWidth === el.clientWidth")
+                assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+                page.screenshot(path=str(screenshots / f"{width}-trace-wrap.png"), full_page=True)
+
+            page.set_viewport_size({"width": 1440, "height": 1000})
             page.goto(base_url + "/memory?origin_scope_type=dm&page=2")
             page.keyboard.press("Tab")
             assert page.locator(":focus").inner_text() == "본문 바로가기"

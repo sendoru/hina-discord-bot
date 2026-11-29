@@ -448,7 +448,7 @@ def test_dashboard_read_only_pages_render(tmp_path):
     assert 'class="status-badge status-warning">completed · degraded</span>' in traces.text
     assert 'class="issue-count-badge"' in traces.text
     assert "⚠ 1" in traces.text
-    assert 'class="wide-table"' in traces.text
+    assert 'class="wide-table trace-table"' in traces.text
     assert 'aria-label="Applied filters"' in traces.text
     assert analytics.status_code == 200
     assert "Routing & Usage Analytics" in analytics.text
