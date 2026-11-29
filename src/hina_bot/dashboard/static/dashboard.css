@@ -146,6 +146,42 @@ pre {
 .source { display: inline-block; min-width: 64px; font-weight: 700; }
 .source.event { color: var(--good); }
 .source.usage { color: var(--accent); }
+.usage-chart-scroll { overflow-x: auto; }
+.usage-chart {
+  display: flex;
+  gap: .375rem;
+  min-width: max-content;
+  padding: .5rem .25rem;
+}
+.usage-chart-day {
+  flex: 1;
+  min-width: 2.5rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.usage-chart-day time, .usage-missing { color: var(--muted); font-size: .75rem; }
+.usage-chart-bars {
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  gap: .2rem;
+  height: 8rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: .25rem;
+}
+.usage-bar { width: .625rem; background: var(--accent); border-radius: .15rem .15rem 0 0; }
+.usage-bar.output_tokens { background: var(--good); }
+.usage-chart-legend { display: flex; flex-wrap: wrap; gap: .75rem; }
+.usage-series::before {
+  display: inline-block;
+  width: .6rem;
+  height: .6rem;
+  margin-inline-end: .35rem;
+  border-radius: .12rem;
+  background: var(--accent);
+  content: "";
+}
+.usage-series.output_tokens::before { background: var(--good); }
 .source.exchange { color: var(--warn); }
 .conversation-head { display: flex; justify-content: space-between; gap: 16px; color: var(--muted); }
 .conversation-head div { display: flex; gap: 12px; align-items: center; }

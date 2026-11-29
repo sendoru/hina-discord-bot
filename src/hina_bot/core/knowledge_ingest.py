@@ -2,9 +2,9 @@ import json
 import re
 
 from hina_bot.ai.provider_contract import operation_options
+from hina_bot.core.runtime_config import pin_provider_route
 
 from .runtime_knowledge import KNOWLEDGE_LEVELS, RuntimeKnowledgeRegistry
-from hina_bot.core.runtime_config import pin_provider_route
 
 MAX_INGEST_CHARS = 6000
 MAX_EXTRACTED_ITEMS = 20

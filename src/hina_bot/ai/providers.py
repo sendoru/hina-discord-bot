@@ -680,6 +680,7 @@ def _gemini_generate_content_output(data: dict):
     }
     response = NS(
         status="completed" if completed else "incomplete",
+        model=_gemini_dict_field(data, "modelVersion", "model_version"),
         output_text="".join(final_text_pieces),
         output=output,
         usage=usage,
