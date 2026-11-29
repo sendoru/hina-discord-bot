@@ -310,3 +310,20 @@ async def test_web_search_can_be_disabled_in_settings(chat_llm):
         assert WEB_SEARCH_POLICY.strip() not in payload["instructions"]
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_local_web_backend_replaces_native_search(chat_llm):
+    llm, calls = chat_llm
+    llm.settings = replace(llm.settings, web_search_backend="local", brave_search_api_key="test",
+                           url_context_backend="local")
+    store = Store.create(":memory:")
+    try:
+        await llm.answer(store, Scope(None, 20, 100), "사용자", "나기사 만나본 적 있어?")
+        payload = calls[-1]
+        assert not web_tools(payload)
+        names = {tool.get("name") for tool in payload["tools"] if tool["type"] == "function"}
+        assert {"search_web", "read_url"} <= names
+        assert payload["tool_choice"] == "auto"
+    finally:
+        store.close()

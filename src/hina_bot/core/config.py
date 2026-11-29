@@ -95,6 +95,7 @@ def parse_openai_effort(value: str) -> str:
 GEMINI_THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
 GEMINI_SERVICE_TIERS = frozenset({"standard", "flex"})
 GEMINI_SEARCH_API_MODES = frozenset({"auto", "interactions", "generate_content"})
+WEB_TOOL_BACKENDS = frozenset({"auto", "native", "local", "off"})
 CODE_EXECUTION_BACKENDS = frozenset({"auto", "native", "delegated"})
 GEMINI_STORE_DOMAINS = frozenset({
     "answer", "memory", "classifier", "output_repair", "knowledge",
@@ -323,6 +324,9 @@ class Settings:
     lore_max_chars: int = 3200
     community_lore: bool = True
     chat_web_search: bool = True
+    web_search_backend: str = "native"
+    url_context_backend: str = "native"
+    brave_search_api_key: str = field(default="", repr=False)
     rag_mode: str = "full"
     runtime_timezone: str = "Asia/Seoul"
     personal_memory_cross_scope: str = "on"
@@ -566,6 +570,11 @@ class Settings:
         community_lore = os.getenv("COMMUNITY_LORE", "true").lower()
         if community_lore not in {"true", "false"}:
             raise ValueError("COMMUNITY_LORE는 true 또는 false여야 합니다.")
+        web_search_backend = os.getenv("WEB_SEARCH_BACKEND", "native").strip().lower()
+        url_context_backend = os.getenv("URL_CONTEXT_BACKEND", "native").strip().lower()
+        for variable, value in (("WEB_SEARCH_BACKEND", web_search_backend), ("URL_CONTEXT_BACKEND", url_context_backend)):
+            if value not in WEB_TOOL_BACKENDS:
+                raise ValueError(f"{variable}는 auto/native/local/off 중 하나여야 합니다.")
         chat_web_search = os.getenv("CHAT_WEB_SEARCH", "true").lower()
         if chat_web_search not in {"true", "false"}:
             raise ValueError("CHAT_WEB_SEARCH는 true 또는 false여야 합니다.")
@@ -741,6 +750,9 @@ class Settings:
             lore_max_chars=int(os.getenv("LORE_MAX_CHARS", "3200")),
             community_lore=community_lore == "true",
             chat_web_search=chat_web_search == "true",
+            web_search_backend=web_search_backend,
+            url_context_backend=url_context_backend,
+            brave_search_api_key=os.getenv("BRAVE_SEARCH_API_KEY", "").strip(),
             rag_mode=rag_mode,
             runtime_timezone=runtime_timezone,
             runtime_locale=runtime_locale,
