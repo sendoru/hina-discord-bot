@@ -6,16 +6,17 @@
   <div>
     <a class="back" href="{{ back_url(request, '/conversations') }}">← Conversations</a>
     <h1>Conversation Context</h1>
-    <p>같은 범위에서 이전 {{ data.before }}개 / 이후 {{ data.after }}개 대화를 보여줍니다.</p>
+    <p>같은 범위에서 이전 {{ data.before }}개 / 이후 {{ data.after }}개 대화를 보여줍니다. <a href="#selected-turn">선택한 대화로 이동</a></p>
   </div>
 </section>
 
 <section class="panel">
   {% for row in data.rows %}
-  <article class="context-turn {% if row.selected %}selected{% endif %}">
+  <article class="context-turn{% if row.selected %} selected section-anchor{% endif %}"{% if row.selected %} id="selected-turn"{% endif %}>
     <div class="conversation-head">
       <div class="conversation-head-primary">
         <time class="conversation-time">{{ row.created_at | localtime }}</time>
+        {% if row.selected %}<span class="status-badge status-success">Selected</span>{% endif %}
       </div>
       <div class="conversation-head-actions">
         {% if row.turn_id %}<a href="/traces/{{ row.turn_id }}">trace</a>{% endif %}

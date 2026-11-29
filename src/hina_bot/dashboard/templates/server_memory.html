@@ -1,17 +1,72 @@
 {% extends "base.html" %}
+{% from "_status_ui.html" import status_badge %}
 {% block title %}Server memory · Hina Dashboard{% endblock %}
 {% block content %}
-<h1>서버 공유 기억</h1>
-<form><label>서버 <select name="guild_id">{% for guild in guilds %}<option {% if selected == guild %}selected{% endif %}>{{ guild }}</option>{% endfor %}</select></label><button>조회</button></form>
-{% if queued %}<p data-admin-command-watch="{{ queued }}">관리 작업 #{{ queued }} 대기 중</p>{% endif %}
+<section class="page-heading">
+  <div>
+    <a class="back" href="{{ back_url(request, '/memory') }}">← Memory</a>
+    <h1>서버 공유 기억</h1>
+    <p>서버별 기억과 근거 메시지, 검토 상태를 확인합니다.</p>
+  </div>
+</section>
+
+<form class="filters filter-layout filter-layout-compact server-memory-filter">
+  <input type="hidden" name="return_to" value="{{ back_url(request, '/memory') }}">
+  <div class="filter-field">
+    <label for="server-memory-guild">서버</label>
+    <select name="guild_id" id="server-memory-guild">
+      {% for guild in guilds %}
+      <option value="{{ guild }}" {% if selected == guild %}selected{% endif %}>{{ guild }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button type="submit">조회</button>
+</form>
+
+{% if queued %}
+<p class="notice info" role="status" data-admin-command-watch="{{ queued }}" data-command-result>관리 작업 #{{ queued }} 대기 중</p>
+{% endif %}
 {% for item in rows %}
-<article><h2>#{{ item.id }} · {{ item.status }}</h2><p>{{ item.content }}</p>
-{% if item.relation %}<p>{{ item.relation }} · #{{ item.relation_target }}</p>{% endif %}
-<p>{{ item.space_key }} · {{ item.trust }} · {{ item.usage_mode }}</p><blockquote>{{ item.evidence }}</blockquote>
-<ul>{% for source in item.sources %}<li>{{ source.author_user_id }} · {{ source.role }} · 채널 {{ source.source_channel_id }} · 메시지 {{ source.message_id }}</li>{% endfor %}</ul>
-{% if admin_writes_enabled %}<form method="post" action="/server-memory/{{ selected }}/{{ item.id }}">
-<input type="hidden" name="_csrf" value="{{ admin_csrf_token }}"><input type="hidden" name="_request_id" value="{{ admin_form_nonce() }}">
-<label><input type="checkbox" required name="confirm" value="yes">선택한 작업을 확인했어요</label>
-{% if item.status == "pending" %}<button name="operation" value="approve">검토 승인</button>{% endif %}<button name="operation" value="retract">철회</button><button name="operation" value="delete">영구 삭제</button></form>{% endif %}</article>
-{% else %}<p>저장된 서버 공유 기억이 없어요.</p>{% endfor %}
+<article class="panel server-memory-record">
+  <div class="panel-heading">
+    <h2>Memory #{{ item.id }}</h2>
+    {{ status_badge(item.status) }}
+  </div>
+  <div class="message" data-copy-block>{{ item.content }}</div>
+  <dl class="metadata compact">
+    <div><dt>Space</dt><dd><code data-copy-text="{{ item.space_key }}">{{ item.space_key }}</code></dd></div>
+    <div><dt>Trust</dt><dd>{{ item.trust }}</dd></div>
+    <div><dt>Usage mode</dt><dd>{{ item.usage_mode }}</dd></div>
+    {% if item.relation %}<div><dt>Relation / target</dt><dd>{{ item.relation }} · #{{ item.relation_target }}</dd></div>{% endif %}
+  </dl>
+  <details class="turn-content">
+    <summary>근거와 출처 · {{ item.sources|length }}건</summary>
+    <blockquote class="message" data-copy-block>{{ item.evidence }}</blockquote>
+    <ul class="server-memory-sources">
+      {% for source in item.sources %}
+      <li>User <code data-copy-text="{{ source.author_user_id }}">{{ source.author_user_id }}</code> · {{ source.role }}
+        · 채널 <code data-copy-text="{{ source.source_channel_id }}">{{ source.source_channel_id }}</code>
+        · 메시지 <code data-copy-text="{{ source.message_id }}">{{ source.message_id }}</code></li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% if admin_writes_enabled %}
+  <details class="admin-disclosure server-memory-actions">
+    <summary>관리 작업</summary>
+    <form method="post" action="/server-memory/{{ selected }}/{{ item.id }}">
+      <input type="hidden" name="_csrf" value="{{ admin_csrf_token }}">
+      <input type="hidden" name="_request_id" value="{{ admin_form_nonce() }}">
+      <label class="confirm-check"><input type="checkbox" required name="confirm" value="yes"> Memory #{{ item.id }}에 아래 작업을 적용합니다.</label>
+      <div class="filter-actions">
+        {% if item.status == "pending" %}<button name="operation" value="approve">검토 승인</button>{% endif %}
+        <button class="secondary" name="operation" value="retract">철회</button>
+        <button class="danger" name="operation" value="delete">영구 삭제</button>
+      </div>
+    </form>
+  </details>
+  {% endif %}
+</article>
+{% else %}
+<section class="panel"><p class="empty">저장된 서버 공유 기억이 없어요.</p></section>
+{% endfor %}
 {% endblock %}

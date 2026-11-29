@@ -6,14 +6,29 @@
   <title>{% block title %}Hina Dashboard{% endblock %}</title>
   <link rel="icon" type="image/webp" href="{{ static_asset('hina-dashboard-icon.webp') }}">
   <link rel="stylesheet" href="{{ static_asset('dashboard.css') }}">
+  <script defer src="{{ static_asset('mobile-nav.js') }}"></script>
   <script defer src="{{ static_asset('scope-picker.js') }}"></script>
   <script defer src="{{ static_asset('clipboard.js') }}"></script>
+  {% if request.url.path == '/usage' %}<script defer src="{{ static_asset('usage.js') }}"></script>{% endif %}
   {% if request.url.path.startswith('/admin/runtime') %}<script defer src="{{ static_asset('runtime-config.js') }}"></script><script defer src="{{ static_asset('runtime-config-async.js') }}"></script>{% endif %}
   {% if request.url.path.startswith('/admin/prompts') %}<script defer src="{{ static_asset('prompt-state.js') }}"></script>{% endif %}
   {% if request.url.path == "/memory" %}<script defer src="{{ static_asset('memory-bulk.js') }}"></script>{% endif %}
-  {% if request.url.path == '/memory' or (request.url.path.startswith('/memory/') and request.url.path != '/memory/cursors') %}<script defer src="{{ static_asset('memory-editor.js') }}"></script>{% endif %}
+  {% if request.url.path in ('/memory', '/server-memory') or (request.url.path.startswith('/memory/') and request.url.path != '/memory/cursors') %}<script defer src="{{ static_asset('memory-editor.js') }}"></script>{% endif %}
 </head>
 <body>
+  {% set section_path, section_label = current_section(request.url.path) %}
+  {% macro section_links(mobile=false) %}
+    {% set prefix = "mobile-" if mobile else "" %}
+    {% for group, links in dashboard_sections %}
+      {% if group %}<div class="{{ prefix }}nav-group"><span class="{{ prefix }}nav-group-label">{{ group }}</span>{% endif %}
+      {% for href, label in links %}
+        <a class="{{ prefix }}nav-link{% if href == '/' and not mobile %} nav-home{% endif %}{% if section_path == href %} active{% endif %}"
+           {% if section_path == href %}aria-current="{{ 'page' if href == request.url.path else 'location' }}"{% endif %}
+           href="{{ href }}">{{ label }}</a>
+      {% endfor %}
+      {% if group %}</div>{% endif %}
+    {% endfor %}
+  {% endmacro %}
   <a class="skip-link" href="#main-content">본문 바로가기</a>
   <div class="app-shell">
     <aside class="sidebar">
@@ -25,94 +40,22 @@
             <small>Dashboard</small>
           </span>
         </a>
-        <span class="badge">{{ "admin-write" if dashboard_write_enabled else "read-only" }}</span>
+        <span class="mobile-timezone" title="Display timezone">{{ dashboard_timezone }}</span>
+        <span class="badge mode-badge{% if dashboard_write_enabled %} mode-write{% endif %}">{{ "admin-write" if dashboard_write_enabled else "read-only" }}</span>
       </div>
 
       <nav class="sidebar-nav" aria-label="Dashboard sections">
-        <a class="nav-link nav-home {% if request.url.path == '/' %}active{% endif %}" {% if request.url.path == '/' %}aria-current="page"{% endif %} href="/">
-          <span>Overview</span>
-        </a>
-
-        <div class="nav-group">
-          <span class="nav-group-label">Observability</span>
-          <a class="nav-link {% if request.url.path.startswith('/traces') %}active{% endif %}" {% if request.url.path.startswith('/traces') %}aria-current="page"{% endif %} href="/traces">Traces</a>
-          <a class="nav-link {% if request.url.path == '/analytics' %}active{% endif %}" {% if request.url.path == '/analytics' %}aria-current="page"{% endif %} href="/analytics">Analytics</a>
-          <a class="nav-link {% if request.url.path == '/usage' %}active{% endif %}" {% if request.url.path == '/usage' %}aria-current="page"{% endif %} href="/usage">Usage</a>
-        </div>
-
-        <div class="nav-group">
-          <span class="nav-group-label">Context</span>
-          <a class="nav-link {% if request.url.path.startswith('/conversations') %}active{% endif %}" {% if request.url.path.startswith('/conversations') %}aria-current="page"{% endif %} href="/conversations">Conversations</a>
-          <a class="nav-link {% if request.url.path.startswith('/memory') and not request.url.path.startswith('/memory/cursors') %}active{% endif %}" {% if request.url.path.startswith('/memory') and not request.url.path.startswith('/memory/cursors') %}aria-current="page"{% endif %} href="/memory">Memory</a>
-          <a class="nav-link {% if request.url.path == '/relationships' %}active{% endif %}" {% if request.url.path == '/relationships' %}aria-current="page"{% endif %} href="/relationships">Relationships</a>
-          <a class="nav-link {% if request.url.path == '/state' %}active{% endif %}" {% if request.url.path == '/state' %}aria-current="page"{% endif %} href="/state">Memory &amp; Context</a>
-        </div>
-
-        <div class="nav-group">
-          <span class="nav-group-label">Admin</span>
-          <a class="nav-link {% if request.url.path.startswith('/admin/runtime') %}active{% endif %}" {% if request.url.path.startswith('/admin/runtime') %}aria-current="page"{% endif %} href="/admin/runtime">Runtime Config</a>
-          <a class="nav-link {% if request.url.path.startswith('/admin/prompts') %}active{% endif %}" {% if request.url.path.startswith('/admin/prompts') %}aria-current="page"{% endif %} href="/admin/prompts">Prompt State</a>
-        </div>
-
-        <div class="nav-group">
-          <span class="nav-group-label">Memory ops</span>
-          <a class="nav-link {% if request.url.path == '/summaries' %}active{% endif %}" {% if request.url.path == '/summaries' %}aria-current="page"{% endif %} href="/summaries">Shared summaries</a>
-          <a class="nav-link {% if request.url.path == '/memory/cursors' %}active{% endif %}" {% if request.url.path == '/memory/cursors' %}aria-current="page"{% endif %} href="/memory/cursors">Cursors</a>
-          <a class="nav-link {% if request.url.path.startswith('/reconciliation') %}active{% endif %}" {% if request.url.path.startswith('/reconciliation') %}aria-current="page"{% endif %} href="/reconciliation">Reconciliation</a>
-        </div>
+        {{ section_links() }}
       </nav>
 
       <details class="mobile-nav">
         <summary>
           <span class="mobile-nav-label">Navigate</span>
-          <strong class="mobile-nav-current">
-            {% if request.url.path == '/' %}Overview
-            {% elif request.url.path.startswith('/traces') %}Traces
-            {% elif request.url.path == '/analytics' %}Analytics
-            {% elif request.url.path == '/usage' %}Usage
-            {% elif request.url.path.startswith('/conversations') %}Conversations
-            {% elif request.url.path == '/memory/cursors' %}Cursors
-            {% elif request.url.path.startswith('/memory') %}Memory
-            {% elif request.url.path == '/relationships' %}Relationships
-            {% elif request.url.path == '/state' %}Memory &amp; Context
-            {% elif request.url.path.startswith('/admin/runtime') %}Runtime Config
-            {% elif request.url.path.startswith('/admin/prompts') %}Prompt State
-            {% elif request.url.path == '/summaries' %}Shared summaries
-            {% elif request.url.path.startswith('/reconciliation') %}Reconciliation
-            {% else %}Dashboard{% endif %}
-          </strong>
+          <strong class="mobile-nav-current">{{ section_label }}</strong>
           <span class="mobile-nav-chevron" aria-hidden="true">⌄</span>
         </summary>
         <nav class="mobile-nav-panel" aria-label="Mobile dashboard sections">
-          <a class="mobile-nav-link {% if request.url.path == '/' %}active{% endif %}" {% if request.url.path == '/' %}aria-current="page"{% endif %} href="/">Overview</a>
-
-          <div class="mobile-nav-group">
-            <span class="mobile-nav-group-label">Observability</span>
-            <a class="mobile-nav-link {% if request.url.path.startswith('/traces') %}active{% endif %}" {% if request.url.path.startswith('/traces') %}aria-current="page"{% endif %} href="/traces">Traces</a>
-            <a class="mobile-nav-link {% if request.url.path == '/analytics' %}active{% endif %}" {% if request.url.path == '/analytics' %}aria-current="page"{% endif %} href="/analytics">Analytics</a>
-            <a class="mobile-nav-link {% if request.url.path == '/usage' %}active{% endif %}" {% if request.url.path == '/usage' %}aria-current="page"{% endif %} href="/usage">Usage</a>
-          </div>
-
-          <div class="mobile-nav-group">
-            <span class="mobile-nav-group-label">Context</span>
-            <a class="mobile-nav-link {% if request.url.path.startswith('/conversations') %}active{% endif %}" {% if request.url.path.startswith('/conversations') %}aria-current="page"{% endif %} href="/conversations">Conversations</a>
-            <a class="mobile-nav-link {% if request.url.path.startswith('/memory') and not request.url.path.startswith('/memory/cursors') %}active{% endif %}" {% if request.url.path.startswith('/memory') and not request.url.path.startswith('/memory/cursors') %}aria-current="page"{% endif %} href="/memory">Memory</a>
-            <a class="mobile-nav-link {% if request.url.path == '/relationships' %}active{% endif %}" {% if request.url.path == '/relationships' %}aria-current="page"{% endif %} href="/relationships">Relationships</a>
-            <a class="mobile-nav-link {% if request.url.path == '/state' %}active{% endif %}" {% if request.url.path == '/state' %}aria-current="page"{% endif %} href="/state">Memory &amp; Context</a>
-          </div>
-
-          <div class="mobile-nav-group">
-            <span class="mobile-nav-group-label">Admin</span>
-            <a class="mobile-nav-link {% if request.url.path.startswith('/admin/runtime') %}active{% endif %}" {% if request.url.path.startswith('/admin/runtime') %}aria-current="page"{% endif %} href="/admin/runtime">Runtime Config</a>
-            <a class="mobile-nav-link {% if request.url.path.startswith('/admin/prompts') %}active{% endif %}" {% if request.url.path.startswith('/admin/prompts') %}aria-current="page"{% endif %} href="/admin/prompts">Prompt State</a>
-          </div>
-
-          <div class="mobile-nav-group">
-            <span class="mobile-nav-group-label">Memory ops</span>
-            <a class="mobile-nav-link {% if request.url.path == '/summaries' %}active{% endif %}" {% if request.url.path == '/summaries' %}aria-current="page"{% endif %} href="/summaries">Shared summaries</a>
-            <a class="mobile-nav-link {% if request.url.path == '/memory/cursors' %}active{% endif %}" {% if request.url.path == '/memory/cursors' %}aria-current="page"{% endif %} href="/memory/cursors">Cursors</a>
-            <a class="mobile-nav-link {% if request.url.path.startswith('/reconciliation') %}active{% endif %}" {% if request.url.path.startswith('/reconciliation') %}aria-current="page"{% endif %} href="/reconciliation">Reconciliation</a>
-          </div>
+          {{ section_links(mobile=true) }}
         </nav>
       </details>
 
@@ -124,8 +67,8 @@
 
     <div class="workspace">
       <main id="main-content" class="container" tabindex="-1">
-        <p class="value-legend">—: 값 미관측·미보존 또는 해당 없음 · Unknown: 상태를 판단할 수 없음</p>
         {% block content %}{% endblock %}
+        <footer class="value-legend">—: 값 미관측·미보존 또는 해당 없음 · Unknown: 상태를 판단할 수 없음</footer>
       </main>
     </div>
   </div>

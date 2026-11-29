@@ -28,40 +28,6 @@
   </div>
 </section>
 
-<section class="panel">
-  <div class="panel-heading">
-    <div>
-      <h2>Recent state admin actions</h2>
-      <p class="muted">완료된 action은 제출 payload를 보존하지 않습니다.</p>
-    </div>
-  </div>
-  {% if data.admin_actions %}
-  <div class="table-wrap" tabindex="0" role="region" aria-label="state admin audit">
-    <table>
-      <thead><tr><th>ID</th><th>Action</th><th>Target</th><th>Status</th><th>Result / error</th><th>Created</th></tr></thead>
-      <tbody>
-      {% for action in data.admin_actions %}
-      <tr>
-        <td>#{{ action.id }}</td>
-        <td><code>{{ action.action }}</code></td>
-        <td><code>{{ action.target }}</code></td>
-        <td>{{ status_badge(action.status) }}</td>
-        <td>
-          {% if action.error_type %}<strong>{{ action.error_type }}</strong><br><small>{{ action.error_message }}</small>
-          {% elif action.result_json and action.result_json != "{}" %}<code>{{ action.result_json }}</code>
-          {% else %}—{% endif %}
-        </td>
-        <td>{{ action.created_at | localtime }}</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}
-  <p class="muted">아직 state admin action이 없습니다.</p>
-  {% endif %}
-</section>
-
 <section class="state-query-panel" aria-label="State lookup controls">
   {% if data.filter_errors %}<p class="notice warning" role="alert">입력 오류로 조회하지 않았습니다. 표시된 필드를 수정해 다시 적용하세요.</p>{% endif %}
 <form class="state-control-section state-scope-form" method="get" aria-labelledby="state-scope-title">
@@ -118,27 +84,6 @@
     </div>
   </form>
 
-  <form class="state-control-section state-note-form" method="get" aria-labelledby="state-note-title">
-    <input type="hidden" name="target_scope_type" value="{{ data.filters.target_scope_type }}">
-    <input type="hidden" name="target_guild_id" value="{{ data.filters.target_guild_id }}">
-    <input type="hidden" name="target_channel_id" value="{{ data.filters.target_channel_id }}">
-    <input type="hidden" name="target_dm_channel_id" value="{{ data.filters.target_dm_channel_id }}">
-    <input type="hidden" name="target_user_id" value="{{ data.filters.target_user_id }}">
-    <header class="state-control-heading">
-      <div>
-        <h2 id="state-note-title">Search manual notes</h2>
-        <p>범위, 보존된 사용자 이름·ID, 메모 내용으로 검색합니다.</p>
-      </div>
-    </header>
-    <div class="search-primary state-note-search">
-      <label for="state-note-search">Search query</label>
-      <div class="search-primary-row">
-        <input id="state-note-search" class="search-input" type="search" name="q" value="{{ data.filters.q }}" placeholder="scope / user / note content" enterkeyhint="search">
-        <button type="submit">Search notes</button>
-        {% if data.filters.q %}<a class="button secondary" href="{{ request.url.remove_query_params('q') }}">Clear</a>{% endif %}
-      </div>
-    </div>
-  </form>
 </section>
 
 {% if data.target_error %}
@@ -237,7 +182,7 @@
   <p class="notice warning">Write mode is disabled. <code>DASHBOARD_ENABLE_WRITES=true</code>가 필요합니다.</p>
   {% endif %}
   {% if data.queued %}
-  <p class="notice">Admin command <strong>#{{ data.queued }}</strong>를 queue에 넣었습니다.</p>
+  <p class="notice info" role="status">Admin command <strong>#{{ data.queued }}</strong>를 queue에 넣었습니다.</p>
   {% endif %}
 
   <div class="grid-2">
@@ -291,8 +236,8 @@
     <form method="post" action="/state/admin" class="panel">
       {{ admin_scope_fields() }}
       <input type="hidden" name="target" value="user">
-      <h3>User note</h3>
-      <textarea name="text" rows="5" maxlength="1500" {% if not dashboard_write_enabled %}disabled{% endif %}>{{ data.effective.notes.user }}</textarea>
+      <h3><label for="user-note">User note</label></h3>
+      <textarea id="user-note" name="text" rows="5" maxlength="1500" {% if not dashboard_write_enabled %}disabled{% endif %}>{{ data.effective.notes.user }}</textarea>
       <div class="scope-target-actions">
         <button type="submit" name="action" value="note.set" {% if not dashboard_write_enabled %}disabled{% endif %}>Save user note</button>
         <button type="submit" name="action" value="note.clear" class="secondary" {% if not dashboard_write_enabled %}disabled{% endif %}>Clear</button>
@@ -303,8 +248,8 @@
     <form method="post" action="/state/admin" class="panel">
       {{ admin_scope_fields() }}
       <input type="hidden" name="target" value="server">
-      <h3>Server note</h3>
-      <textarea name="text" rows="5" maxlength="1500" {% if not dashboard_write_enabled %}disabled{% endif %}>{{ data.effective.notes.server }}</textarea>
+      <h3><label for="server-note">Server note</label></h3>
+      <textarea id="server-note" name="text" rows="5" maxlength="1500" {% if not dashboard_write_enabled %}disabled{% endif %}>{{ data.effective.notes.server }}</textarea>
       <div class="scope-target-actions">
         <button type="submit" name="action" value="note.set" {% if not dashboard_write_enabled %}disabled{% endif %}>Save server note</button>
         <button type="submit" name="action" value="note.clear" class="secondary" {% if not dashboard_write_enabled %}disabled{% endif %}>Clear</button>
@@ -408,6 +353,30 @@
   {% endif %}
 </section>
 
+<section class="state-query-panel" aria-label="Manual note search">
+  <form class="state-control-section state-note-form" method="get" aria-labelledby="state-note-title">
+    <input type="hidden" name="target_scope_type" value="{{ data.filters.target_scope_type }}">
+    <input type="hidden" name="target_guild_id" value="{{ data.filters.target_guild_id }}">
+    <input type="hidden" name="target_channel_id" value="{{ data.filters.target_channel_id }}">
+    <input type="hidden" name="target_dm_channel_id" value="{{ data.filters.target_dm_channel_id }}">
+    <input type="hidden" name="target_user_id" value="{{ data.filters.target_user_id }}">
+    <header class="state-control-heading">
+      <div>
+        <h2 id="state-note-title">Search manual notes</h2>
+        <p>범위, 보존된 사용자 이름·ID, 메모 내용으로 검색합니다.</p>
+      </div>
+    </header>
+    <div class="search-primary state-note-search">
+      <label for="state-note-search">Search query</label>
+      <div class="search-primary-row">
+        <input id="state-note-search" class="search-input" type="search" name="q" value="{{ data.filters.q }}" placeholder="scope / user / note content" enterkeyhint="search">
+        <button type="submit">Search notes</button>
+        {% if data.filters.q %}<a class="button secondary" href="{{ request.url.remove_query_params('q') }}">Clear</a>{% endif %}
+      </div>
+    </div>
+  </form>
+</section>
+
 <section class="panel">
   <div class="panel-heading">
     <div>
@@ -440,4 +409,33 @@
   <p class="muted">조건에 맞는 수동 메모가 없습니다.</p>
   {% endif %}
 </section>
+<details class="panel state-audit">
+  <summary>Recent state admin actions{% if data.admin_actions %} · {{ data.admin_actions|length }}{% endif %}</summary>
+  <p class="muted">완료된 action은 제출 payload를 보존하지 않습니다.</p>
+  {% if data.admin_actions %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="state admin audit">
+    <table>
+      <thead><tr><th>ID</th><th>Action</th><th>Target</th><th>Status</th><th>Result / error</th><th>Created</th></tr></thead>
+      <tbody>
+      {% for action in data.admin_actions %}
+      <tr>
+        <td>#{{ action.id }}</td>
+        <td><code>{{ action.action }}</code></td>
+        <td><code>{{ action.target }}</code></td>
+        <td>{{ status_badge(action.status) }}</td>
+        <td>
+          {% if action.error_type %}<strong>{{ action.error_type }}</strong><br><small>{{ action.error_message }}</small>
+          {% elif action.result_json and action.result_json != "{}" %}<code>{{ action.result_json }}</code>
+          {% else %}—{% endif %}
+        </td>
+        <td>{{ action.created_at | localtime }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">아직 state admin action이 없습니다.</p>
+  {% endif %}
+</details>
 {% endblock %}

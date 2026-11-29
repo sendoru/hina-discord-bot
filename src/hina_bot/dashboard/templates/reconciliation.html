@@ -16,15 +16,6 @@
   </div>
 </section>
 
-<section class="cards reconciliation-stats">
-  <article class="card"><span>Proposals</span><strong>{{ data.stats.total }}</strong></article>
-  <article class="card"><span>Avg confidence</span><strong>{{ "%.3f"|format(data.stats.average_confidence) if data.stats.average_confidence is not none else "—" }}</strong></article>
-  <article class="card"><span>Exact-source retry suspects</span><strong>{{ data.stats.retry_suspects }}</strong></article>
-  <article class="card"><span>Relationship proposals</span><strong>{{ data.stats.relationship_proposals }}</strong></article>
-  <article class="card"><span>Duplicate</span><strong>{{ data.stats.relations.get("duplicate", 0) }}</strong></article>
-  <article class="card"><span>Corrects / conflicts</span><strong>{{ data.stats.relations.get("corrects", 0) }} / {{ data.stats.relations.get("conflicts", 0) }}</strong></article>
-</section>
-
 {% if data.filter_errors %}<p class="notice warning" role="alert">입력 오류로 조회하지 않았습니다. 표시된 필드를 수정해 다시 적용하세요.</p>{% endif %}
 <form class="filters search-filter" method="get">
   <div class="search-primary">
@@ -34,7 +25,7 @@
       <button type="submit">Search</button>
     </div>
   </div>
-  <details class="advanced-filters" {% if data.filters.user_id or data.filters.origin_scope_type or data.filters.origin_realm or data.filters.origin_channel_id or data.filters.relation or data.filters.kind or data.filters.retry or data.filters.confidence_min or data.filters.confidence_max or data.filters.created_after or data.filters.created_before %}open{% endif %}>
+  <details class="advanced-filters"{% if data.filter_errors %} open{% endif %}>
     <summary>Advanced filters</summary>
     <div class="filter-row grouped-filter-row">
       <fieldset class="filter-cluster filter-cluster-1">
@@ -85,6 +76,15 @@
   </div>
   {{ active_filter_chips(request, "/reconciliation", data) }}
 </form>
+
+<section class="cards reconciliation-stats">
+  <article class="card"><span>Proposals</span><strong>{{ data.stats.total }}</strong></article>
+  <article class="card"><span>Avg confidence</span><strong>{{ "%.3f"|format(data.stats.average_confidence) if data.stats.average_confidence is not none else "—" }}</strong></article>
+  <article class="card"><span>Exact-source retry suspects</span><strong>{{ data.stats.retry_suspects }}</strong></article>
+  <article class="card"><span>Relationship proposals</span><strong>{{ data.stats.relationship_proposals }}</strong></article>
+  <article class="card"><span>Duplicate</span><strong>{{ data.stats.relations.get("duplicate", 0) }}</strong></article>
+  <article class="card"><span>Corrects / conflicts</span><strong>{{ data.stats.relations.get("corrects", 0) }} / {{ data.stats.relations.get("conflicts", 0) }}</strong></article>
+</section>
 
 <section class="notice info">
   <strong>Retry suspect</strong>는 새 메모리와 대상 메모리에 비어 있지 않은 동일한 <code>source_message_ids</code> 집합이 있다는 뜻입니다. 재시도 오류의 확정이 아닌 점검용 신호입니다.

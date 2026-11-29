@@ -17,7 +17,7 @@ from hina_bot.core.db_schema import SchemaError
 from .admin_write import AdminCommandWriter
 from .config import DashboardSettings
 from .filterutils import applied_filters, remove_filter_url
-from .navigation import back_url, detail_url
+from .navigation import DASHBOARD_SECTIONS, back_url, current_section, detail_url
 from .repository import AdminRepository
 from .routes import build_routers
 from .services import (
@@ -75,6 +75,8 @@ def create_app(settings: DashboardSettings | None = None) -> FastAPI:
     templates.env.filters["filtertype"] = lambda value: filter_input_type(value, settings.timezone)
     templates.env.filters["filtertime"] = lambda value: filter_input_time(value, settings.timezone)
     templates.env.globals["static_asset"] = static_asset
+    templates.env.globals["dashboard_sections"] = DASHBOARD_SECTIONS
+    templates.env.globals["current_section"] = current_section
     templates.env.globals["back_url"] = back_url
     templates.env.globals["detail_url"] = detail_url
     templates.env.globals["applied_filters"] = applied_filters

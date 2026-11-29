@@ -67,7 +67,7 @@ def test_shared_summary_cursor_and_origin_components_preserve_stored_data(tmp_pa
     ))) as client:
         response = client.get("/summaries")
         tables = [ElementTree.fromstring(table) for table in re.findall(
-            r'<table class="wide-table summary-table">.*?</table>', response.text, re.DOTALL,
+            r'<table class="wide-table summary-table\b[^"]*"[^>]*>.*?</table>', response.text, re.DOTALL,
         )]
         assert len(tables) == 1
         table = tables[0]
@@ -84,7 +84,9 @@ def test_shared_summary_cursor_and_origin_components_preserve_stored_data(tmp_pa
         assert "Personal summaries" not in response.text
 
         cursor_response = client.get("/memory/cursors")
-        assert "<th>Realm</th><th>Channel</th><th>User</th>" in cursor_response.text
+        for label in ("Realm", "Channel", "User", "Pending"):
+            assert f'<th scope="col" role="columnheader">{label}</th>' in cursor_response.text
+        assert 'role="cell" data-label="Pending"' in cursor_response.text
         assert "Summary through" not in cursor_response.text
         assert guild.conversation not in cursor_response.text
         assert dm.conversation not in cursor_response.text

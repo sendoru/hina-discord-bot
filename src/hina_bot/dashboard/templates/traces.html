@@ -23,7 +23,7 @@
       <button type="submit">Search</button>
     </div>
   </div>
-  <details class="advanced-filters" {% if data.filters.memory_failure or data.filters.scope or data.filters.status or data.filters.tier or data.filters.model or data.filters.operation or data.filters.error or data.filters.issue or data.filters.web_search or data.filters.after or data.filters.before %}open{% endif %}>
+  <details class="advanced-filters"{% if data.filter_errors %} open{% endif %}>
     <summary>Advanced filters</summary>
     <div class="filter-row grouped-filter-row">
       <fieldset class="filter-cluster filter-cluster-3">
@@ -33,7 +33,11 @@
           <option value="guild" {% if data.filters.scope == "guild" %}selected{% endif %}>guild</option>
           <option value="dm" {% if data.filters.scope == "dm" %}selected{% endif %}>dm</option>
         </select></div>
-        <div class="filter-field"><label for="filter-traces-status">Status</label><input id="filter-traces-status" name="status" value="{{ data.filters.status }}" placeholder="status"></div>
+        <div class="filter-field">
+          <label for="filter-traces-status">Raw status</label>
+          <input id="filter-traces-status" name="status" value="{{ data.filters.status }}" aria-describedby="trace-status-help" placeholder="completed">
+          <small id="trace-status-help" class="muted"><code>degraded</code>는 표시 상태입니다.</small>
+        </div>
         <div class="filter-field"><label for="filter-traces-tier">Tier</label><input id="filter-traces-tier" name="tier" value="{{ data.filters.tier }}" placeholder="tier"></div>
       </fieldset>
       <fieldset class="filter-cluster filter-cluster-2">
@@ -75,7 +79,6 @@
     </div>
   </details>
   <div class="quick-ranges" aria-label="Observability epoch">
-    <span>Epoch:</span>
     {{ epoch_selector(data) }}
   </div>
   <div class="quick-ranges" aria-label="Quick time ranges">
@@ -93,9 +96,9 @@
   {% if data.rows %}
   {{ mobile_list(data, request, "traces") }}
   <div class="table-wrap desktop-result-list" tabindex="0" role="region" aria-label="가로 스크롤 데이터 표">
-    <table class="wide-table">
+    <table class="wide-table trace-table">
       <thead>
-        <tr><th>Time</th><th>Scope</th><th>Status</th><th>Tier</th><th>Models</th><th>Tokens</th><th>Reply latency</th><th>Turn total</th><th>Search</th><th>Stored</th></tr>
+        <tr><th>Time</th><th>Scope</th><th>Status</th><th>Tier</th><th class="trace-models">Models</th><th>Tokens</th><th>Reply latency</th><th>Turn total</th><th>Search</th><th>Stored</th></tr>
       </thead>
       <tbody>
       {% for row in data.rows %}
@@ -104,7 +107,7 @@
           <td>{{ row.scope or "—" }}</td>
           <td><span class="trace-status">{{ status_badge(row.status, row.degraded, row.issue_count) }}</span></td>
           <td>{{ row.model_tier or "—" }}</td>
-          <td>{{ row.models | join(", ") or "—" }}</td>
+          <td class="trace-models">{{ row.models | join(", ") or "—" }}</td>
           <td class="numeric">{{ row.total_tokens if row.total_tokens is not none else "—" }}</td>
           <td class="numeric">{{ row.reply_latency_ms ~ " ms" if row.reply_latency_ms is not none else "—" }}</td>
           <td class="numeric">{{ row.turn_latency_ms ~ " ms" if row.turn_latency_ms is not none else "—" }}</td>

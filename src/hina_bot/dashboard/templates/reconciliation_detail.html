@@ -26,13 +26,15 @@
   <article class="card"><span>Extraction traces found</span><strong>{{ data.extraction_traces|length }}</strong></article>
 </section>
 
-<div class="compare-grid">
+<div class="compare-grid proposal-comparison">
   {% for label, item, side in [("Target / old", data.target_item, "target"), ("New", data.new_item, "new")] %}
   <section class="panel compare-card {{ side }}">
     <div class="panel-heading">
       <h2>{{ label }}</h2>
       <a href="/memory/{{ item.id }}">Memory #{{ item.id }}</a>
     </div>
+    <h3>Content</h3>
+    <div class="message" data-copy-block>{{ item.content }}</div>
     <dl class="metadata compact">
       <div><dt>Kind</dt><dd>{{ item.kind }}</dd></div>
       <div><dt>Disclosure</dt><dd>{{ item.disclosure }}</dd></div>
@@ -41,12 +43,10 @@
       <div><dt>Captured</dt><dd>{{ "public" if item.origin_public_at_capture else "private" }}</dd></div>
       <div><dt>Created / updated</dt><dd>{{ item.created_at | localtime }}<br>{{ item.updated_at | localtime }}</dd></div>
     </dl>
-    <h3>Content</h3>
-    <div class="message">{{ item.content }}</div>
     <h3>Source message IDs</h3>
     {% if item.source_message_ids_decoded %}
       <div class="chips">
-      {% for source_id in item.source_message_ids_decoded %}<code class="chip">{{ source_id }}</code>{% endfor %}
+      {% for source_id in item.source_message_ids_decoded %}<code class="chip" data-copy-text="{{ source_id }}">{{ source_id }}</code>{% endfor %}
       </div>
     {% else %}<p class="muted">None</p>{% endif %}
     {% if item.relationship_evidence_decoded %}
