@@ -14,6 +14,14 @@ from pathlib import Path
 
 from dotenv.parser import parse_stream
 
+from hina_bot.core.config import (
+    LEGACY_OPENROUTER_EFFORT_KEYS,
+    load_openrouter_request_options,
+    migrate_legacy_env_values,
+    migrate_openrouter_provider_json,
+    migrate_openrouter_reasoning,
+)
+
 _ASSIGNMENT = re.compile(
     r"^(?P<indent>[ \t]*)(?P<comment>#[ \t]*)?"
     r"(?P<key>[A-Z][A-Z0-9_]*)=(?P<value>[^\r\n]*)(?P<newline>\r?\n|$)"
@@ -179,3 +187,34 @@ def backup_env(path: Path) -> Path:
         shutil.copyfileobj(src, dst)
     os.chmod(backup, 0o600)
     return backup
+
+
+def migrate_dotenv_values(
+    values: dict[str, str], *, migrate_openrouter: bool = True,
+) -> dict[str, str]:
+    """Normalize legacy values for offline tooling without changing source JSON files."""
+    result = migrate_legacy_env_values(values)
+    inline = result.pop("OPENROUTER_PROVIDER_PREFERENCES", "")
+    file_name = result.pop("OPENROUTER_PROVIDER_PREFERENCES_FILE", "").strip()
+    legacy = {key: result.pop(key.upper()) for key in LEGACY_OPENROUTER_EFFORT_KEYS if key.upper() in result}
+    new_keys = {"OPENROUTER_REQUEST_OPTIONS", "OPENROUTER_REQUEST_OPTIONS_FILE"}
+    if not migrate_openrouter:
+        return result
+    if not new_keys.intersection(result):
+        if file_name:
+            try:
+                inline = Path(file_name).read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                raise ValueError("Unable to read legacy OPENROUTER_PROVIDER_PREFERENCES_FILE") from None
+        if file_name or inline.strip():
+            result["OPENROUTER_REQUEST_OPTIONS"] = migrate_openrouter_provider_json(inline)
+    if legacy:
+        options = load_openrouter_request_options(
+            result.get("OPENROUTER_REQUEST_OPTIONS_FILE", "").strip(),
+            result.get("OPENROUTER_REQUEST_OPTIONS", "{}"),
+        )
+        migrated = migrate_openrouter_reasoning(options, legacy, source="dotenv")
+        if migrated != options:
+            result["OPENROUTER_REQUEST_OPTIONS"] = json.dumps(migrated, ensure_ascii=False, separators=(",", ":"))
+            result["OPENROUTER_REQUEST_OPTIONS_FILE"] = ""
+    return result

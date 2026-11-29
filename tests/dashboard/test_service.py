@@ -463,6 +463,8 @@ def test_individual_trace_latency_uses_observed_stages_and_active_api_calls(tmp_
                 "operation": "model_route_classify",
                 "model": "classifier-model",
                 "elapsed_ms": 150,
+                "provider": "openrouter",
+                "openrouter_request_options": {"temperature": 0.8, "redacted_options": 1},
             },
             {
                 "turn_id": "trace-1",
@@ -522,6 +524,9 @@ def test_individual_trace_latency_uses_observed_stages_and_active_api_calls(tmp_
         "answer",
         "model_route_classify",
     ]
+    assert latency["generation"]["calls"][1]["openrouter_request_options"] == {
+        "temperature": 0.8, "redacted_options": 1,
+    }
 
 
 def test_individual_trace_latency_keeps_unobserved_values_unknown():

@@ -15,3 +15,4 @@ evals/results/
 *.db*
 
 /config/openrouter_provider_preferences.json
+/config/openrouter_request_options.json

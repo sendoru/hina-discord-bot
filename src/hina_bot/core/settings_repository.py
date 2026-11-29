@@ -6,6 +6,11 @@ callers must not wrap unrelated settings writes in a memory extraction batch.
 
 import sqlite3
 
+from .config import (
+    LEGACY_OPENROUTER_EFFORT_KEYS,
+    migrate_openrouter_provider_json,
+    migrate_openrouter_reasoning_rows,
+)
 from .scope_overrides import CHATLOG_CAPTURE_NOTE_PREFIX
 
 
@@ -127,6 +132,52 @@ class SettingsRepository:
                     f"UPDATE {table} SET value=? WHERE key='rag_mode' AND trim(value) IN (?, ?)",
                     ('"full"', '"v1"', '"decision_shadow"'),
                 )
+
+    def migrate_openrouter_request_options(self, *, baseline: dict | None = None) -> None:
+        """Upgrade persisted provider-only values once, keeping new rows and timestamps."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            for table in ("runtime_config", "runtime_config_startup"):
+                legacy = self.db.execute(
+                    f"SELECT value FROM {table} WHERE key='openrouter_provider_preferences'"
+                ).fetchone()
+                if legacy is not None and self.db.execute(
+                    f"SELECT 1 FROM {table} WHERE key='openrouter_request_options'"
+                ).fetchone() is None:
+                    self.db.execute(
+                        f"UPDATE {table} SET key='openrouter_request_options',value=? "
+                        "WHERE key='openrouter_provider_preferences'",
+                        (migrate_openrouter_provider_json(legacy[0]),),
+                    )
+                self.db.execute(f"DELETE FROM {table} WHERE key='openrouter_provider_preferences'")
+            tables = ("runtime_config_startup", "runtime_config")
+            rows = [
+                dict(self.db.execute(f"SELECT key,value FROM {table}").fetchall())
+                for table in tables
+            ]
+            previous = [row.copy() for row in rows]
+            migrate_openrouter_reasoning_rows(*rows, baseline=baseline)
+            for table, timestamp, before, after in zip(
+                tables, ("captured_at", "updated_at"), previous, rows, strict=True,
+            ):
+                for key in LEGACY_OPENROUTER_EFFORT_KEYS:
+                    if key in before:
+                        self.db.execute(f"DELETE FROM {table} WHERE key=?", (key,))
+                key = "openrouter_request_options"
+                if key in after and before.get(key) != after[key]:
+                    self.db.execute(
+                        f"INSERT INTO {table}(key,value,{timestamp}) VALUES (?,?,CURRENT_TIMESTAMP) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (key, after[key]),
+                    )
+            self.db.execute(
+                "UPDATE OR IGNORE runtime_config_startup "
+                "SET key='_openrouter_request_options_from_file' "
+                "WHERE key='_openrouter_provider_preferences_from_file'"
+            )
+            self.db.execute(
+                "DELETE FROM runtime_config_startup WHERE key='_openrouter_provider_preferences_from_file'"
+            )
 
     def runtime_values(self) -> dict[str, str]:
         rows = self.db.execute(

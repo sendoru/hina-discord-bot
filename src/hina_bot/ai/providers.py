@@ -10,7 +10,11 @@ from urllib.parse import urlsplit
 import httpx
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 
-from hina_bot.core.config import GEMINI_SERVICE_TIERS, SUPPORTED_MODEL_PROVIDERS
+from hina_bot.core.config import (
+    GEMINI_SERVICE_TIERS,
+    SUPPORTED_MODEL_PROVIDERS,
+    validate_openrouter_request_options,
+)
 
 from .openrouter_capabilities import (
     EndpointCatalog,
@@ -21,6 +25,7 @@ from .openrouter_capabilities import (
     request_requirements,
     validate_request,
 )
+from .openrouter_request import record_openrouter_options
 from .pdf_transport import (
     GeminiInlinePDF,
     PreparedPDFReference,
@@ -1252,19 +1257,31 @@ class _OpenRouterResponses:
     async def create(self, **kwargs):
         request = dict(kwargs)
         reject_model_router(request.get("model"))
-        preferences = dict(getattr(self._settings, "openrouter_provider_preferences", {}))
+        options = dict(getattr(self._settings, "openrouter_request_options", {}))
+        validate_openrouter_request_options(options)
         selected = request.pop("_hina_openrouter_selected_provider", None)
+        preserve_output = request.pop("_hina_openrouter_preserve_output", False)
+        if preserve_output or request.get("tools") or "structured_outputs" in request_requirements(request):
+            # Global stop strings can truncate tool calls and required output.
+            options.pop("stop", None)
+        # SDK extra_body overlays the SDK parameters on the wire. Caller-owned
+        # additions (currently answer affinity) take precedence over settings.
+        extra_body = {**options, **(request.pop("extra_body", None) or {})}
+        effective = {**request, **extra_body}
+        preferences = dict(effective.get("provider") or {})
         if selected:
             preferences = await continuation_preferences(
                 self._catalog, request.get("model"), preferences, selected,
             )
-        if request_requirements(request):
+        if request_requirements(effective):
             # Do not permit the router to silently drop reasoning, schema or function tools.
             preferences["require_parameters"] = True
         if self._catalog is not None:
-            await validate_request(self._catalog, request, preferences)
+            await validate_request(self._catalog, effective, preferences)
         if preferences:
-            request["extra_body"] = {**(request.get("extra_body") or {}), "provider": preferences}
+            extra_body["provider"] = preferences
+        if extra_body:
+            request["extra_body"] = extra_body
         tools = list(request.get("tools") or [])
         unknown_tools = [
             tool for tool in tools
@@ -1291,6 +1308,7 @@ class _OpenRouterResponses:
                     "type": "allowed_tools", "mode": "required",
                     "tools": [{"type": "openrouter:web_search"}],
                 }
+        record_openrouter_options({**request, **extra_body}, options.keys())
         try:
             return await self._responses.create(**request)
         except APITimeoutError:

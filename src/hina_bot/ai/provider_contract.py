@@ -1,6 +1,6 @@
 """Shared operation options. Native payloads and replay remain adapter-owned."""
 
-from hina_bot.core.config import gemini_store_enabled, parse_openrouter_effort
+from hina_bot.core.config import gemini_store_enabled
 
 from .openai_capabilities import reasoning_options
 
@@ -10,16 +10,10 @@ def operation_options(settings, domain, model, tier, *, provider=None, thinking_
     options = reasoning_options(settings, model, tier, provider=provider)
     options["store"] = gemini_store_enabled(settings, domain, provider=provider)
     if provider == "openrouter":
-        effort = getattr(settings, "openrouter_reasoning_effort", "default")
-        if tier in {"fast", "smart"}:
-            tier_effort = getattr(settings, f"openrouter_{tier}_reasoning_effort", "inherit")
-            if tier_effort != "inherit":
-                effort = tier_effort
-        effort = parse_openrouter_effort(effort)
-        if effort != "default":
-            options["reasoning"] = {"enabled": False} if effort == "none" else {"effort": effort}
         if domain == "answer":
             options["include"] = ["reasoning.encrypted_content"]
+        else:
+            options["_hina_openrouter_preserve_output"] = True
     if provider == "gemini":
         if thinking_level is not None:
             options["thinking_level"] = thinking_level

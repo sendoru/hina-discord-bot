@@ -1,10 +1,11 @@
 import json
 import re
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
-from hina_bot.core.config import Settings, parse_openrouter_preferences
+from hina_bot.core.config import Settings, parse_openrouter_request_options
 from hina_bot.core.runtime_config import (
     RUNTIME_SETTING_SPECS,
     RuntimeSettings,
@@ -1209,11 +1210,13 @@ def test_pdf_scope_and_legacy_transport_migration(monkeypatch, tmp_path):
     {},
 ])
 def test_openrouter_preferences_valid_and_runtime_roundtrip(preferences):
-    raw = json.dumps(preferences)
-    spec = RUNTIME_SETTING_SPECS["openrouter_provider_preferences"]
-    assert parse_openrouter_preferences(raw) == preferences
-    assert parse_runtime_value(spec, raw) == preferences
-    assert decode_runtime_value(spec, raw) == preferences
+    options = {"provider": preferences, "reasoning": {"effort": "low"}, "temperature": 0.8,
+               "future_option": {"anything": [1, None]}}
+    raw = json.dumps(options)
+    spec = RUNTIME_SETTING_SPECS["openrouter_request_options"]
+    assert parse_openrouter_request_options(raw) == options
+    assert parse_runtime_value(spec, raw) == options
+    assert decode_runtime_value(spec, raw) == options
 
 
 @pytest.mark.parametrize("preferences", [
@@ -1228,11 +1231,11 @@ def test_openrouter_preferences_valid_and_runtime_roundtrip(preferences):
     {"preferred_min_throughput": 0},
     {"max_price": {"prompt": True}}, {"max_price": {"completion": -1}},
     {"max_price": {"unknown": 1}}, {"max_price": {}},
-    {"max_price": {"prompt": float("inf")}}, {"unexpected": True},
+    {"max_price": {"prompt": float("inf")}},
 ])
 def test_openrouter_preferences_reject_invalid_values(preferences):
     with pytest.raises(ValueError, match="Invalid"):
-        parse_openrouter_preferences(json.dumps(preferences))
+        parse_openrouter_request_options(json.dumps({"provider": preferences}))
 
 
 def test_reset_all_runtime_overrides_preserves_baseline_and_other_data():
@@ -1275,29 +1278,34 @@ def test_reset_all_keeps_cache_on_failed_delete():
         store.close()
 
 
-def test_openrouter_preferences_file_baseline_and_reset(monkeypatch, tmp_path):
+def test_openrouter_options_file_baseline_and_reset(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DISCORD_TOKEN", "token")
     monkeypatch.setenv("OPENAI_API_KEY", "key")
-    monkeypatch.setenv("OPENROUTER_PROVIDER_PREFERENCES", '{"sort":"price"}')
+    monkeypatch.setenv("OPENROUTER_REQUEST_OPTIONS", '{"provider":{"sort":"price"}}')
     path = tmp_path / "preferences.json"
-    path.write_text('{"sort":"latency"}', encoding="utf-8")
-    monkeypatch.setenv("OPENROUTER_PROVIDER_PREFERENCES_FILE", path.name)
+    path.write_text('{"provider":{"sort":"latency"}}', encoding="utf-8")
+    monkeypatch.setenv("OPENROUTER_REQUEST_OPTIONS_FILE", path.name)
     base = Settings.load()
-    assert base.openrouter_provider_preferences == {"sort": "latency"}
+    assert base.openrouter_request_options == {"provider": {"sort": "latency"}}
+    path.write_text('{"provider":{"sort":"price"}}', encoding="utf-8")
     store = Store.create(str(tmp_path / "test.sqlite3"))
     try:
         runtime = RuntimeSettings(base, store)
         runtime.capture_startup_snapshot()
-        runtime.set_text("OPENROUTER_PROVIDER_PREFERENCES", '{"sort":"throughput"}')
-        assert runtime.openrouter_provider_preferences == {"sort": "throughput"}
+        runtime.set_text("OPENROUTER_REQUEST_OPTIONS", '{"provider":{"sort":"throughput"}}')
+        assert runtime.openrouter_request_options == {"provider": {"sort": "throughput"}}
+        with runtime.pin_provider_route():
+            runtime.set_text("OPENROUTER_REQUEST_OPTIONS", "{}")
+            assert runtime.openrouter_request_options == {"provider": {"sort": "throughput"}}
+        assert runtime.openrouter_request_options == {}
         runtime.reset_all()
-        assert runtime.openrouter_provider_preferences == {"sort": "latency"}
-        assert path.read_text(encoding="utf-8") == '{"sort":"latency"}'
+        assert runtime.openrouter_request_options == {"provider": {"sort": "latency"}}
+        assert path.read_text(encoding="utf-8") == '{"provider":{"sort":"price"}}'
     finally:
         store.close()
-    monkeypatch.delenv("OPENROUTER_PROVIDER_PREFERENCES_FILE")
-    assert Settings.load().openrouter_provider_preferences == {"sort": "price"}
+    monkeypatch.delenv("OPENROUTER_REQUEST_OPTIONS_FILE")
+    assert Settings.load().openrouter_request_options == {"provider": {"sort": "price"}}
 
 
 @pytest.mark.parametrize("content", [None, "{", "[]", '{"sort":"invalid"}'])
@@ -1305,10 +1313,100 @@ def test_explicit_openrouter_preferences_file_errors(monkeypatch, tmp_path, cont
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DISCORD_TOKEN", "token")
     monkeypatch.setenv("OPENAI_API_KEY", "key")
-    monkeypatch.setenv("OPENROUTER_PROVIDER_PREFERENCES", "{}")
+    monkeypatch.setenv("OPENROUTER_REQUEST_OPTIONS", "{}")
     path = tmp_path / "preferences.json"
     if content is not None:
         path.write_text(content, encoding="utf-8")
-    monkeypatch.setenv("OPENROUTER_PROVIDER_PREFERENCES_FILE", str(path))
-    with pytest.raises(ValueError, match="OPENROUTER_PROVIDER_PREFERENCES_FILE"):
+    monkeypatch.setenv("OPENROUTER_REQUEST_OPTIONS_FILE", str(path))
+    with pytest.raises(ValueError, match="OPENROUTER_REQUEST_OPTIONS_FILE"):
         Settings.load()
+
+
+@pytest.mark.parametrize("field", [
+    "model", "models", "route", "messages", "input", "instructions", "tools", "tool_choice",
+    "plugins", "stream", "stream_options", "response_format", "text", "max_tokens",
+    "max_completion_tokens", "max_output_tokens", "store", "previous_response_id",
+    "session_id", "extra_body", "reasoning_effort", "_hina_openrouter_selected_provider",
+])
+def test_openrouter_request_options_reject_managed_fields(field):
+    with pytest.raises(ValueError, match="managed fields|reserved internal"):
+        parse_openrouter_request_options(json.dumps({field: None}))
+
+
+@pytest.mark.parametrize("raw", [
+    '[]', '{"provider":"fixture"}', '{"sort":"price"}', '{"reasoning":[]}',
+    '{"reasoning":{"enabled":"false"}}', '{"reasoning":{"effort":"default"}}',
+    '{"reasoning":{"enabled":false,"effort":"low"}}', '{"reasoning":{"exclude":true}}',
+    '{"metadata":{"dupe":1,"dupe":2}}', '{"extra":[1e999]}', '{"extra":NaN}',
+])
+def test_openrouter_request_options_reject_invalid_json_or_structure(raw):
+    with pytest.raises(ValueError):
+        parse_openrouter_request_options(raw)
+
+
+def test_legacy_openrouter_environment_and_runtime_key_are_ignored(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "token")
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.setenv("OPENROUTER_PROVIDER_PREFERENCES", '{"zdr":true}')
+    monkeypatch.setenv("OPENROUTER_PROVIDER_PREFERENCES_FILE", "missing.json")
+    monkeypatch.delenv("OPENROUTER_REQUEST_OPTIONS", raising=False)
+    monkeypatch.delenv("OPENROUTER_REQUEST_OPTIONS_FILE", raising=False)
+    assert Settings.load().openrouter_request_options == {}
+    with closing(Store.create(":memory:")) as store:
+        runtime = RuntimeSettings(_base(), store)
+        with pytest.raises(ValueError):
+            runtime.set_text("OPENROUTER_PROVIDER_PREFERENCES", '{"zdr":true}')
+
+
+def test_migrate_openrouter_db_settings_is_idempotent_and_prefers_new_key():
+    with closing(Store.create(":memory:")) as store:
+        store.settings.set_runtime_value("openrouter_provider_preferences", '{"zdr":true}')
+        store.settings.replace_startup_snapshot([
+            ("openrouter_provider_preferences", '{"sort":"price"}'),
+            ("openrouter_request_options", '{"temperature":0.8}'),
+            ("_openrouter_provider_preferences_from_file", "true"),
+        ])
+        for _ in range(2):
+            store.settings.migrate_openrouter_request_options()
+        assert store.settings.runtime_values() == {
+            "openrouter_request_options": '{"provider":{"zdr":true}}',
+        }
+        rows = store.db.execute("SELECT key,value FROM runtime_config_startup")
+        assert {row["key"]: row["value"] for row in rows} == {
+            "openrouter_request_options": '{"temperature":0.8}',
+            "_openrouter_request_options_from_file": "true",
+        }
+        assert RuntimeSettings(_base(), store).openrouter_request_options == {
+            "provider": {"zdr": True},
+        }
+
+
+def test_migrate_openrouter_db_settings_rolls_back_on_invalid_legacy_json():
+    with closing(Store.create(":memory:")) as store:
+        store.settings.set_runtime_value("openrouter_provider_preferences", '{"zdr":true}')
+        store.settings.replace_startup_snapshot([("openrouter_provider_preferences", "[]")])
+        with pytest.raises(ValueError):
+            store.settings.migrate_openrouter_request_options()
+        assert store.settings.runtime_values() == {
+            "openrouter_provider_preferences": '{"zdr":true}',
+        }
+
+
+def test_migrate_openrouter_reasoning_db_rows():
+    with closing(Store.create(":memory:")) as store:
+        store.settings.replace_startup_snapshot([
+            ("openrouter_reasoning_effort", '"low"'),
+            ("openrouter_fast_reasoning_effort", '"inherit"'),
+            ("openrouter_smart_reasoning_effort", '"inherit"'),
+        ])
+        store.settings.set_runtime_value("openrouter_provider_preferences", '{"zdr":true}')
+        for _ in range(2):
+            store.settings.migrate_openrouter_request_options()
+        assert store.settings.runtime_values() == {
+            "openrouter_request_options": '{"provider":{"zdr":true},"reasoning":{"effort":"low"}}',
+        }
+        assert not any(key in RUNTIME_SETTING_SPECS for key in (
+            "openrouter_reasoning_effort", "openrouter_fast_reasoning_effort",
+            "openrouter_smart_reasoning_effort",
+        ))

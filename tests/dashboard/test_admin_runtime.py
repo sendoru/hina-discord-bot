@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
@@ -371,13 +372,16 @@ def test_runtime_dashboard_json_summary_file_baseline_and_override(tmp_path):
         runtime = RuntimeSettings(
             Settings(
                 discord_token="test",
-                openrouter_provider_preferences={"sort": "latency"},
-                openrouter_provider_preferences_file="config/preferences.json",
+                openrouter_request_options={"provider": {"sort": "latency"}},
+                openrouter_request_options_file="config/preferences.json",
             ),
             store,
         )
         runtime.capture_startup_snapshot()
-        runtime.set_text("OPENROUTER_PROVIDER_PREFERENCES", '{"sort":"price","zdr":true}')
+        runtime.set_text("OPENROUTER_REQUEST_OPTIONS", json.dumps({
+            "provider": {"sort": "price", "zdr": True},
+            "metadata": {"tag": "a" * 240},
+        }))
     finally:
         store.close()
     app = create_app(
@@ -392,7 +396,7 @@ def test_runtime_dashboard_json_summary_file_baseline_and_override(tmp_path):
     assert response.status_code == 200
     assert "JSON · 2 properties" in response.text
     assert "Startup (file) · 1 properties" in response.text
-    assert '<textarea id="runtime-openrouter_provider_preferences"' in response.text
+    assert '<textarea id="runtime-openrouter_request_options"' in response.text
     assert "data-runtime-json-format" in response.text
 
 
@@ -461,7 +465,10 @@ def runtime_browser(tmp_path):
     database = tmp_path / "hina.sqlite3"
     store = Store.create(str(database))
     initialize_connection(store.db, ("admin",))
-    RuntimeSettings(Settings(discord_token="test", channel_context_chars=6000), store).capture_startup_snapshot()
+    RuntimeSettings(Settings(
+        discord_token="test", channel_context_chars=6000,
+        openrouter_request_options={"future_option": "a" * 4096},
+    ), store).capture_startup_snapshot()
     store.close()
     app = create_app(DashboardSettings(
         database_path=str(database),
@@ -546,3 +553,21 @@ def test_browser_runtime_save_reset_and_failure_without_navigation(runtime_brows
     assert first.locator(".runtime-config-current-value > code").inner_text() == "6000"
     assert other.locator("[data-runtime-config-input]").input_value() == "7777"
     assert page.evaluate("window.runtimeTestSentinel") == 123
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_browser_runtime_long_openrouter_json_keeps_table_width(runtime_browser, width):
+    page, _ = runtime_browser
+    page.set_viewport_size({"width": width, "height": 900})
+    page.locator("[data-runtime-config-search-input]").fill("OPENROUTER_REQUEST_OPTIONS")
+    row = page.locator("#runtime-setting-openrouter_request_options")
+    table = row.locator("xpath=ancestor::table")
+    initial_width = table.evaluate("(table) => table.scrollWidth")
+    row.locator(".runtime-json-preview summary").click()
+    assert "a" * 4096 in row.locator(".runtime-json-preview pre").inner_text()
+    assert table.evaluate("(table) => table.scrollWidth") == initial_width
+    row.locator("[data-runtime-config-edit]").click()
+    editor = row.locator("[data-runtime-json-input]")
+    assert json.loads(editor.input_value()) == {"future_option": "a" * 4096}
+    assert table.evaluate("(table) => table.scrollWidth") <= initial_width
+    assert page.evaluate("document.documentElement.scrollWidth") == width

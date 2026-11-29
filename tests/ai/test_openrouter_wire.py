@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from types import SimpleNamespace as NS
 
 import httpx
@@ -9,9 +10,11 @@ from hina_bot.ai.local_tools import LocalToolExecutor, LocalToolRegistry, LocalT
 from hina_bot.ai.model_routing import fixed_model_plan
 from hina_bot.ai.openrouter_capabilities import catalog_model_slug, parameter_support
 from hina_bot.ai.output_repair import OutputRepair
+from hina_bot.ai.provider_contract import operation_options
 from hina_bot.ai.providers import OpenRouterClient, ProviderAPIError
 from hina_bot.ai.runtime_llm import LLM
 from hina_bot.ai.semantic_model_routing import SemanticModelRouter
+from hina_bot.ai.usage import UsageLogger
 from hina_bot.ai.vision import CURRENT_VISUAL_INPUTS, VisualInput
 from hina_bot.core.config import Settings
 from hina_bot.core.knowledge_ingest import KnowledgeIngestor
@@ -76,18 +79,29 @@ async def test_all_operations(wire, tmp_path):
                    "preferred_max_latency": {"p90": 3, "p99": 8},
                    "preferred_min_throughput": {"p90": 50},
                    "max_price": {"prompt": 0.1, "completion": 0.6}}
+    options = {
+        "provider": preferences, "reasoning": {"effort": "low"}, "temperature": 0.8,
+        "top_p": 0.9, "stop": ["private-stop"], "service_tier": "flex",
+        "metadata": {"private-key": "private-value"}, "future-private-name": "private-option",
+    }
     path = tmp_path / "usage.jsonl"
     settings = Settings(discord_token="fixture", provider="openrouter", model=MODEL, fast_model=MODEL,
-                        openrouter_provider_preferences=preferences, openrouter_affinity_secret="fixture",
-                        openrouter_reasoning_effort="none", routing_classifier_provider="openrouter",
+                        openrouter_request_options=options, openrouter_affinity_secret="fixture",
+                        routing_classifier_provider="openrouter",
                         routing_classifier_model=MODEL, chat_web_search=False, usage_log_path=str(path))
     client = OpenRouterClient("fixture", settings=settings)
     store = Store.create(":memory:")
     bot = LLM(settings, client=client)
     try:
         await bot.answer(store, Scope(None, 123456, 456789), "fixture", "hello")
-        await bot._memory_request("summarize_shared", "fixture", {}, fixed_model_plan(settings))
-        router = SemanticModelRouter(settings, client, bot.usage)
+        plan = fixed_model_plan(settings)
+        await bot._memory_request("summarize_shared", "fixture", {}, plan)
+        outputs.append('{"items":[]}')
+        await bot._extraction_response(plan, {"turns": []}, ())
+        outputs.append('[]')
+        await bot._memory_request("extract_server_memory", "fixture", {}, plan)
+        classifier_settings = replace(settings, provider="gemini")
+        router = SemanticModelRouter(classifier_settings, client, bot.usage)
         info = NS(routing=NS(visible_content="hi", prior_user_request="", anchor_source="", anchor=""),
                   references=(), search_reason="fixture", search_baseline_mode="none", search_mode="none", search_locked=True)
         outputs.append(json.dumps({"level": "low", "codes": ["simple_chat"], "uncertain": False,
@@ -100,29 +114,51 @@ async def test_all_operations(wire, tmp_path):
     finally:
         await bot.close()
         store.close()
-    assert len(posts) == 5 and len(gets) == 1
+    assert len(posts) == 7 and len(gets) == 1
     assert len(posts[0]["session_id"]) == 64 and "session_id" not in posts[1]
     assert all(p["model"] == MODEL and p["provider"] == preferences and p["store"] is False for p in posts)
-    assert all(p["reasoning"] == {"enabled": False} and p["max_output_tokens"] > 0 for p in posts)
+    assert all(p["reasoning"] == {"effort": "low"} and p["max_output_tokens"] > 0 for p in posts)
+    assert all(p["temperature"] == 0.8 and p["top_p"] == 0.9 and p["service_tier"] == "flex"
+               and p["future-private-name"] == "private-option" for p in posts)
+    assert posts[0]["stop"] == ["private-stop"]
+    assert all("stop" not in p for p in posts[1:])
     assert posts[-1]["text"]["format"]["type"] == "json_schema"
-    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    log = path.read_text()
+    assert all(value not in log for value in ("private-key", "private-value", "future-private-name",
+                                               "private-option", "private-stop", posts[0]["session_id"]))
+    rows = [json.loads(line) for line in log.splitlines()]
     rows = [r for r in rows if "generation_id" in r]
-    assert len(rows) == 5 and all(r["actual_model"] == "fixture/returned" and
+    assert len(rows) == 7 and all(r["actual_model"] == "fixture/returned" and
                                   r["upstream_provider"] == "Fixture" and r["cost_usd"] == 0 and
                                   r["cache_write_tokens"] == 0 and r["total_tokens"] == 17 for r in rows)
+    assert all(r["requested_reasoning_effort"] == "low" for r in rows)
+    assert rows[0]["openrouter_request_options"] == {
+        "provider": {"only_count": 1, "order_count": 1, "ignore_count": 1,
+                     "allow_fallbacks": False, "require_parameters": True, "zdr": True,
+                     "data_collection": "deny", "other_options": 4},
+        "reasoning": {"effort": "low"}, "temperature": 0.8, "top_p": 0.9,
+        "service_tier": "flex", "redacted_options": 3,
+    }
+    assert all(r["openrouter_request_options"]["redacted_options"] == 2 for r in rows[1:])
 
 
-async def test_required_search_local_continuation(wire):
+async def test_required_search_local_continuation(wire, tmp_path):
     posts, gets, outputs = wire
     reasoning = {"type": "reasoning", "id": "rs", "encrypted_content": "opaque", "summary": []}
     call = {"type": "function_call", "id": "fc", "call_id": "call", "name": "echo", "arguments": "{}"}
     outputs.append([reasoning, call])
     registry = LocalToolRegistry()
     registry.register(LocalToolSpec("echo", "Echo", {"type": "object", "properties": {}}), lambda _: {})
-    client = OpenRouterClient("fixture")
+    settings = Settings(discord_token="fixture", openrouter_request_options={
+        "provider": {"allow_fallbacks": True, "zdr": True, "require_parameters": False},
+        "temperature": 0.2, "stop": ["private-stop"],
+    })
+    client = OpenRouterClient("fixture", settings=settings)
+    log = tmp_path / "usage.jsonl"
+    usage = UsageLogger(str(log))
     try:
         async def send(request):
-            return await client.responses.create(**request)
+            return await usage.request(client, "answer", **request)
         await LocalToolExecutor(registry).run(send, {
             "model": MODEL, "input": "hello", "tools": [{"type": "web_search"}, *registry.schemas()],
             "tool_choice": "required",
@@ -134,7 +170,11 @@ async def test_required_search_local_continuation(wire):
                                        "tools": [{"type": "openrouter:web_search"}]}
     assert posts[0]["provider"]["require_parameters"] is True
     assert posts[1]["provider"] == {"only": ["fixture"], "order": ["fixture"],
-                                    "allow_fallbacks": False, "require_parameters": True}
+                                    "allow_fallbacks": False, "require_parameters": True, "zdr": True}
+    assert all(p["temperature"] == 0.2 and "stop" not in p for p in posts)
+    final = json.loads(log.read_text().splitlines()[-1])["openrouter_request_options"]
+    assert final["provider"] == {"only_count": 1, "order_count": 1, "allow_fallbacks": False,
+                                 "require_parameters": True, "zdr": True}
     assert posts[1]["input"][1:3] == [reasoning, call]
     assert posts[1]["input"][3]["call_id"] == "call" and posts[1]["tool_choice"] == "auto"
 
@@ -223,7 +263,7 @@ def test_catalog_variant_keys():
 async def test_required_parameters_override_false(wire):
     posts, _, _ = wire
     settings = Settings(discord_token="fixture", provider="openrouter",
-                        openrouter_provider_preferences={"require_parameters": False})
+                        openrouter_request_options={"provider": {"require_parameters": False}})
     client = OpenRouterClient("fixture", settings=settings)
     try:
         await client.responses.create(model=MODEL, input="fixture", reasoning={"effort": "low"})
@@ -261,3 +301,84 @@ async def test_ambiguous_continuation_stops_before_generation(wire):
     finally:
         await client.close()
     assert not posts
+
+
+@pytest.mark.parametrize(("options", "expected"), [
+    ({}, None),
+    ({"reasoning": None}, None),
+    ({"reasoning": {"effort": "low"}}, {"effort": "low"}),
+])
+async def test_openrouter_options_reasoning(wire, options, expected):
+    posts, _, _ = wire
+    settings = Settings(
+        discord_token="fixture", provider="openrouter", openrouter_request_options=options,
+    )
+    client = OpenRouterClient("fixture", settings=settings)
+    try:
+        await client.responses.create(
+            model=MODEL, input="fixture", **operation_options(settings, "answer", MODEL, "fast"),
+        )
+    finally:
+        await client.close()
+    assert posts[0].get("reasoning") == expected
+    assert ("reasoning" in posts[0]) is ("reasoning" in options)
+    assert posts[0].get("provider", {}).get("require_parameters", False) is (expected is not None)
+
+
+async def test_configured_unsupported_reasoning_stops_before_generation(wire):
+    posts, _, _ = wire
+    settings = Settings(
+        discord_token="fixture", openrouter_request_options={"reasoning": {"effort": "max"}},
+    )
+    client = OpenRouterClient("fixture", settings=settings)
+    try:
+        with pytest.raises(ValueError, match="reasoning effort"):
+            await client.responses.create(model=MODEL, input="fixture", reasoning={"effort": "low"})
+    finally:
+        await client.close()
+    assert not posts
+
+
+async def test_openrouter_http_error_trace_records_only_safe_effective_options(wire, tmp_path):
+    posts, _, outputs = wire
+    outputs.append(400)
+    settings = Settings(discord_token="fixture", openrouter_request_options={
+        "temperature": 0.8, "metadata": {"private": "sensitive"},
+    })
+    log = tmp_path / "usage.jsonl"
+    client = OpenRouterClient("fixture", settings=settings)
+    try:
+        with pytest.raises(ProviderAPIError):
+            await UsageLogger(str(log)).request(client, "answer", model=MODEL, input="sensitive")
+    finally:
+        await client.close()
+    assert posts[0]["metadata"] == {"private": "sensitive"}
+    trace = log.read_text()
+    assert "private" not in trace and "sensitive" not in trace
+    assert json.loads(trace)["openrouter_request_options"] == {
+        "temperature": 0.8, "redacted_options": 1,
+    }
+
+
+async def test_openrouter_answer_applies_options_after_decision_full_fallback(wire, tmp_path):
+    posts, _, _ = wire
+    log = tmp_path / "usage.jsonl"
+    settings = Settings(
+        discord_token="fixture", provider="openrouter", openrouter_api_key="fixture", model=MODEL,
+        rag_mode="decision", personal_memory_read_mode="decision",
+        openrouter_request_options={"temperature": 0.8}, usage_log_path=str(log),
+        chat_web_search=False,
+    )
+    bot = LLM(settings, client=OpenRouterClient("fixture", settings=settings))
+    store = Store.create(":memory:")
+    try:
+        await bot.answer(store, Scope(None, 123, 456), "fixture", "hello")
+    finally:
+        await bot.close()
+        store.close()
+    assert len(posts) == 1 and posts[0]["temperature"] == 0.8
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    decision = next(row for row in rows if row["operation"] == "decision.lore")
+    assert decision["decision_fallback"] == "full"
+    assert decision["decision_reason"] == "unsupported_provider"
+    assert "openrouter_request_options" not in decision
