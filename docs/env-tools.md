@@ -65,3 +65,9 @@ DISCORD_TOKEN, provider API 키, DATABASE_PATH, HISTORY_TURNS처럼 runtime 수�
 - Export는 기존 SQLite 키도 읽어 새 JSON으로 변환합니다. DB override 또는 startup snapshot의
   값이 있으면 유효 JSON을 inline으로 기록하고 파일 경로를 비웁니다. DB 값이 없으면
   dotenv의 새 `OPENROUTER_REQUEST_OPTIONS_FILE` 경로를 보존합니다.
+
+- 이전 OpenRouter fixed/fast/smart 추론 강도 키도 제거됩니다. 세 유효 강도가
+  같을 때만 자동으로 `reasoning`으로 변환하며, 서로 다르면 경고를 출력하고
+  수동 설정을 안내합니다. JSON에 이미 `reasoning`이 있으면 (null 포함) 우선합니다.
+  파일에서 읽은 JSON에 추론 옵션을 추가하는 자동 정규화는 새 inline 설정으로
+  변환하며 원본 파일은 변경하지 않습니다. 런타임에서 기존 키는 무시됩니다.

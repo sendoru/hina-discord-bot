@@ -1391,3 +1391,22 @@ def test_migrate_openrouter_db_settings_rolls_back_on_invalid_legacy_json():
         assert store.settings.runtime_values() == {
             "openrouter_provider_preferences": '{"zdr":true}',
         }
+
+
+def test_migrate_openrouter_reasoning_db_rows():
+    with closing(Store.create(":memory:")) as store:
+        store.settings.replace_startup_snapshot([
+            ("openrouter_reasoning_effort", '"low"'),
+            ("openrouter_fast_reasoning_effort", '"inherit"'),
+            ("openrouter_smart_reasoning_effort", '"inherit"'),
+        ])
+        store.settings.set_runtime_value("openrouter_provider_preferences", '{"zdr":true}')
+        for _ in range(2):
+            store.settings.migrate_openrouter_request_options()
+        assert store.settings.runtime_values() == {
+            "openrouter_request_options": '{"provider":{"zdr":true},"reasoning":{"effort":"low"}}',
+        }
+        assert not any(key in RUNTIME_SETTING_SPECS for key in (
+            "openrouter_reasoning_effort", "openrouter_fast_reasoning_effort",
+            "openrouter_smart_reasoning_effort",
+        ))

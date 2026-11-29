@@ -21,7 +21,6 @@ from .config import (
     GEMINI_THINKING_LEVELS,
     MODEL_ROUTING_MODES,
     OPENAI_REASONING_EFFORTS,
-    OPENROUTER_REASONING_EFFORTS,
     PERSONAL_MEMORY_READ_MODES,
     RAG_MODES,
     SUPPORTED_MODEL_PROVIDERS,
@@ -32,7 +31,6 @@ from .config import (
     parse_discord_id_set,
     parse_external_context_policy,
     parse_openai_effort,
-    parse_openrouter_effort,
     parse_openrouter_request_options,
     parse_pdf_scope,
     parse_pdf_transport,
@@ -80,10 +78,7 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "smart_output_tokens": "adaptive smart tier와 명시적 장문 요청에 사용할 최대 출력 토큰 예산입니다.",
     "memory_output_tokens": "장기 기억 요약·추출 요청에 사용할 최대 출력 토큰 예산입니다.",
     "routing_classifier_max_output_tokens": "semantic/web routing classifier 응답에 허용할 최대 출력 토큰 예산입니다.",
-    "openrouter_reasoning_effort": "OpenRouter reasoning effort. default uses the model default.",
     "openrouter_request_options": "OpenRouter Responses request options (JSON).",
-    "openrouter_fast_reasoning_effort": "OpenRouter fast reasoning effort; inherit uses the fixed setting.",
-    "openrouter_smart_reasoning_effort": "OpenRouter smart reasoning effort; inherit uses the fixed setting.",
     "openai_reasoning_effort": "OpenAI fixed 추론 강도입니다. default는 모델 기본값을 사용합니다.",
     "openai_fast_reasoning_effort": "OpenAI fast 추론 강도입니다. default는 모델 기본값을 사용합니다.",
     "openai_smart_reasoning_effort": "OpenAI smart 추론 강도입니다. default는 모델 기본값을 사용합니다.",
@@ -238,18 +233,6 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
         "int",
         minimum=32,
         maximum=1024,
-    ),
-    "openrouter_reasoning_effort": _runtime_spec(
-        "openrouter_reasoning_effort", "OPENROUTER_REASONING_EFFORT", "string",
-        choices=OPENROUTER_REASONING_EFFORTS,
-    ),
-    "openrouter_fast_reasoning_effort": _runtime_spec(
-        "openrouter_fast_reasoning_effort", "OPENROUTER_FAST_REASONING_EFFORT", "string",
-        choices=("inherit", *OPENROUTER_REASONING_EFFORTS),
-    ),
-    "openrouter_smart_reasoning_effort": _runtime_spec(
-        "openrouter_smart_reasoning_effort", "OPENROUTER_SMART_REASONING_EFFORT", "string",
-        choices=("inherit", *OPENROUTER_REASONING_EFFORTS),
     ),
     "openrouter_request_options": _runtime_spec(
         "openrouter_request_options", "OPENROUTER_REQUEST_OPTIONS", "openrouter_request_options",
@@ -474,8 +457,6 @@ def parse_runtime_value(spec: RuntimeSettingSpec, raw: str, *, settings=None) ->
             return parse_external_context_policy(text)
         if spec.attr == "gemini_pdf_scope":
             return parse_pdf_scope(text)
-        if spec.attr.startswith("openrouter_") and spec.attr.endswith("reasoning_effort"):
-            return parse_openrouter_effort(text, inherit=spec.attr != "openrouter_reasoning_effort")
         if spec.attr.startswith("openai_") and spec.attr.endswith("reasoning_effort"):
             return parse_openai_effort(text)
         if spec.attr == "gemini_pdf_transport":

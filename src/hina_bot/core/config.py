@@ -12,16 +12,64 @@ SUPPORTED_MODEL_PROVIDERS = frozenset({"openai", "gemini", "openrouter"})
 OPENAI_REASONING_EFFORTS = ("default", "none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
-OPENROUTER_REASONING_EFFORTS = ("default", "none", "minimal", "low", "medium", "high", "xhigh", "max")
+OPENROUTER_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+LEGACY_OPENROUTER_EFFORT_KEYS = (
+    "openrouter_reasoning_effort",
+    "openrouter_fast_reasoning_effort",
+    "openrouter_smart_reasoning_effort",
+)
 
 
-def parse_openrouter_effort(value: str, *, inherit=False) -> str:
-    effort = value.strip().lower()
-    if effort == "inherit" and inherit:
-        return effort
-    if effort not in OPENROUTER_REASONING_EFFORTS:
-        raise ValueError("Invalid OPENROUTER_REASONING_EFFORT")
-    return effort
+def migrate_openrouter_reasoning(options: dict, legacy: dict, *, source: str) -> dict:
+    """Convert a uniform legacy effort; never choose between distinct tiers."""
+    if "reasoning" in options or not any(key in legacy for key in LEGACY_OPENROUTER_EFFORT_KEYS):
+        return options
+    fixed_key, fast_key, smart_key = LEGACY_OPENROUTER_EFFORT_KEYS
+    fixed = str(legacy.get(fixed_key, "default")).strip().lower()
+    efforts = [fixed]
+    for key in (fast_key, smart_key):
+        effort = str(legacy.get(key, "inherit")).strip().lower()
+        efforts.append(fixed if effort == "inherit" else effort)
+    if len(set(efforts)) != 1 or fixed not in ("default", *OPENROUTER_REASONING_EFFORTS):
+        logging.getLogger("hina").warning(
+            "Cannot migrate differing or invalid legacy OpenRouter reasoning settings (%s); "
+            "set reasoning in OPENROUTER_REQUEST_OPTIONS manually", source,
+        )
+        return options
+    if fixed == "default":
+        return options
+    reasoning = {"enabled": False} if fixed == "none" else {"effort": fixed}
+    return {**options, "reasoning": reasoning}
+
+
+def migrate_openrouter_reasoning_rows(
+    startup: dict[str, str], overrides: dict[str, str], *, baseline: dict | None = None,
+) -> None:
+    """Retire encoded legacy rows, preserving whole-object override semantics."""
+    option_key = "openrouter_request_options"
+
+    def take_legacy(rows):
+        return {key: json.loads(rows.pop(key)) for key in LEGACY_OPENROUTER_EFFORT_KEYS if key in rows}
+
+    startup_legacy = take_legacy(startup)
+    override_legacy = take_legacy(overrides)
+    if not startup_legacy and not override_legacy:
+        return
+    startup_options = parse_openrouter_request_options(startup.get(option_key, "{}"))
+    migrated_startup = migrate_openrouter_reasoning(startup_options, startup_legacy, source="DB startup")
+    if migrated_startup != startup_options:
+        startup[option_key] = json.dumps(migrated_startup, ensure_ascii=False, separators=(",", ":"))
+    if not override_legacy and not (option_key in overrides and startup_legacy):
+        return
+    if option_key in overrides:
+        options = parse_openrouter_request_options(overrides[option_key])
+    else:
+        options = baseline if baseline is not None else startup_options
+    migrated = migrate_openrouter_reasoning(
+        options, {**startup_legacy, **override_legacy}, source="DB runtime",
+    )
+    if migrated != options:
+        overrides[option_key] = json.dumps(migrated, ensure_ascii=False, separators=(",", ":"))
 
 
 def _valid_openrouter_number(value, *, allow_zero=False) -> bool:
@@ -127,7 +175,7 @@ def validate_openrouter_request_options(options: dict) -> None:
         return
     if not isinstance(reasoning, dict):
         raise ValueError("Invalid OpenRouter reasoning: expected an object or null")  # noqa: TRY004
-    if "effort" in reasoning and reasoning["effort"] not in OPENROUTER_REASONING_EFFORTS[1:]:
+    if "effort" in reasoning and reasoning["effort"] not in OPENROUTER_REASONING_EFFORTS:
         raise ValueError("Invalid OpenRouter reasoning.effort")
     if "enabled" in reasoning and not isinstance(reasoning["enabled"], bool):
         raise ValueError("Invalid OpenRouter reasoning.enabled")
@@ -301,9 +349,10 @@ def migrate_legacy_env_values(values, *, warn: bool = False) -> dict[str, str]:
         )
     if warn and (
         values.get("OPENROUTER_PROVIDER_PREFERENCES") or values.get("OPENROUTER_PROVIDER_PREFERENCES_FILE")
+        or any(values.get(key.upper()) for key in LEGACY_OPENROUTER_EFFORT_KEYS)
     ):
         logging.getLogger("hina").warning(
-            "Retired OpenRouter provider preference variables are ignored; run hina-env-normalize"
+            "Retired OpenRouter settings are ignored; run hina-env-normalize"
         )
     return result
 
@@ -347,9 +396,6 @@ class Settings:
     openrouter_api_key: str = ""
     openrouter_request_options: dict = field(default_factory=dict, repr=False)
     openrouter_request_options_file: str = ""
-    openrouter_reasoning_effort: str = "default"
-    openrouter_fast_reasoning_effort: str = "inherit"
-    openrouter_smart_reasoning_effort: str = "inherit"
     openai_reasoning_effort: str = "default"
     openai_fast_reasoning_effort: str = "default"
     openai_smart_reasoning_effort: str = "default"
@@ -748,11 +794,6 @@ class Settings:
             openrouter_request_options_file=os.getenv(
                 "OPENROUTER_REQUEST_OPTIONS_FILE", ""
             ).strip(),
-            openrouter_reasoning_effort=parse_openrouter_effort(os.getenv("OPENROUTER_REASONING_EFFORT", "default")),
-            openrouter_fast_reasoning_effort=parse_openrouter_effort(
-                os.getenv("OPENROUTER_FAST_REASONING_EFFORT", "inherit"), inherit=True),
-            openrouter_smart_reasoning_effort=parse_openrouter_effort(
-                os.getenv("OPENROUTER_SMART_REASONING_EFFORT", "inherit"), inherit=True),
             openai_reasoning_effort=parse_openai_effort(os.getenv("OPENAI_REASONING_EFFORT", "default")),
             openai_fast_reasoning_effort=parse_openai_effort(os.getenv("OPENAI_FAST_REASONING_EFFORT", "default")),
             openai_smart_reasoning_effort=parse_openai_effort(os.getenv("OPENAI_SMART_REASONING_EFFORT", "default")),

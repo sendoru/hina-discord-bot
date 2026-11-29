@@ -335,3 +335,23 @@ def test_export_migrates_legacy_db_value_without_writing_db(tmp_path):
         assert store.settings.runtime_values() == {"openrouter_provider_preferences": '{"zdr":true}'}
     finally:
         store.close()
+
+
+def test_normalize_migrates_uniform_openrouter_reasoning(tmp_path, caplog):
+    env = tmp_path / ".env"
+    template = ROOT / ".env.example"
+    env.write_text("OPENROUTER_REASONING_EFFORT=low\nOPENROUTER_FAST_REASONING_EFFORT=inherit\n"
+                   "OPENROUTER_SMART_REASONING_EFFORT=low\n", encoding="utf-8")
+    output, _ = normalize_env(env, template)
+    values = parse_values(output)
+    assert json.loads(values["OPENROUTER_REQUEST_OPTIONS"]) == {"reasoning": {"effort": "low"}}
+    assert "OPENROUTER_REASONING_EFFORT" not in values
+    env.write_text("OPENROUTER_REASONING_EFFORT=low\nOPENROUTER_FAST_REASONING_EFFORT=high\n",
+                   encoding="utf-8")
+    output, _ = normalize_env(env, template)
+    assert json.loads(parse_values(output)["OPENROUTER_REQUEST_OPTIONS"]) == {}
+    assert "Cannot migrate differing" in caplog.text
+    env.write_text('OPENROUTER_REQUEST_OPTIONS={"reasoning":null}\nOPENROUTER_REASONING_EFFORT=low\n',
+                   encoding="utf-8")
+    output, _ = normalize_env(env, template)
+    assert json.loads(parse_values(output)["OPENROUTER_REQUEST_OPTIONS"]) == {"reasoning": None}

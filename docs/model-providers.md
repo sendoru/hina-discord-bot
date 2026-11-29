@@ -555,10 +555,9 @@ routing and reasoning fields it uses.
   per-conversation `session_id`. Startup and runtime config reject these keys,
   including equivalent fields such as `messages`, `response_format`, `text`,
   `max_tokens`, `max_completion_tokens`, and `max_output_tokens`.
-- Generation options override bot defaults. Use `reasoning` for OpenRouter
-  Responses. When present, the entire value takes precedence over fixed,
-  fast, and smart reasoning settings. An explicit `null` clears those defaults.
-  The bot retains encrypted reasoning for replay.
+- Generation options override bot defaults. OpenRouter reasoning is configured
+  only through the `reasoning` request option. Omit it to use model defaults,
+  or use an explicit `null`. The bot retains encrypted reasoning for replay.
 - The bot omits a global `stop` sequence from calls with tools or required
   output contracts, including memory extraction, summarization, classification,
   repair, and knowledge ingest. It preserves the operation's model, prompt,
@@ -578,11 +577,10 @@ routing and reasoning fields it uses.
 See the [Responses API](https://openrouter.ai/docs/api/api-reference/responses/create-a-response)
 and [provider routing](https://openrouter.ai/docs/guides/routing/provider-selection).
 
-`OPENROUTER_REASONING_EFFORT` accepts default, none, minimal, low, medium, high
-xhigh or max. When the request options omit reasoning, default omits the reasoning
-field and none requests disabled reasoning.
-OPENROUTER_FAST_REASONING_EFFORT and OPENROUTER_SMART_REASONING_EFFORT override
-the fixed setting (inherit preserves it; default omits reasoning for that tier).
+The retired fixed, fast, and smart OpenRouter effort settings are no longer
+used. Set `"reasoning":{"effort":"low"}` or `"reasoning":{"enabled":false}`
+in the JSON instead. A single JSON object applies across all tiers.
+
 Set OPENROUTER_AFFINITY_SECRET to a private random secret to enable answer cache
 affinity. The session ID is an HMAC of the conversation scope. Leaving the secret
 empty disables affinity. Rotating the secret changes session IDs.

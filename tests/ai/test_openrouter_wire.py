@@ -87,7 +87,6 @@ async def test_all_operations(wire, tmp_path):
     path = tmp_path / "usage.jsonl"
     settings = Settings(discord_token="fixture", provider="openrouter", model=MODEL, fast_model=MODEL,
                         openrouter_request_options=options, openrouter_affinity_secret="fixture",
-                        openrouter_reasoning_effort="none", openrouter_fast_reasoning_effort="high",
                         routing_classifier_provider="openrouter",
                         routing_classifier_model=MODEL, chat_web_search=False, usage_log_path=str(path))
     client = OpenRouterClient("fixture", settings=settings)
@@ -305,15 +304,14 @@ async def test_ambiguous_continuation_stops_before_generation(wire):
 
 
 @pytest.mark.parametrize(("options", "expected"), [
-    ({}, {"effort": "high"}),
+    ({}, None),
     ({"reasoning": None}, None),
     ({"reasoning": {"effort": "low"}}, {"effort": "low"}),
 ])
-async def test_openrouter_options_reasoning_precedence(wire, options, expected):
+async def test_openrouter_options_reasoning(wire, options, expected):
     posts, _, _ = wire
     settings = Settings(
-        discord_token="fixture", provider="openrouter", openrouter_reasoning_effort="none",
-        openrouter_fast_reasoning_effort="high", openrouter_request_options=options,
+        discord_token="fixture", provider="openrouter", openrouter_request_options=options,
     )
     client = OpenRouterClient("fixture", settings=settings)
     try:
@@ -322,7 +320,8 @@ async def test_openrouter_options_reasoning_precedence(wire, options, expected):
         )
     finally:
         await client.close()
-    assert posts[0]["reasoning"] == expected
+    assert posts[0].get("reasoning") == expected
+    assert ("reasoning" in posts[0]) is ("reasoning" in options)
     assert posts[0].get("provider", {}).get("require_parameters", False) is (expected is not None)
 
 

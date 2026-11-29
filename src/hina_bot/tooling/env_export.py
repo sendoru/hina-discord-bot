@@ -8,7 +8,11 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from hina_bot.core.config import migrate_openrouter_provider_json
+from hina_bot.core.config import (
+    LEGACY_OPENROUTER_EFFORT_KEYS,
+    migrate_openrouter_provider_json,
+    migrate_openrouter_reasoning_rows,
+)
 from hina_bot.core.db_connections import open_readonly
 from hina_bot.core.runtime_config import (
     OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY,
@@ -72,14 +76,17 @@ def _read_runtime_db(db_path: Path) -> tuple[dict[str, str], dict[str, str]]:
                 and attr in {OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY, "_openrouter_provider_preferences_from_file"}
             ):
                 continue
-            if attr not in RUNTIME_SETTING_SPECS:
+            if attr not in RUNTIME_SETTING_SPECS and attr not in LEGACY_OPENROUTER_EFFORT_KEYS:
                 raise ValueError(f"Unknown runtime setting in {table}: {attr}")
             result[attr] = str(row["value"])
         if legacy is not None and "openrouter_request_options" not in result:
             result["openrouter_request_options"] = migrate_openrouter_provider_json(legacy)
         return result
 
-    return decode(startup, "runtime_config_startup"), decode(overrides, "runtime_config")
+    startup_values = decode(startup, "runtime_config_startup")
+    override_values = decode(overrides, "runtime_config")
+    migrate_openrouter_reasoning_rows(startup_values, override_values)
+    return startup_values, override_values
 
 
 def export_env(

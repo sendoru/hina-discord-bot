@@ -34,7 +34,7 @@ def main():
     try:
         store.settings.migrate_memory_read_mode()
         try:
-            store.settings.migrate_openrouter_request_options()
+            store.settings.migrate_openrouter_request_options(baseline=base.openrouter_request_options)
         except ValueError as exc:
             raise SystemExit(f"OpenRouter runtime config migration failed: {exc}") from None
         settings = RuntimeSettings(base, store)
