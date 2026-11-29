@@ -431,7 +431,8 @@ def test_dashboard_read_only_pages_render(tmp_path):
     assert "2026-09-21 09:00:00 KST" in overview.text
     assert 'class="freshness-badge freshness-danger"' in overview.text
     assert "마지막 기록" in overview.text
-    assert 'class="status-badge status-warning">completed · degraded</span>' in overview.text
+    degraded_badge = 'class="status-badge status-warning" title="completed · degraded">degraded</span>'
+    assert degraded_badge in overview.text
     assert 'href="/traces" aria-label="View all traces"' in overview.text
     assert 'href="/conversations" aria-label="View stored conversations"' in overview.text
     assert 'href="/analytics#usage-breakdown" aria-label="View API call breakdown"' in overview.text
@@ -445,7 +446,8 @@ def test_dashboard_read_only_pages_render(tmp_path):
     assert "Issue" in traces.text
     assert "<th>Issue</th>" not in traces.text
     assert "model_route_classify · CancelledError" not in traces.text
-    assert 'class="status-badge status-warning">completed · degraded</span>' in traces.text
+    assert degraded_badge in traces.text
+    assert degraded_badge in detail.text
     assert 'class="issue-count-badge"' in traces.text
     assert "⚠ 1" in traces.text
     assert 'class="wide-table trace-table"' in traces.text
