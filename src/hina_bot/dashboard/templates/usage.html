@@ -136,7 +136,7 @@
 
 <details class="panel usage-daily-values section-anchor" id="usage-daily-values">
   <summary>일별 수치</summary>
-  <div class="table-wrap" tabindex="0" role="region" aria-label="일별 API 요청 및 토큰 수치"><table>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="일별 API 요청 및 토큰 수치"><table class="usage-data-table">
     <thead><tr><th scope="col">Date</th><th scope="col">API requests</th><th scope="col">Input tokens</th><th scope="col">Output tokens</th></tr></thead>
     <tbody>{% for day in data.daily %}<tr><th scope="row">{{ day.day }}</th><td class="numeric">{{ number(day.calls) }}</td>
       <td class="numeric">{{ number(day.input_tokens) }}{% if day.calls %} <small>({{ day.input_known }}/{{ day.calls }})</small>{% endif %}</td>
@@ -148,7 +148,7 @@
 {% for dimension, heading in (("user_id", "사용자별 순위"), ("model", "모델별 사용량"), ("operation", "호출 목적별 사용량")) %}
 <section class="panel" id="usage-{{ dimension }}-breakdown">
   <h2>{{ heading }}</h2>
-  <div class="table-wrap" tabindex="0" role="region" aria-label="{{ heading }}"><table>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="{{ heading }}"><table class="usage-data-table">
     <thead><tr><th scope="col">{{ dimensions[dimension] }}</th>
     {% for key, title in metrics.items() %}
       <th scope="col" {% if dimension == "user_id" and sort == key %}aria-sort="descending"{% endif %}>

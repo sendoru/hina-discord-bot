@@ -202,7 +202,8 @@ bounded SQLite turn, when still retained
 
 Missing sources are expected. Rotation can remove telemetry before a raw turn expires, and bounded
 raw retention can remove the stored message before telemetry rotates. The UI shows correlation
-availability rather than treating either case as corruption.
+availability rather than treating either case as corruption. The Raw status filter uses the
+recorded status. The degraded badge marks completed traces with observed issues.
 
 On a single trace, **Latency breakdown** shows the measured preflight and turn-stage
 durations instead of analytics averages. Failed turn events can also contribute any
@@ -284,10 +285,11 @@ The dashboard uses the same server-rendered HTML on desktop and mobile. No separ
 JavaScript navigation layer is required.
 
 At 1000px and below the grouped sidebar becomes a native disclosure showing the current section.
+Escape closes the menu and returns focus to its toggle. The menu also closes when focus moves out.
 The header includes the access mode and display timezone. Metric groups use two columns on phones.
 Traces, Memory, and Reconciliation use compact result cards at phone widths. Shared summaries and
-Cursors reflow table rows into labeled fields. Dense analytical tables retain local horizontal
-scrolling. Conversation results keep their full Input and Reply in a disclosure, with search
+Cursors reflow table rows into labeled fields. Numeric cells keep each value and its unit on one
+line. Dense analytical tables retain local horizontal scrolling. Conversation results keep their full Input and Reply in a disclosure, with search
 matches or previews in the list. All raw IDs and values remain available.
 
 ## Observability epochs

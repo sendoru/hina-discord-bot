@@ -66,11 +66,32 @@ def build_fixture(root: Path):
             {"at": timestamp, "turn_id": turn_id, "operation": "answer",
              "model": model, "model_tier": "fixed", "total_tokens": 11165},
         )
+    streams["usage.jsonl"].append({
+        "at": timestamp, "turn_id": "trace-wrap-long", "operation": "answer",
+        "provider": "gemini", "model": "synthetic-model-" + "longidentifier" * 14,
+        "request_id": "trace-wrap-tokens", "input_tokens": 987654321, "output_tokens": 123456789,
+    })
     for name, rows in streams.items():
         with (root / name).open("a", encoding="utf-8") as stream:
             for row in rows:
                 stream.write(json.dumps(row, ensure_ascii=False) + "\n")
     return app, long_id
+
+
+def assert_single_line(cell, value: str):
+    lines = cell.evaluate("""(cell, value) => {
+        const range = document.createRange();
+        const text = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        while (text.nextNode()) {
+            const start = text.currentNode.textContent.indexOf(value);
+            if (start === -1) continue;
+            range.setStart(text.currentNode, start);
+            range.setEnd(text.currentNode, start + value.length);
+            return new Set([...range.getClientRects()].map(rect => rect.y)).size;
+        }
+        return 0;
+    }""", value)
+    assert lines == 1, (value, lines)
 
 
 def review(base_url: str, root: Path, long_id: str, browser_path: str | None):
@@ -118,7 +139,22 @@ def review(base_url: str, root: Path, long_id: str, browser_path: str | None):
                 if width == 390:
                     page.locator(".mobile-result-card > details > summary").first.click()
                     assert page.locator(".mobile-result-card > details").first.get_attribute("open") is not None
-                    page.locator(".mobile-nav > summary").click()
+                    menu = page.locator(".mobile-nav")
+                    toggle = menu.locator("summary")
+                    toggle.focus()
+                    page.keyboard.press("Enter")
+                    menu.locator("nav a").last.focus()
+                    page.keyboard.press("Escape")
+                    assert menu.get_attribute("open") is None
+                    assert toggle.evaluate("el => document.activeElement === el")
+
+                    page.keyboard.press("Enter")
+                    menu.locator("nav a").last.focus()
+                    page.keyboard.press("Tab")
+                    assert menu.get_attribute("open") is None
+                    assert page.locator("main :focus").is_visible()
+
+                    toggle.click()
                     page.locator(".mobile-nav-panel a[href='/traces']").click()
                     assert page.url.endswith("/traces")
                 page.close()
@@ -129,11 +165,7 @@ def review(base_url: str, root: Path, long_id: str, browser_path: str | None):
                 table = page.get_by_role("table")
                 for value in ("2026-09-22 09:00:00 KST", "guild", "fixed", "11165", "10741 ms", "10744 ms"):
                     cell = table.get_by_role("cell", name=value, exact=True).first
-                    assert cell.evaluate("""el => {
-                        const text = document.createRange();
-                        text.selectNodeContents(el);
-                        return new Set([...text.getClientRects()].map(rect => rect.y)).size === 1;
-                    }"""), (width, value)
+                    assert_single_line(cell, value)
                 assert page.locator(".brand-copy strong").evaluate("el => el.scrollWidth === el.clientWidth")
                 assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
                 page.screenshot(path=str(screenshots / f"{width}-trace-wrap.png"), full_page=True)
@@ -179,7 +211,23 @@ def review(base_url: str, root: Path, long_id: str, browser_path: str | None):
             assert page.locator('[name="start"]').is_hidden()
             page.locator(".usage-chart-panel a[href='#usage-daily-values']").first.click()
             assert page.locator("#usage-daily-values").get_attribute("open") is not None
+            token_cell = page.locator("#usage-model-breakdown td.numeric").filter(has_text="987,654,321")
+            assert_single_line(token_cell, "987,654,321")
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+
+            page.goto(base_url + "/traces/trace-ui")
+            page.locator("#trace-latency details summary").click()
+            assert_single_line(page.get_by_role("cell", name="4001 ms", exact=True).first, "4001 ms")
+            decisions = page.get_by_role("region", name="Gemini Decisions")
+            assert_single_line(decisions.get_by_role("cell", name="620 / 9000"), "9000")
+
+            page.goto(base_url + "/memory/1")
+            assert_single_line(page.get_by_role("cell", name="0.97", exact=True).first, "0.97")
+
             page.goto(base_url + "/analytics")
+            operation = page.locator("section.panel").filter(
+                has=page.get_by_role("heading", name="By operation", exact=True))
+            assert_single_line(operation.get_by_role("cell", name="4001", exact=True).last, "4001")
             page.evaluate("window.scrollTo(0, 900)")
             assert page.locator(".sidebar").bounding_box()["y"] == 0
             scrollable = next(region for region in page.locator(".table-wrap").all()

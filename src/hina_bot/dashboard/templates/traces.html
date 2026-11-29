@@ -33,7 +33,11 @@
           <option value="guild" {% if data.filters.scope == "guild" %}selected{% endif %}>guild</option>
           <option value="dm" {% if data.filters.scope == "dm" %}selected{% endif %}>dm</option>
         </select></div>
-        <div class="filter-field"><label for="filter-traces-status">Status</label><input id="filter-traces-status" name="status" value="{{ data.filters.status }}" placeholder="status"></div>
+        <div class="filter-field">
+          <label for="filter-traces-status">Raw status</label>
+          <input id="filter-traces-status" name="status" value="{{ data.filters.status }}" aria-describedby="trace-status-help" placeholder="completed">
+          <small id="trace-status-help" class="muted"><code>degraded</code>는 표시 상태입니다.</small>
+        </div>
         <div class="filter-field"><label for="filter-traces-tier">Tier</label><input id="filter-traces-tier" name="tier" value="{{ data.filters.tier }}" placeholder="tier"></div>
       </fieldset>
       <fieldset class="filter-cluster filter-cluster-2">

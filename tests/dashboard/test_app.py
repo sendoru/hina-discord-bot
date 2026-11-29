@@ -442,6 +442,8 @@ def test_dashboard_read_only_pages_render(tmp_path):
     assert "Current observability epoch #1" in traces.text
     assert 'aria-label="Observability epoch"' in traces.text
     assert "Advanced filters" in traces.text
+    assert "Raw status" in traces.text
+    assert 'aria-describedby="trace-status-help"' in traces.text
     assert "Final failure" in traces.text
     assert "Issue" in traces.text
     assert "<th>Issue</th>" not in traces.text

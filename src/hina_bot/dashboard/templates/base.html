@@ -6,6 +6,7 @@
   <title>{% block title %}Hina Dashboard{% endblock %}</title>
   <link rel="icon" type="image/webp" href="{{ static_asset('hina-dashboard-icon.webp') }}">
   <link rel="stylesheet" href="{{ static_asset('dashboard.css') }}">
+  <script defer src="{{ static_asset('mobile-nav.js') }}"></script>
   <script defer src="{{ static_asset('scope-picker.js') }}"></script>
   <script defer src="{{ static_asset('clipboard.js') }}"></script>
   {% if request.url.path == '/usage' %}<script defer src="{{ static_asset('usage.js') }}"></script>{% endif %}
