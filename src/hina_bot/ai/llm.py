@@ -90,7 +90,7 @@ class LLM:
 
     @client.setter
     def client(self, value):
-        self._primary_clients[self._provider_key()] = value
+        self.__dict__.setdefault("_primary_clients", {})[self._provider_key()] = value
 
     def _create_primary_client(self):
         from .providers import create_provider_client
