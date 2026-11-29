@@ -137,7 +137,7 @@ def test_export_db_precedence_and_startup_only_env(tmp_path):
         settings.capture_startup_snapshot()
         settings.set_text("LLM_MODEL", "db-model")
         settings.set_text("OUTPUT_REPAIR_MODE", "conservative")
-        settings.set_text("OPENROUTER_PROVIDER_PREFERENCES", '{"only":["fixture"],"zdr":true}')
+        settings.set_text("OPENROUTER_REQUEST_OPTIONS", '{"provider":{"only":["fixture"],"zdr":true}}')
     finally:
         store.close()
 
@@ -154,8 +154,8 @@ def test_export_db_precedence_and_startup_only_env(tmp_path):
     assert not dropped
     assert count > 0
     assert override_count == 3
-    assert json.loads(exported["OPENROUTER_PROVIDER_PREFERENCES"]) == {
-        "only": ["fixture"], "zdr": True,
+    assert json.loads(exported["OPENROUTER_REQUEST_OPTIONS"]) == {
+        "provider": {"only": ["fixture"], "zdr": True},
     }
 
     output = tmp_path / ".env.exported"
@@ -258,34 +258,80 @@ def test_export_ignores_retired_followup_and_converts_stored_modes(tmp_path):
     assert "MEMORY_SESSION_FOLLOWUP" not in result
 
 
-def test_preferences_file_normalize_and_effective_export(tmp_path):
+def test_options_file_normalize_and_effective_export(tmp_path):
     env = tmp_path / ".env"
     env.write_text(
-        "OPENROUTER_PROVIDER_PREFERENCES_FILE=config/preferences.json\n",
+        "OPENROUTER_REQUEST_OPTIONS_FILE=config/preferences.json\n",
         encoding="utf-8",
     )
     template = ROOT / ".env.example"
     normalized, dropped = normalize_env(env, template)
     assert not dropped
-    assert parse_values(normalized)["OPENROUTER_PROVIDER_PREFERENCES_FILE"] == "config/preferences.json"
+    assert parse_values(normalized)["OPENROUTER_REQUEST_OPTIONS_FILE"] == "config/preferences.json"
     db_path = tmp_path / "db.sqlite3"
     store = Store.create(str(db_path))
     try:
         runtime = RuntimeSettings(
             Settings(
                 discord_token="token",
-                openrouter_provider_preferences={"sort": "latency"},
-                openrouter_provider_preferences_file="config/preferences.json",
+                openrouter_request_options={"provider": {"sort": "latency"}},
+                openrouter_request_options_file="config/preferences.json",
             ),
             store,
         )
         runtime.capture_startup_snapshot()
-        for override, expected in ((None, "latency"), ('{"sort":"price"}', "price")):
+        for override, expected in ((None, "latency"), ('{"provider":{"sort":"price"}}', "price")):
             if override is not None:
-                runtime.set_text("OPENROUTER_PROVIDER_PREFERENCES", override)
+                runtime.set_text("OPENROUTER_REQUEST_OPTIONS", override)
             rendered, _, _, _ = export_env(env, template, db_path)
             values = parse_values(rendered)
-            assert values["OPENROUTER_PROVIDER_PREFERENCES_FILE"] == ""
-            assert json.loads(values["OPENROUTER_PROVIDER_PREFERENCES"]) == {"sort": expected}
+            assert values["OPENROUTER_REQUEST_OPTIONS_FILE"] == ""
+            assert json.loads(values["OPENROUTER_REQUEST_OPTIONS"]) == {"provider": {"sort": expected}}
+    finally:
+        store.close()
+
+
+def test_normalize_migrates_legacy_openrouter_inline_and_file(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    env = tmp_path / ".env"
+    file = tmp_path / "preferences.json"
+    inline = 'OPENROUTER_PROVIDER_PREFERENCES={"sort":"price"}\n'
+    file_assignment = "OPENROUTER_PROVIDER_PREFERENCES_FILE=preferences.json\n"
+    file.write_text('{"zdr":true}', encoding="utf-8")
+    for contents, expected in (
+        (inline, {"provider": {"sort": "price"}}),
+        (inline + file_assignment, {"provider": {"zdr": True}}),
+        (inline + file_assignment + 'OPENROUTER_REQUEST_OPTIONS={"temperature":0.8}\n',
+         {"temperature": 0.8}),
+    ):
+        env.write_text(contents, encoding="utf-8")
+        output, _ = normalize_env(env, ROOT / ".env.example")
+        values = parse_values(output)
+        assert json.loads(values["OPENROUTER_REQUEST_OPTIONS"]) == expected
+        assert values["OPENROUTER_REQUEST_OPTIONS_FILE"] == ""
+        assert not any(key.startswith("OPENROUTER_PROVIDER_PREFERENCES") for key in values)
+        assert file.read_text(encoding="utf-8") == '{"zdr":true}'
+
+    env.write_text("OPENROUTER_PROVIDER_PREFERENCES_FILE=absent.json\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="legacy OPENROUTER_PROVIDER_PREFERENCES_FILE"):
+        normalize_env(env, ROOT / ".env.example")
+
+
+def test_export_migrates_legacy_db_value_without_writing_db(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("OPENROUTER_PROVIDER_PREFERENCES_FILE=absent.json\n", encoding="utf-8")
+    db_path = tmp_path / "db.sqlite3"
+    store = Store.create(str(db_path))
+    try:
+        store.settings.replace_startup_snapshot([
+            ("openrouter_provider_preferences", '{"sort":"price"}'),
+            ("_openrouter_provider_preferences_from_file", "true"),
+        ])
+        store.settings.set_runtime_value("openrouter_provider_preferences", '{"zdr":true}')
+        output, _, _, _ = export_env(env, ROOT / ".env.example", db_path)
+        values = parse_values(output)
+        assert json.loads(values["OPENROUTER_REQUEST_OPTIONS"]) == {"provider": {"zdr": True}}
+        assert values["OPENROUTER_REQUEST_OPTIONS_FILE"] == ""
+        assert store.settings.runtime_values() == {"openrouter_provider_preferences": '{"zdr":true}'}
     finally:
         store.close()

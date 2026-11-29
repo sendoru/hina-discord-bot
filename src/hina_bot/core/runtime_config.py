@@ -33,7 +33,7 @@ from .config import (
     parse_external_context_policy,
     parse_openai_effort,
     parse_openrouter_effort,
-    parse_openrouter_preferences,
+    parse_openrouter_request_options,
     parse_pdf_scope,
     parse_pdf_transport,
 )
@@ -81,7 +81,7 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "memory_output_tokens": "장기 기억 요약·추출 요청에 사용할 최대 출력 토큰 예산입니다.",
     "routing_classifier_max_output_tokens": "semantic/web routing classifier 응답에 허용할 최대 출력 토큰 예산입니다.",
     "openrouter_reasoning_effort": "OpenRouter reasoning effort. default uses the model default.",
-    "openrouter_provider_preferences": "OpenRouter upstream routing and retention policy (JSON).",
+    "openrouter_request_options": "OpenRouter Responses request options (JSON).",
     "openrouter_fast_reasoning_effort": "OpenRouter fast reasoning effort; inherit uses the fixed setting.",
     "openrouter_smart_reasoning_effort": "OpenRouter smart reasoning effort; inherit uses the fixed setting.",
     "openai_reasoning_effort": "OpenAI fixed 추론 강도입니다. default는 모델 기본값을 사용합니다.",
@@ -251,8 +251,8 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
         "openrouter_smart_reasoning_effort", "OPENROUTER_SMART_REASONING_EFFORT", "string",
         choices=("inherit", *OPENROUTER_REASONING_EFFORTS),
     ),
-    "openrouter_provider_preferences": _runtime_spec(
-        "openrouter_provider_preferences", "OPENROUTER_PROVIDER_PREFERENCES", "provider_preferences",
+    "openrouter_request_options": _runtime_spec(
+        "openrouter_request_options", "OPENROUTER_REQUEST_OPTIONS", "openrouter_request_options",
     ),
     "openai_reasoning_effort": _runtime_spec(
         "openai_reasoning_effort", "OPENAI_REASONING_EFFORT", "string", choices=OPENAI_REASONING_EFFORTS,
@@ -399,7 +399,7 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
     ),
 }
 
-OPENROUTER_PREFERENCES_FILE_SNAPSHOT_KEY = "_openrouter_provider_preferences_from_file"
+OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY = "_openrouter_request_options_from_file"
 
 ENV_TO_RUNTIME_ATTR = {spec.env_name: attr for attr, spec in RUNTIME_SETTING_SPECS.items()}
 
@@ -418,8 +418,8 @@ def runtime_setting_attr(key: str) -> str:
 
 
 def parse_runtime_value(spec: RuntimeSettingSpec, raw: str, *, settings=None) -> Any:
-    if spec.kind == "provider_preferences":
-        return parse_openrouter_preferences(raw)
+    if spec.kind == "openrouter_request_options":
+        return parse_openrouter_request_options(raw)
     if spec.kind == "prefixes":
         return parse_call_prefixes(raw)
     text = raw.strip()
@@ -512,9 +512,9 @@ def encode_runtime_value(value: Any) -> str:
 
 
 def decode_runtime_value(spec: RuntimeSettingSpec, encoded: str, *, settings=None) -> Any:
+    if spec.kind == "openrouter_request_options":
+        return parse_openrouter_request_options(encoded)
     value = json.loads(encoded)
-    if spec.kind == "provider_preferences":
-        return parse_openrouter_preferences(encoded)
     if spec.kind in {"bool", "optional_bool"}:
         if spec.kind == "optional_bool" and value is None:
             return None
@@ -639,8 +639,8 @@ class RuntimeSettings:
             (attr, encode_runtime_value(getattr(self._base, attr)))
             for attr in RUNTIME_SETTING_SPECS
         ]
-        if self._base.openrouter_provider_preferences_file:
-            rows.append((OPENROUTER_PREFERENCES_FILE_SNAPSHOT_KEY, "true"))
+        if self._base.openrouter_request_options_file:
+            rows.append((OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY, "true"))
         self._store.settings.replace_startup_snapshot(rows)
 
     @property

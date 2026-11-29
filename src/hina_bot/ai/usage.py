@@ -15,6 +15,7 @@ from uuid import uuid4
 from hina_bot.core.build_info import build_metadata
 from hina_bot.core.observability import current_turn_id
 
+from .openrouter_request import openrouter_trace_row
 from .provider_contract import response_usage, stored_interaction_id
 
 _TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens", "cached_tokens", "reasoning_tokens")
@@ -397,7 +398,7 @@ class UsageLogger:
         provider = getattr(client, "provider_name", "")
         if isinstance(provider, str) and provider:
             row["provider"] = provider
-        if provider in {"openai", "openrouter"} and kwargs.get("reasoning"):
+        if provider == "openai" and kwargs.get("reasoning"):
             row["requested_reasoning_effort"] = (
                 "none" if kwargs["reasoning"].get("enabled") is False else kwargs["reasoning"].get("effort")
             )
@@ -519,6 +520,7 @@ class UsageLogger:
                 row["response_error_codes"] = list(dict.fromkeys(error_codes))
             return response
 
+        trace_token = openrouter_trace_row.set(row) if provider == "openrouter" else None
         try:
             if deadline_seconds is None:
                 return await perform_request()
@@ -545,6 +547,8 @@ class UsageLogger:
             record_partial_attempts()
             raise
         finally:
+            if trace_token is not None:
+                openrouter_trace_row.reset(trace_token)
             row["elapsed_ms"] = round((perf_counter() - started) * 1000)
             # Background extraction can outlive the Discord exchange that spawned it.
             if accumulate and operation != "extract_server_memory":

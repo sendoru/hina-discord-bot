@@ -20,6 +20,8 @@ def operation_options(settings, domain, model, tier, *, provider=None, thinking_
             options["reasoning"] = {"enabled": False} if effort == "none" else {"effort": effort}
         if domain == "answer":
             options["include"] = ["reasoning.encrypted_content"]
+        else:
+            options["_hina_openrouter_preserve_output"] = True
     if provider == "gemini":
         if thinking_level is not None:
             options["thinking_level"] = thinking_level

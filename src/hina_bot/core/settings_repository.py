@@ -6,6 +6,7 @@ callers must not wrap unrelated settings writes in a memory extraction batch.
 
 import sqlite3
 
+from .config import migrate_openrouter_provider_json
 from .scope_overrides import CHATLOG_CAPTURE_NOTE_PREFIX
 
 
@@ -127,6 +128,32 @@ class SettingsRepository:
                     f"UPDATE {table} SET value=? WHERE key='rag_mode' AND trim(value) IN (?, ?)",
                     ('"full"', '"v1"', '"decision_shadow"'),
                 )
+
+    def migrate_openrouter_request_options(self) -> None:
+        """Upgrade persisted provider-only values once, keeping new rows and timestamps."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            for table in ("runtime_config", "runtime_config_startup"):
+                legacy = self.db.execute(
+                    f"SELECT value FROM {table} WHERE key='openrouter_provider_preferences'"
+                ).fetchone()
+                if legacy is not None and self.db.execute(
+                    f"SELECT 1 FROM {table} WHERE key='openrouter_request_options'"
+                ).fetchone() is None:
+                    self.db.execute(
+                        f"UPDATE {table} SET key='openrouter_request_options',value=? "
+                        "WHERE key='openrouter_provider_preferences'",
+                        (migrate_openrouter_provider_json(legacy[0]),),
+                    )
+                self.db.execute(f"DELETE FROM {table} WHERE key='openrouter_provider_preferences'")
+            self.db.execute(
+                "UPDATE OR IGNORE runtime_config_startup "
+                "SET key='_openrouter_request_options_from_file' "
+                "WHERE key='_openrouter_provider_preferences_from_file'"
+            )
+            self.db.execute(
+                "DELETE FROM runtime_config_startup WHERE key='_openrouter_provider_preferences_from_file'"
+            )
 
     def runtime_values(self) -> dict[str, str]:
         rows = self.db.execute(

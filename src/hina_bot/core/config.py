@@ -33,16 +33,48 @@ def _valid_openrouter_number(value, *, allow_zero=False) -> bool:
         return False
 
 
-def parse_openrouter_preferences(value: str) -> dict:
-    preferences = json.loads(value)
-    allowed = {
-        "only", "order", "ignore", "allow_fallbacks", "require_parameters", "data_collection", "zdr",
-        "sort", "preferred_max_latency", "preferred_min_throughput", "max_price",
-    }
+_OPENROUTER_PROVIDER_FIELDS = frozenset({
+    "only", "order", "ignore", "allow_fallbacks", "require_parameters", "data_collection", "zdr",
+    "sort", "preferred_max_latency", "preferred_min_throughput", "max_price",
+})
+
+# These control the bot's model, content, tool loop, output shape/budget, or transport.
+_OPENROUTER_MANAGED_FIELDS = frozenset({
+    "model", "models", "route", "preset", "input", "messages", "instructions", "prompt",
+    "tools", "tool_choice", "functions", "function_call", "parallel_tool_calls", "max_tool_calls",
+    "stop_server_tools_when", "plugins", "transforms", "stream", "stream_options", "background",
+    "response_format", "text", "modalities", "n", "best_of", "include", "truncation",
+    "max_tokens", "max_completion_tokens", "max_output_tokens", "max_new_tokens",
+    "min_tokens", "min_output_tokens",
+    "store", "previous_response_id", "previous_interaction_id", "conversation", "session_id",
+    "reasoning_effort", "extra_body", "extra_headers", "extra_query", "timeout",
+})
+
+
+def _unique_json_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON property")
+    return result
+
+
+def _openrouter_json_object(raw: str, name: str) -> dict:
+    try:
+        value = json.loads(raw, object_pairs_hook=_unique_json_object)
+        # Reject non-finite numbers and unpaired surrogates before HTTP serialization.
+        json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (ValueError, RecursionError):
+        raise ValueError(f"Invalid {name}: expected valid JSON with unique keys") from None
+    if not isinstance(value, dict):
+        raise ValueError(f"Invalid {name}: expected a JSON object")  # noqa: TRY004
+    return value
+
+
+def _validate_openrouter_provider(preferences) -> None:
+    if not isinstance(preferences, dict):
+        raise ValueError("Invalid OpenRouter provider: expected an object")  # noqa: TRY004
     sorts = ("price", "latency", "throughput")
     percentiles = {"p50", "p75", "p90", "p99"}
-    if not isinstance(preferences, dict) or preferences.keys() - allowed:
-        raise ValueError("Invalid OPENROUTER_PROVIDER_PREFERENCES fields")
     for key, item in preferences.items():
         if key in {"only", "order", "ignore"}:
             valid = (isinstance(item, list) and 0 < len(item) <= 64
@@ -65,24 +97,64 @@ def parse_openrouter_preferences(value: str) -> dict:
                 and not item.keys() - {"prompt", "completion", "request"}
                 and all(_valid_openrouter_number(number, allow_zero=True) for number in item.values())
             )
-        else:
+        elif key in {"allow_fallbacks", "require_parameters", "zdr"}:
             valid = isinstance(item, bool)
+        else:
+            continue
         if not valid:
             raise ValueError(f"Invalid OpenRouter provider preference {key}")
-    return preferences
 
 
-def load_openrouter_preferences(file_name: str, inline: str) -> dict:
+def parse_openrouter_request_options(raw: str) -> dict:
+    options = _openrouter_json_object(raw, "OPENROUTER_REQUEST_OPTIONS")
+    validate_openrouter_request_options(options)
+    return options
+
+
+def validate_openrouter_request_options(options: dict) -> None:
+    managed = _OPENROUTER_MANAGED_FIELDS.intersection(options)
+    if managed:
+        fields = ", ".join(sorted(managed))
+        raise ValueError(f"OpenRouter request options contain managed fields: {fields}")
+    if any(key.startswith("_hina_") for key in options):
+        raise ValueError("OpenRouter request options contain a reserved internal field")
+    if _OPENROUTER_PROVIDER_FIELDS.intersection(options):
+        raise ValueError("OpenRouter routing preferences belong inside the provider object")
+    if options.get("provider") is not None:
+        _validate_openrouter_provider(options["provider"])
+    reasoning = options.get("reasoning")
+    if reasoning is None:
+        return
+    if not isinstance(reasoning, dict):
+        raise ValueError("Invalid OpenRouter reasoning: expected an object or null")  # noqa: TRY004
+    if "effort" in reasoning and reasoning["effort"] not in OPENROUTER_REASONING_EFFORTS[1:]:
+        raise ValueError("Invalid OpenRouter reasoning.effort")
+    if "enabled" in reasoning and not isinstance(reasoning["enabled"], bool):
+        raise ValueError("Invalid OpenRouter reasoning.enabled")
+    if "exclude" in reasoning and reasoning["exclude"] is not False:
+        raise ValueError("OpenRouter reasoning.exclude must be false to preserve replay")
+    if reasoning.get("enabled") is False and reasoning.get("effort") not in (None, "none"):
+        raise ValueError("Conflicting OpenRouter reasoning.enabled and reasoning.effort")
+
+
+def migrate_openrouter_provider_json(raw: str) -> str:
+    """Convert a saved provider-only object for the offline tools or DB upgrade."""
+    provider = _openrouter_json_object(raw, "legacy OpenRouter provider preferences")
+    _validate_openrouter_provider(provider)
+    return json.dumps({"provider": provider} if provider else {}, ensure_ascii=False, separators=(",", ":"))
+
+
+def load_openrouter_request_options(file_name: str, inline: str) -> dict:
     """Load the startup baseline; an explicit file never silently falls back."""
     if not file_name:
-        return parse_openrouter_preferences(inline)
+        return parse_openrouter_request_options(inline)
     path = Path(file_name)
     try:
-        return parse_openrouter_preferences(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
-        raise ValueError(
-            f"Invalid OPENROUTER_PROVIDER_PREFERENCES_FILE ({path}): {exc}"
-        ) from exc
+        return parse_openrouter_request_options(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError):
+        raise ValueError("Unable to read OPENROUTER_REQUEST_OPTIONS_FILE") from None
+    except ValueError as exc:
+        raise ValueError(f"Invalid OPENROUTER_REQUEST_OPTIONS_FILE: {exc}") from None
 
 
 def parse_openai_effort(value: str) -> str:
@@ -227,6 +299,12 @@ def migrate_legacy_env_values(values, *, warn: bool = False) -> dict[str, str]:
         logging.getLogger("hina").warning(
             "Retired configuration migrated on read; update the environment or run hina-env-normalize"
         )
+    if warn and (
+        values.get("OPENROUTER_PROVIDER_PREFERENCES") or values.get("OPENROUTER_PROVIDER_PREFERENCES_FILE")
+    ):
+        logging.getLogger("hina").warning(
+            "Retired OpenRouter provider preference variables are ignored; run hina-env-normalize"
+        )
     return result
 
 
@@ -267,8 +345,8 @@ class Settings:
     gemini_api_key: str = ""
     openrouter_affinity_secret: str = field(default="", repr=False)
     openrouter_api_key: str = ""
-    openrouter_provider_preferences: dict = field(default_factory=dict)
-    openrouter_provider_preferences_file: str = ""
+    openrouter_request_options: dict = field(default_factory=dict, repr=False)
+    openrouter_request_options_file: str = ""
     openrouter_reasoning_effort: str = "default"
     openrouter_fast_reasoning_effort: str = "inherit"
     openrouter_smart_reasoning_effort: str = "inherit"
@@ -663,12 +741,12 @@ class Settings:
             openai_api_key=keys["openai"], gemini_api_key=keys["gemini"],
             openrouter_affinity_secret=os.getenv("OPENROUTER_AFFINITY_SECRET", "").strip(),
             openrouter_api_key=keys["openrouter"],
-            openrouter_provider_preferences=load_openrouter_preferences(
-                os.getenv("OPENROUTER_PROVIDER_PREFERENCES_FILE", "").strip(),
-                os.getenv("OPENROUTER_PROVIDER_PREFERENCES", "{}"),
+            openrouter_request_options=load_openrouter_request_options(
+                os.getenv("OPENROUTER_REQUEST_OPTIONS_FILE", "").strip(),
+                os.getenv("OPENROUTER_REQUEST_OPTIONS", "{}"),
             ),
-            openrouter_provider_preferences_file=os.getenv(
-                "OPENROUTER_PROVIDER_PREFERENCES_FILE", ""
+            openrouter_request_options_file=os.getenv(
+                "OPENROUTER_REQUEST_OPTIONS_FILE", ""
             ).strip(),
             openrouter_reasoning_effort=parse_openrouter_effort(os.getenv("OPENROUTER_REASONING_EFFORT", "default")),
             openrouter_fast_reasoning_effort=parse_openrouter_effort(

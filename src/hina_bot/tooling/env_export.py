@@ -8,10 +8,10 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from hina_bot.core.config import migrate_legacy_env_values
+from hina_bot.core.config import migrate_openrouter_provider_json
 from hina_bot.core.db_connections import open_readonly
 from hina_bot.core.runtime_config import (
-    OPENROUTER_PREFERENCES_FILE_SNAPSHOT_KEY,
+    OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY,
     RUNTIME_SETTING_SPECS,
     decode_runtime_value,
 )
@@ -19,6 +19,7 @@ from hina_bot.core.runtime_config import (
 from .env_template import (
     atomic_write,
     ensure_distinct_output,
+    migrate_dotenv_values,
     parse_values,
     read_text,
     render_template,
@@ -32,7 +33,7 @@ def _runtime_to_env(attr: str, encoded: str) -> str | None:
     except (TypeError, ValueError) as exc:
         raise ValueError(f"Invalid DB runtime setting {attr}: {exc}") from exc
 
-    if spec.kind == "provider_preferences":
+    if spec.kind == "openrouter_request_options":
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     if spec.kind == "optional_bool":
         return None if value is None else str(value).lower()
@@ -58,18 +59,24 @@ def _read_runtime_db(db_path: Path) -> tuple[dict[str, str], dict[str, str]]:
 
     def decode(rows: list[sqlite3.Row], table: str) -> dict[str, str]:
         result: dict[str, str] = {}
+        legacy = None
         for row in rows:
             attr = str(row["key"])
+            if attr == "openrouter_provider_preferences":
+                legacy = str(row["value"])
+                continue
             if attr == "memory_session_followup":
                 continue
             if (
                 table == "runtime_config_startup"
-                and attr == OPENROUTER_PREFERENCES_FILE_SNAPSHOT_KEY
+                and attr in {OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY, "_openrouter_provider_preferences_from_file"}
             ):
                 continue
             if attr not in RUNTIME_SETTING_SPECS:
                 raise ValueError(f"Unknown runtime setting in {table}: {attr}")
             result[attr] = str(row["value"])
+        if legacy is not None and "openrouter_request_options" not in result:
+            result["openrouter_request_options"] = migrate_openrouter_provider_json(legacy)
         return result
 
     return decode(startup, "runtime_config_startup"), decode(overrides, "runtime_config")
@@ -82,7 +89,9 @@ def export_env(
     existing = parse_values(read_text(env_path))
     template = read_text(template_path)
     startup, overrides = _read_runtime_db(db_path)
-    values = migrate_legacy_env_values(existing)
+    # An effective DB value supersedes the startup file, which may no longer be mounted.
+    has_openrouter_snapshot = "openrouter_request_options" in startup.keys() | overrides.keys()
+    values = migrate_dotenv_values(existing, migrate_openrouter=not has_openrouter_snapshot)
     disabled: set[str] = set()
 
     for attr, spec in RUNTIME_SETTING_SPECS.items():
@@ -94,8 +103,8 @@ def export_env(
             continue
         value = _runtime_to_env(attr, encoded)
         # Export the captured effective JSON, not a reference that could override it.
-        if spec.kind == "provider_preferences":
-            values["OPENROUTER_PROVIDER_PREFERENCES_FILE"] = ""
+        if spec.kind == "openrouter_request_options":
+            values["OPENROUTER_REQUEST_OPTIONS_FILE"] = ""
         if value is None:
             values.pop(spec.env_name, None)
             disabled.add(spec.env_name)

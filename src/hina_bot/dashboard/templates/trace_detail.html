@@ -118,6 +118,12 @@
               {% if call.provider == "openrouter" %}
               <div>Returned model {{ call.actual_model or "—" }} · upstream {{ call.upstream_provider or "—" }}</div>
               <div>Generation <code>{{ call.generation_id or "—" }}</code> · USD {{ observed(call.cost_usd) }} · cache write {{ observed(call.cache_write_tokens) }}</div>
+              {% if call.openrouter_request_options %}
+              <details class="runtime-json-preview">
+                <summary>OpenRouter request options</summary>
+                <pre>{{ call.openrouter_request_options | tojson(indent=2) }}</pre>
+              </details>
+              {% endif %}
               {% endif %}
             </td>
             <td>{{ call.status or "—" }}</td>

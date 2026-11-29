@@ -33,6 +33,10 @@ def main():
     provider = None
     try:
         store.settings.migrate_memory_read_mode()
+        try:
+            store.settings.migrate_openrouter_request_options()
+        except ValueError as exc:
+            raise SystemExit(f"OpenRouter runtime config migration failed: {exc}") from None
         settings = RuntimeSettings(base, store)
         try:
             admin = AdminDatabase.open_existing(base.db_path)

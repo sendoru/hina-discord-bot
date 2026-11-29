@@ -4,6 +4,10 @@ Notable user-facing, operator-facing, compatibility, and migration changes are t
 
 ## Unreleased
 
+- OpenRouter의 생성 옵션을 `OPENROUTER_REQUEST_OPTIONS` / `OPENROUTER_REQUEST_OPTIONS_FILE`로
+  설정할 수 있습니다(#655). 기존 환경 설정은 [dotenv 정규화](docs/env-tools.md#openrouter-설정-이전)로
+  옮기고, 저장된 SQLite override는 봇 시작 시 변환합니다.
+
 - 설정집의 `v1`과 설정집·개인 기억의 `decision_shadow`를 퇴역시킵니다. 기존 환경 설정과 DB 값은 `full`로 이관합니다. 기존 `v1` 사용자는 정적 설정집 전체가 답변 입력에 포함됩니다.
 
 ### Added

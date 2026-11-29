@@ -22,6 +22,8 @@ def test_options_follow_operation_provider(domain, provider):
         expected["reasoning"] = {"effort": "low"}
     if provider in {"openai", "openrouter"} and domain == "answer":
         expected["include"] = ["reasoning.encrypted_content"]
+    elif provider == "openrouter":
+        expected["_hina_openrouter_preserve_output"] = True
     assert options == expected
 
 

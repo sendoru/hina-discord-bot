@@ -533,31 +533,54 @@ consolidation failure without exposing source text.
 
 OpenRouter는 기존 adapter를 사용한다. 이 경계는 provider 간 자동 전송, 모델별 도구 검색 또는 operation별 라우팅을 추가하지 않는다.
 
-### OpenRouter upstream routing
+### OpenRouter request options
 
-Set `OPENROUTER_PROVIDER_PREFERENCES` to a JSON object. An empty object uses
-OpenRouter account and routing defaults. Use `only` to restrict eligible
-providers, `order` to rank them, and `allow_fallbacks` to control upstream
-fallback. These settings apply to the selected model. Set `require_parameters`
-to true to request endpoint filtering, `data_collection` to `deny` to restrict
-data collection, and `zdr` to true to request zero-retention endpoints.
-An empty object makes no retention guarantee.
-Use `ignore` to exclude providers, and `sort` (price, latency, throughput,
-or an object with `by` and optional `partition`: model/none) to set ordering.
-`preferred_max_latency` (seconds) and `preferred_min_throughput` (tokens/sec)
-accept a positive number or an object with p50/p75/p90/p99 cutoffs. These are
-preferences, not hard limits. `max_price` accepts nonnegative numeric prompt
-and completion caps in USD per million tokens and a request cap in USD per request.
-Explicit sorting replaces OpenRouter's default balancing. For example:
+Set `OPENROUTER_REQUEST_OPTIONS` to a JSON object using the top-level OpenRouter
+`/responses` request structure. It applies to generation calls routed to
+OpenRouter, including answers and tool continuations, memory work, the semantic
+classifier when configured for OpenRouter, repair, and knowledge ingest.
 
 ```dotenv
-OPENROUTER_PROVIDER_PREFERENCES='{"sort":"price","preferred_max_latency":{"p90":3,"p99":8},"preferred_min_throughput":{"p90":50}}'
+OPENROUTER_REQUEST_OPTIONS='{"provider":{"order":["SiliconFlow"],"allow_fallbacks":false},"reasoning":{"effort":"low"},"temperature":0.8}'
 ```
 
-See [provider routing](https://openrouter.ai/docs/guides/routing/provider-selection).
+Other upstream options such as `top_p` and `service_tier` pass through. OpenRouter
+and the chosen model determine which options they accept. The bot validates a
+JSON object, rejects duplicate keys and non-finite numbers, and checks the
+routing and reasoning fields it uses.
+
+- The bot controls model selection (`model`, `models`, `route`, `preset`),
+  instructions and inputs, tools and plugins, output shape and token limits,
+  streaming and background execution, continuation and storage, and
+  per-conversation `session_id`. Startup and runtime config reject these keys,
+  including equivalent fields such as `messages`, `response_format`, `text`,
+  `max_tokens`, `max_completion_tokens`, and `max_output_tokens`.
+- Generation options override bot defaults. Use `reasoning` for OpenRouter
+  Responses. When present, the entire value takes precedence over fixed,
+  fast, and smart reasoning settings. An explicit `null` clears those defaults.
+  The bot retains encrypted reasoning for replay.
+- The bot omits a global `stop` sequence from calls with tools or required
+  output contracts, including memory extraction, summarization, classification,
+  repair, and knowledge ingest. It preserves the operation's model, prompt,
+  schema and output budget. OpenRouter Decision routing still uses the
+  full-context fallback.
+- An empty object uses the bot's defaults for request options. Within
+  `provider`, use `only` and `ignore` to restrict providers, `order` to rank
+  them, and `allow_fallbacks` to control upstream fallback for the chosen model.
+  `data_collection: "deny"` and `zdr: true` request retention restrictions.
+  With no provider preferences, account and routing defaults apply.
+  `sort` accepts price, latency, throughput, or an object with `by` and
+  optional `partition` (model or none). Latency (seconds) and throughput
+  (tokens per second) preferences accept a positive number or p50/p75/p90/p99
+  cutoffs. `max_price` accepts prompt and completion caps in USD per million
+  tokens and a request cap in USD per request.
+
+See the [Responses API](https://openrouter.ai/docs/api/api-reference/responses/create-a-response)
+and [provider routing](https://openrouter.ai/docs/guides/routing/provider-selection).
 
 `OPENROUTER_REASONING_EFFORT` accepts default, none, minimal, low, medium, high
-xhigh or max. Default omits the reasoning field. None requests disabled reasoning.
+xhigh or max. When the request options omit reasoning, default omits the reasoning
+field and none requests disabled reasoning.
 OPENROUTER_FAST_REASONING_EFFORT and OPENROUTER_SMART_REASONING_EFFORT override
 the fixed setting (inherit preserves it; default omits reasoning for that tier).
 Set OPENROUTER_AFFINITY_SECRET to a private random secret to enable answer cache
@@ -601,12 +624,34 @@ are disabled for OpenRouter. Upstream retries follow the routing preferences.
 
 OpenRouter audio is request-scoped. The pending memory-audio store remains Gemini-only.
 
-### External provider preferences file
+### Startup file, runtime override, and migration
 
-Copy `config/openrouter_provider_preferences.example.json` to `config/openrouter_provider_preferences.json`, move your existing provider preferences JSON into it and set `OPENROUTER_PROVIDER_PREFERENCES_FILE=config/openrouter_provider_preferences.json` in your startup env (`.env.local` for the supplied Compose service). Relative paths are resolved from the process working directory. Compose mounts `./config` at `/app/config` read-only; ensure the file is readable by the container user. Other deployments can supply an equivalent read-only mount.
+Copy `config/openrouter_request_options.example.json` to
+`config/openrouter_request_options.json` and set
+`OPENROUTER_REQUEST_OPTIONS_FILE=config/openrouter_request_options.json`.
+Paths are relative to the process working directory. Compose mounts `./config`
+read-only at `/app/config`.
 
-The startup baseline is loaded once; editing the file requires a bot restart. A nonempty file path takes precedence over the legacy inline `OPENROUTER_PROVIDER_PREFERENCES`; a missing or invalid file is a startup error. DB runtime overrides still take precedence over the loaded baseline, and resetting one or all overrides restores that baseline without changing the file. The dashboard shows a JSON summary and a multiline override editor. The example is intentionally empty (`{}`); supply your own routing policy.
+The runtime DB override replaces the whole object. Reset restores the startup
+baseline. Startup uses the file when a path is set, then inline JSON, then
+`{}`. An unreadable or invalid file fails startup. Restart to reload edits to
+the file. An active provider operation retains its pinned runtime options.
 
+Before upgrading, wrap old provider-only JSON under `"provider"` and change
+`OPENROUTER_PROVIDER_PREFERENCES` to `OPENROUTER_REQUEST_OPTIONS`. For an external
+file, wrap the JSON in the file and change the environment variable to
+`OPENROUTER_REQUEST_OPTIONS_FILE`. For an automatic conversion to inline JSON,
+run `uv run hina-env-normalize --env .env.local --write` from the project root
+(use the actual dotenv filename). The tool backs up the dotenv file and
+leaves the original JSON file in place. At first bot startup the saved SQLite
+override is converted to the new key. The dashboard provides a collapsed JSON
+preview, multiline editor, and startup-source indicator. See [dotenv tooling](env-tools.md).
+
+The usage trace records the effective request options after endpoint pinning
+and `require_parameters` handling. It shows known numeric and enum settings,
+routing flags and counts. Free-form option names and values, provider lists,
+metadata and session identifiers are excluded from the trace. Keep credentials
+in startup secrets because runtime config displays the editable JSON.
 
 ### Global provider hot switch
 

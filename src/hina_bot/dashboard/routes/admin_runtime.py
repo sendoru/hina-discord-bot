@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from hina_bot.core.runtime_config import (
-    OPENROUTER_PREFERENCES_FILE_SNAPSHOT_KEY,
+    OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY,
     PROVIDER_ROUTE_KEYS,
     RUNTIME_SETTING_SPECS,
     decode_runtime_value,
@@ -71,7 +71,7 @@ RUNTIME_CONFIG_SECTIONS = (
             "fast_output_tokens",
             "smart_output_tokens",
             "routing_classifier_max_output_tokens",
-            "openrouter_provider_preferences",
+            "openrouter_request_options",
             "openrouter_reasoning_effort",
             "openrouter_fast_reasoning_effort",
             "openrouter_smart_reasoning_effort",
@@ -289,7 +289,7 @@ def _runtime_help_meta(spec) -> dict[str, object]:
         "gemini_thinking_level": "enum",
         "prefixes": "ordered list",
         "discord_ids": "Discord ID set",
-        "provider_preferences": "JSON object",
+        "openrouter_request_options": "JSON object",
     }
     constraints: list[str] = []
 
@@ -370,11 +370,11 @@ def _runtime_rows(
             override_edit_value if override_valid else startup_edit_value
         )
         effective_decoded = decoded_override if override_valid else decoded_startup
-        is_json = spec.kind == "provider_preferences"
+        is_json = spec.kind == "openrouter_request_options"
         if is_json and not effective_edit_value:
             effective_edit_value = "{}"
         startup_from_file = is_json and startup.get(
-            OPENROUTER_PREFERENCES_FILE_SNAPSHOT_KEY, {}
+            OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY, {}
         ).get("value") == "true"
         is_collection = spec.kind in COLLECTION_KINDS
         collection_items = (

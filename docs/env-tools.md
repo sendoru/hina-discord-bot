@@ -53,4 +53,15 @@ DISCORD_TOKEN, provider API 키, DATABASE_PATH, HISTORY_TURNS처럼 runtime 수�
 .env.example에 선언해야 합니다. 관련 회귀 테스트는 runtime 설정에 대응하는 템플릿 키가
 모두 존재하는지 확인합니다.
 
-- `OPENROUTER_PROVIDER_PREFERENCES_FILE`은 normalize에서 유지됩니다. Export는 DB override 또는 startup snapshot에 provider preferences 값이 있으면 실제 JSON을 inline으로 기록하고 파일 경로는 비웁니다. 별도 파일에 대한 의존성을 없애고 export의 값 우선순위를 보존하기 위한 동작입니다.
+## OpenRouter 설정 이전
+
+- 예전 `OPENROUTER_PROVIDER_PREFERENCES`의 JSON은 `provider` 아래에 넣고 변수명을
+  `OPENROUTER_REQUEST_OPTIONS`로 변경합니다. 예를 들어 `{"sort":"latency"}`는
+  `{"provider":{"sort":"latency"}}`가 됩니다.
+- 정규화 도구는 이전 inline JSON을 자동 변환합니다. 이전 `_FILE` 경로가 있으면 실행 디렉터리
+  기준으로 파일을 읽어 새 inline 변수에 기록합니다. 원본 JSON 파일은 그대로 둘 수 있습니다.
+  파일을 계속 쓰려면 변환한 JSON을 새 파일에 저장하고 `OPENROUTER_REQUEST_OPTIONS_FILE`을
+  지정하세요. 새 변수 중 하나라도 이미 있으면 정규화는 그 설정을 우선합니다.
+- Export는 기존 SQLite 키도 읽어 새 JSON으로 변환합니다. DB override 또는 startup snapshot의
+  값이 있으면 유효 JSON을 inline으로 기록하고 파일 경로를 비웁니다. DB 값이 없으면
+  dotenv의 새 `OPENROUTER_REQUEST_OPTIONS_FILE` 경로를 보존합니다.
