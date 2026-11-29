@@ -510,6 +510,29 @@ class AdminRepository:
             *self._dicts(following),
         ]
 
+    def usage_turn_owners(self, turn_ids: list[str]) -> dict[str, dict[str, str]]:
+        """Resolve trace owners using the existing turn-ID indexes, without reading content."""
+        if not turn_ids:
+            return {}
+        owners = {}
+        with self._connection() as db:
+            tables = ["turns", "failed_turns"]
+            if self._has_debug_archive(db):
+                tables.append("conversation_debug_archive")
+            pending = turn_ids
+            for table in tables:
+                for row in db.execute(f"""
+                    SELECT t.turn_id, t.user_id, t.name, t.realm, t.scope
+                    FROM json_each(?) AS ids CROSS JOIN {table} AS t
+                    WHERE t.turn_id = ids.value
+                    ORDER BY t.id DESC
+                """, (json.dumps(pending),)):
+                    owners.setdefault(row["turn_id"], dict(row))
+                pending = [trace for trace in pending if trace not in owners]
+                if not pending:
+                    break
+        return owners
+
     def turn_for_trace(self, turn_id: str) -> dict[str, object] | None:
         trace_id = turn_id.strip()
         if not trace_id:

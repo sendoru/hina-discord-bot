@@ -84,6 +84,7 @@ async def test_usage_success_and_error_do_not_log_content(tmp_path):
     path = tmp_path / 'usage.jsonl'
     logger = UsageLogger(str(path))
     first_response = response(100, 20, cached=50, reasoning=5)
+    first_response.model = "returned-model"
     client = NS(responses=NS(create=AsyncMock(return_value=first_response)))
     assert await logger.request(client, 'answer', model='test', input='secret') is first_response
     client.responses.create.side_effect = ValueError('secret exception')
@@ -93,6 +94,8 @@ async def test_usage_success_and_error_do_not_log_content(tmp_path):
     text = path.read_text()
     assert 'secret' not in text
     first, second = map(json.loads, text.splitlines())
+    assert first["usage_request_id"] != second["usage_request_id"]
+    assert first["actual_model"] == "returned-model"
     assert first['total_tokens'] == 120
     assert first['cached_tokens'] == 50
     assert first['web_search_calls'] == 0

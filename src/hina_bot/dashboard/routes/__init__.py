@@ -22,6 +22,7 @@ from . import (
     state,
     summaries,
     traces,
+    usage,
 )
 
 
@@ -47,6 +48,7 @@ def build_routers(
             templates,
             timezone=timezone,
         ),
+        usage.build_router(repository, telemetry, templates, timezone=timezone),
         traces.build_router(trace_service, templates),
         conversations.build_router(trace_service, templates),
         memory.build_router(memory_service, admin_writer, templates),

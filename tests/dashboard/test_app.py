@@ -300,6 +300,74 @@ def test_dashboard_health_uses_read_only_sources(tmp_path):
     }
 
 
+def test_usage_dashboard_aggregates_retained_calls_and_filters_by_exact_trace(tmp_path):
+    client = dashboard_client(tmp_path)
+    answer = {
+        "at": "2026-09-20T15:00:00+00:00",
+        "operation": "answer",
+        "provider": "openrouter",
+        "model": "alias",
+        "actual_model": "vendor/model",
+        "generation_id": "generation-1",
+        "turn_id": "trace-ui",
+        "input_tokens": 31,
+        "output_tokens": 0,
+        "api_attempts": 3,
+    }
+    decision = {
+        "at": "2026-09-21T01:00:00+00:00",
+        "operation": "decision.lore",
+        "model": "gemini-flash",
+        "provider": "gemini",
+        "turn_id": "trace-failed-ui",
+        "status": "error",
+        "decision_request_ms": 25,
+        "output_tokens": 0,
+        "decision_output_tokens": None,
+    }
+    write_rows(tmp_path / "usage.jsonl.1", [answer])
+    write_rows(tmp_path / "usage.jsonl", [
+        answer,
+        decision,
+        {"at": decision["at"], "model": "memory-model", "turn_id": "pruned",
+         "operation": "extract_server_memory", "provider_input_tokens": 6},
+        {"at": decision["at"], "operation": "decision.lore", "status": "skipped"},
+    ])
+    period = {"period": "custom", "start": "2026-09-20", "end": "2026-09-21"}
+
+    response = client.get("/usage", params=period)
+    assert response.status_code == 200
+    data = response.context["data"]
+    assert data["totals"] == {
+        "calls": 3, "turns": 3, "input_tokens": 37, "output_tokens": 0,
+        "input_known": 2, "output_known": 1, "unlinked_calls": 0, "unattributed": 1,
+    }
+    assert data["daily"][0]["calls"] is None
+    assert data["daily"][1]["calls"] == 3
+    assert "Unknown / system" in response.text
+    assert "Dashboard User" in response.text
+    assert "gemini-flash (requested)" in response.text
+    assert "hello dashboard" not in response.text
+
+    filtered = client.get("/usage", params=[
+        *period.items(), ("user_id", "100"), ("user_id", "200"), ("space", "dm"),
+        ("channel", "10"), ("provider", "openrouter"), ("model", "vendor/model"),
+        ("operation", "answer"), ("sort", "output_tokens"),
+    ])
+    assert filtered.status_code == 200
+    assert filtered.context["data"]["totals"]["calls"] == 1
+    assert filtered.context["filters"]["user_id"] == ["100", "200"]
+    assert filtered.context["sort"] == "output_tokens"
+
+    decision_only = client.get("/usage", params={**period, "operation": "decision.lore"})
+    assert decision_only.context["data"]["totals"]["output_tokens"] is None
+    assert decision_only.context["data"]["totals"]["unattributed"] == 0
+    no_matches = client.get("/usage", params={**period, "guild": "999"})
+    assert no_matches.context["data"]["daily"][1]["calls"] == 0
+    assert no_matches.context["data"]["daily"][0]["calls"] is None
+    assert client.get("/usage", params={**period, "end": "2026-01-01"}).status_code == 422
+
+
 def test_dashboard_read_only_pages_render(tmp_path):
     client = dashboard_client(tmp_path)
 

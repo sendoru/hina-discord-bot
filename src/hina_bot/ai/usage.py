@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from time import perf_counter
+from uuid import uuid4
 
 from hina_bot.core.build_info import build_metadata
 from hina_bot.core.observability import current_turn_id
@@ -390,6 +391,7 @@ class UsageLogger:
             "at": datetime.now(UTC).isoformat(),
             "operation": operation,
             "model": kwargs["model"],
+            "usage_request_id": uuid4().hex,
             **self.build,
         }
         provider = getattr(client, "provider_name", "")
@@ -439,6 +441,7 @@ class UsageLogger:
                 baseline=cumulative_baseline,
             ))
             row.update(_response_diagnostic_fields(responses[-1]))
+            row["actual_model"] = getattr(responses[-1], "model", None)
             if cumulative_baseline is not None:
                 row["usage_accounting"] = "gemini_interaction_delta"
                 row.update(_cumulative_usage_fields(responses[-1]))
@@ -471,6 +474,7 @@ class UsageLogger:
             )
             row.update(
                 status=response.status,
+                actual_model=getattr(response, "model", None),
                 **usage_fields,
                 **_response_diagnostic_fields(response),
                 web_search_calls=web_calls,
@@ -490,7 +494,6 @@ class UsageLogger:
                 selected = next((item for item in available if isinstance(item, dict)
                                  and item.get("selected") is True), {}) if isinstance(available, list) else {}
                 row.update(
-                    actual_model=getattr(response, "model", None),
                     upstream_provider=selected.get("provider") or getattr(response, "provider", None),
                     generation_id=getattr(response, "id", None),
                     cost_usd=getattr(usage, "cost", None),
@@ -563,6 +566,7 @@ class UsageLogger:
             "operation": operation,
             "provider": metrics.get("provider", "gemini"),
             "model": metrics.get("model", MODEL),
+            "usage_request_id": uuid4().hex,
             **({"gemini_api": "decisions"} if metrics.get("provider", "gemini") == "gemini" else {}),
             "context_transport": metrics.get("decision_transport", {}).get("transport", "text"),
             "elapsed_ms": metrics["decision_request_ms"],

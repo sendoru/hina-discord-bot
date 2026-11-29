@@ -349,6 +349,7 @@ async def test_gemini_url_context_auto_fallback_preserves_tool_in_generate_conte
                           "message": "url_context tool is unavailable"},
             })
         return httpx.Response(200, json={
+            "modelVersion": "gemini-test-version",
             "candidates": [{
                 "content": {"parts": [{"text": "문서 요약"}]},
                 "finishReason": "STOP",
@@ -373,6 +374,7 @@ async def test_gemini_url_context_auto_fallback_preserves_tool_in_generate_conte
     assert calls[0][1]["tools"] == [{"type": "url_context"}]
     assert calls[1][1]["tools"] == [{"url_context": {}}]
     assert response._hina_gemini_api == "generate_content"
+    assert response.model == "gemini-test-version"
     assert response._hina_url_context_calls == 1
     assert response._hina_url_context_statuses == ("success",)
 
