@@ -19,12 +19,14 @@ from .config import (
     GEMINI_SEARCH_API_MODES,
     GEMINI_SERVICE_TIERS,
     GEMINI_THINKING_LEVELS,
+    LOCAL_TOOL_ROUND_LIMIT,
     MODEL_ROUTING_MODES,
     OPENAI_REASONING_EFFORTS,
     PERSONAL_MEMORY_READ_MODES,
     RAG_MODES,
     SUPPORTED_MODEL_PROVIDERS,
     WEB_TOOL_BACKENDS,
+    WEB_TOOL_CALL_LIMIT,
     Settings,
     canonical_memory_read_mode,
     canonical_rag_mode,
@@ -59,6 +61,8 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "chat_web_search": "일반 답변의 웹 검색을 허용할지 정합니다.",
     "web_search_backend": "웹 검색 실행 방식입니다. local은 Brave API 키가 필요합니다.",
     "url_context_backend": "URL 조회 실행 방식입니다. auto는 native 우선, 미지원 provider에서는 local입니다.",
+    "web_tool_max_calls": "한 답변에서 local 웹 검색과 URL 조회를 합산한 최대 실행 시도 횟수입니다. Native 도구에는 적용하지 않습니다.",
+    "local_tool_max_rounds": "한 답변에서 모든 local function의 최대 실행 라운드 수입니다. 마지막 라운드 이후 도구 없이 최종 답변을 요청합니다.",
     "gemini_pdf_scope": "PDF 전송 범위: all 또는 answer,memory,knowledge,decisions 중 쉼표로 구분한 선택.",
     "gemini_pdf_transport": "Gemini 입력 전송 방식. text가 기본, pdf는 통합 문서 변환을 사용합니다.",
     "rag_mode": "RAG 모드입니다. full(기본)은 검수된 정적 lore 전체를 compact 고정 문맥으로 보내고 runtime knowledge만 제한적으로 검색합니다. tool은 LLM이 필요할 때 search_lore를 호출해 정적 lore와 동적 지식을 로컬 키워드 검색합니다. decision은 메인 provider의 Decision 선택을 적용하고, off는 지식 검색을 끕니다.",
@@ -166,6 +170,12 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
     "chat_web_search": _runtime_spec("chat_web_search", "CHAT_WEB_SEARCH", "bool"),
     "web_search_backend": _runtime_spec("web_search_backend", "WEB_SEARCH_BACKEND", "string", choices=tuple(sorted(WEB_TOOL_BACKENDS))),
     "url_context_backend": _runtime_spec("url_context_backend", "URL_CONTEXT_BACKEND", "string", choices=tuple(sorted(WEB_TOOL_BACKENDS))),
+    "web_tool_max_calls": _runtime_spec(
+        "web_tool_max_calls", "WEB_TOOL_MAX_CALLS", "int", minimum=1, maximum=WEB_TOOL_CALL_LIMIT,
+    ),
+    "local_tool_max_rounds": _runtime_spec(
+        "local_tool_max_rounds", "LOCAL_TOOL_MAX_ROUNDS", "int", minimum=1, maximum=LOCAL_TOOL_ROUND_LIMIT,
+    ),
     "gemini_pdf_scope": _runtime_spec(
         "gemini_pdf_scope", "GEMINI_PDF_SCOPE", "string",
     ),
@@ -587,7 +597,7 @@ _PROVIDER_SNAPSHOT_KEYS = frozenset(PROVIDER_ROUTE_KEYS) | frozenset(
         "output_tokens", "fast_output_tokens", "smart_output_tokens", "memory_output_tokens",
         "answer_timeout_seconds", "decision_timeout_seconds", "output_repair_mode",
         "output_repair_timeout_seconds", "chat_web_search", "code_execution_backend",
-        "web_search_backend", "url_context_backend",
+        "web_search_backend", "url_context_backend", "web_tool_max_calls", "local_tool_max_rounds",
     }
 )
 

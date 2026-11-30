@@ -656,6 +656,7 @@ class RequestAssembler(BaseLLM):
             local_tool_registry = attach_local_web_tools(
                 local_tool_registry, search=local_search, url=local_url,
                 api_key=getattr(self.settings, "brave_search_api_key", ""),
+                max_calls=self.settings.web_tool_max_calls,
             )
         lore_trace = None
         if lore_mode == "tool":
@@ -998,7 +999,9 @@ class RequestAssembler(BaseLLM):
         request_completed = False
         try:
             if local_tool_registry is not None and local_tool_schemas:
-                tool_loop = await LocalToolExecutor(local_tool_registry).run(
+                tool_loop = await LocalToolExecutor(
+                    local_tool_registry, max_rounds=self.settings.local_tool_max_rounds,
+                ).run(
                     send_answer,
                     request, provider=self.settings.provider,
                 )

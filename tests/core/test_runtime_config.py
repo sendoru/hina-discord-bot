@@ -1410,3 +1410,36 @@ def test_migrate_openrouter_reasoning_db_rows():
             "openrouter_reasoning_effort", "openrouter_fast_reasoning_effort",
             "openrouter_smart_reasoning_effort",
         ))
+
+
+@pytest.mark.parametrize(("env", "attr", "maximum"), [
+    ("WEB_TOOL_MAX_CALLS", "web_tool_max_calls", 64),
+    ("LOCAL_TOOL_MAX_ROUNDS", "local_tool_max_rounds", 16),
+])
+def test_local_tool_budget_env_and_runtime(monkeypatch, tmp_path, env, attr, maximum):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "token")
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.delenv(env, raising=False)
+    assert getattr(Settings.load(), attr) == 4
+    monkeypatch.setenv(env, "6")
+    base = Settings.load()
+    assert getattr(base, attr) == 6
+    with closing(Store.create(":memory:")) as store:
+        settings = RuntimeSettings(base, store)
+        for invalid in ("0", "-1", str(maximum + 1), "1.5", ""):
+            with pytest.raises(ValueError):
+                settings.set_text(env, invalid)
+        assert settings.set_text(env, "8") == 8
+        with settings.pin_provider_route():
+            assert getattr(settings, attr) == 8
+            assert settings.set_text(env, str(maximum)) == maximum
+            assert getattr(settings, attr) == 8
+        assert getattr(settings, attr) == maximum
+        settings.reload()
+        assert getattr(settings, attr) == maximum
+        assert settings.reset(env) == 6
+    for invalid in ("0", "-1", str(maximum + 1), "1.5", ""):
+        monkeypatch.setenv(env, invalid)
+        with pytest.raises(ValueError, match=env):
+            Settings.load()

@@ -11,6 +11,8 @@ from typing import Any
 
 from openai.types.responses import Response
 
+from hina_bot.core.config import DEFAULT_LOCAL_TOOL_MAX_ROUNDS, LOCAL_TOOL_ROUND_LIMIT
+
 from .openrouter_capabilities import selected_provider
 from .prompts import load_prompt
 from .provider_contract import stored_interaction_id
@@ -309,9 +311,9 @@ CURRENT_LOCAL_TOOLS: ContextVar[LocalToolRegistry | None] = ContextVar(
 class LocalToolExecutor:
     """Run model-requested local tools with a strict round bound."""
 
-    def __init__(self, registry: LocalToolRegistry, *, max_rounds: int = 4):
-        if max_rounds < 1:
-            raise ValueError("max_rounds must be at least 1")
+    def __init__(self, registry: LocalToolRegistry, *, max_rounds: int = DEFAULT_LOCAL_TOOL_MAX_ROUNDS):
+        if not 1 <= max_rounds <= LOCAL_TOOL_ROUND_LIMIT:
+            raise ValueError("max_rounds is outside the supported range")
         self.registry = registry
         self.max_rounds = int(max_rounds)
 

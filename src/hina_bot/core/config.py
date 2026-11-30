@@ -216,10 +216,24 @@ GEMINI_THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
 GEMINI_SERVICE_TIERS = frozenset({"standard", "flex"})
 GEMINI_SEARCH_API_MODES = frozenset({"auto", "interactions", "generate_content"})
 WEB_TOOL_BACKENDS = frozenset({"auto", "native", "local", "off"})
+DEFAULT_WEB_TOOL_MAX_CALLS = 4
+DEFAULT_LOCAL_TOOL_MAX_ROUNDS = 4
+WEB_TOOL_CALL_LIMIT = 64
+LOCAL_TOOL_ROUND_LIMIT = 16
 CODE_EXECUTION_BACKENDS = frozenset({"auto", "native", "delegated"})
 GEMINI_STORE_DOMAINS = frozenset({
     "answer", "memory", "classifier", "output_repair", "knowledge",
 })
+
+
+def parse_tool_budget(value: str, variable: str, maximum: int) -> int:
+    try:
+        budget = int(value)
+    except ValueError as exc:
+        raise ValueError(f"{variable}는 정수여야 합니다.") from exc
+    if not 1 <= budget <= maximum:
+        raise ValueError(f"{variable}는 1~{maximum}이어야 합니다.")
+    return budget
 
 
 def gemini_store_enabled(settings, domain: str, *, provider: str | None = None) -> bool:
@@ -450,6 +464,8 @@ class Settings:
     chat_web_search: bool = True
     web_search_backend: str = "native"
     url_context_backend: str = "native"
+    web_tool_max_calls: int = DEFAULT_WEB_TOOL_MAX_CALLS
+    local_tool_max_rounds: int = DEFAULT_LOCAL_TOOL_MAX_ROUNDS
     brave_search_api_key: str = field(default="", repr=False)
     rag_mode: str = "full"
     runtime_timezone: str = "Asia/Seoul"
@@ -871,6 +887,14 @@ class Settings:
             chat_web_search=chat_web_search == "true",
             web_search_backend=web_search_backend,
             url_context_backend=url_context_backend,
+            web_tool_max_calls=parse_tool_budget(
+                os.getenv("WEB_TOOL_MAX_CALLS", str(DEFAULT_WEB_TOOL_MAX_CALLS)),
+                "WEB_TOOL_MAX_CALLS", WEB_TOOL_CALL_LIMIT,
+            ),
+            local_tool_max_rounds=parse_tool_budget(
+                os.getenv("LOCAL_TOOL_MAX_ROUNDS", str(DEFAULT_LOCAL_TOOL_MAX_ROUNDS)),
+                "LOCAL_TOOL_MAX_ROUNDS", LOCAL_TOOL_ROUND_LIMIT,
+            ),
             brave_search_api_key=os.getenv("BRAVE_SEARCH_API_KEY", "").strip(),
             rag_mode=rag_mode,
             runtime_timezone=runtime_timezone,

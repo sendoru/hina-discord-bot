@@ -14,11 +14,12 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 import aiohttp
 from aiohttp.abc import AbstractResolver
 
+from hina_bot.core.config import DEFAULT_WEB_TOOL_MAX_CALLS, WEB_TOOL_CALL_LIMIT
+
 from .local_tools import LocalToolError, LocalToolRegistry, LocalToolSpec
 
 MAX_BYTES = 1024 * 1024
 MAX_CHARS = 12000
-MAX_CALLS = 4
 TIMEOUT = 10
 BRAVE_URL = "https://api.search.brave.com/res/v1/web/search"
 
@@ -214,9 +215,13 @@ async def search_web(query: str, api_key: str) -> dict:
     return {"results": results, "untrusted": True}
 
 
-def attach_local_web_tools(original, *, search: bool, url: bool, api_key: str):
+def attach_local_web_tools(
+    original, *, search: bool, url: bool, api_key: str, max_calls: int = DEFAULT_WEB_TOOL_MAX_CALLS,
+):
+    if not 1 <= max_calls <= WEB_TOOL_CALL_LIMIT:
+        raise ValueError("max_calls is outside the supported range")
     registry = original.copy() if original is not None else LocalToolRegistry()
-    remaining = MAX_CALLS
+    remaining = max_calls
 
     def budget():
         nonlocal remaining

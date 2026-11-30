@@ -518,6 +518,7 @@ async def test_answer_auto_executes_request_scoped_local_tool():
             model_routing_mode="fixed",
             routing_classifier_mode="off",
             chat_web_search=False,
+            local_tool_max_rounds=1,
         ),
         client=client,
     )
@@ -567,6 +568,8 @@ async def test_answer_auto_executes_request_scoped_local_tool():
     assert first["tool_choice"] == "auto"
 
     second = calls[1].kwargs
+    assert "tools" not in second
+    assert "tool_choice" not in second
     tool_output = second["input"][-1]
     assert tool_output["type"] == "function_call_output"
     payload = json.loads(tool_output["output"])
