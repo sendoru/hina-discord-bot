@@ -129,6 +129,8 @@ RUNTIME_CONFIG_SECTIONS = (
             "chat_web_search",
             "web_search_backend",
             "url_context_backend",
+            "web_tool_max_calls",
+            "local_tool_max_rounds",
             "gemini_service_tier",
             "gemini_search_api_mode",
             "code_execution_backend",

@@ -53,18 +53,30 @@ def test_backend_resolution(provider, search, url, expected):
 
 
 @pytest.mark.asyncio
-async def test_registry_is_request_local_and_bounded(monkeypatch):
+@pytest.mark.parametrize("max_calls", [1, 4, 7])
+async def test_registry_is_request_local_and_bounded(monkeypatch, max_calls):
     async def fake_search(query, api_key):
         assert api_key == "test"
         return {"results": [{"title": query}], "untrusted": True}
 
     monkeypatch.setattr(web, "search_web", fake_search)
+    async def fake_fetch(url):
+        return {"url": url, "text": "fixture", "untrusted": True}
+
+    monkeypatch.setattr(web, "fetch_url", fake_fetch)
     original = LocalToolRegistry()
-    registry = web.attach_local_web_tools(original, search=True, url=True, api_key="test")
+    registry = web.attach_local_web_tools(original, search=True, url=True, api_key="test", max_calls=max_calls)
     assert original.schemas() == []
     assert {s["name"] for s in registry.schemas()} == {"search_web", "read_url"}
-    for _ in range(web.MAX_CALLS):
-        result = await registry.execute(LocalToolCall("call", "search_web", {"query": "hello"}))
+    for i in range(max_calls):
+        call = (LocalToolCall("call", "read_url", {"url": "https://example.org"}) if i % 2
+                else LocalToolCall("call", "search_web", {"query": "hello"}))
+        result = await registry.execute(call)
         assert not result.is_error
     result = await registry.execute(LocalToolCall("call", "search_web", {"query": "hello"}))
     assert result.is_error and result.output["error"] == "web_call_limit"
+
+    result = await registry.execute(LocalToolCall("call", "read_url", {"url": "https://example.org"}))
+    assert result.is_error and result.output["error"] == "web_call_limit"
+    fresh = web.attach_local_web_tools(original, search=True, url=True, api_key="test", max_calls=max_calls)
+    assert not (await fresh.execute(LocalToolCall("call", "search_web", {"query": "hello"}))).is_error
