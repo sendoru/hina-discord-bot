@@ -66,7 +66,7 @@ def test_server_recent_and_live_buffer_mark_answer_without_inserting_old_message
         assert '10' not in [str(row['message_id']) for row in rows]
         store.record_completed_turn(scope, 100, '과거 질문', '과거 인용에 대한 현재 답변',
                                     context_provenance={'history_lookup': history})
-        records = RequestAssembler._server_recent_conversation(store, scope, [])
+        records = RequestAssembler._server_recent_conversation(store, scope, [], 12000)
         projected = project_dialogue_context({'current_speaker': {'user_id': '100'},
                                               'personal_recent_conversation': records})
         assert projected['personal_recent_conversation'][0]['assistant_reply'][

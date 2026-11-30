@@ -215,8 +215,6 @@ _CURRENT_CHANNEL_SCOPE_QUERY = re.compile(
     r"(?:이|현재|지금)\s*(?:채널|방)(?=\s|$|에서|에|의|은|는|이|가|을|를|만|으로|부터|내|안|[,.!?])",
     re.IGNORECASE,
 )
-_SERVER_RECENT_TURNS = 4
-_SERVER_RECENT_CHARS = 4000
 
 
 _SELECTION_EXCLUSIONS = (
@@ -285,9 +283,8 @@ class RequestAssembler(BaseLLM):
         return bound
 
     @staticmethod
-    def _dm_conversation_history(store, scope, max_chars: int, *, gap_minutes=240, now=None):
-        if scope.guild_id is not None:
-            return [], []
+    def _recent_complete_turns(store, scope, max_chars: int, *, gap_minutes=240, now=None):
+        """Select the latest contiguous complete turns within the shared text budget."""
         turns = []
         used = 0
         session = active_session_turns(store.history(scope), gap_minutes=gap_minutes, now=now)
@@ -297,10 +294,19 @@ class RequestAssembler(BaseLLM):
                 break
             turns.append(turn)
             used += size
+        return list(reversed(turns))
+
+    @staticmethod
+    def _dm_conversation_history(store, scope, max_chars: int, *, gap_minutes=240, now=None):
+        if scope.guild_id is not None:
+            return [], []
+        turns = RequestAssembler._recent_complete_turns(
+            store, scope, max_chars, gap_minutes=gap_minutes, now=now,
+        )
 
         history = []
         message_ids = []
-        for turn in reversed(turns):
+        for turn in turns:
             message_ids.append(str(turn["message_id"]))
             at = _context_timestamp(turn["created_at"])
             history.extend((
@@ -316,6 +322,7 @@ class RequestAssembler(BaseLLM):
         store,
         scope,
         channel_context: list[dict],
+        max_chars: int,
         *,
         gap_minutes=240,
         now=None,
@@ -332,20 +339,12 @@ class RequestAssembler(BaseLLM):
         # Bound the stored tail before deduplicating against live channel context. Otherwise each
         # live duplicate makes us walk farther into history and resurrect older, potentially stale
         # topics just to refill the personal-recent quota.
-        candidates = []
-        used = 0
-        session = active_session_turns(store.history(scope), gap_minutes=gap_minutes, now=now)
-        for turn in reversed(session):
-            size = len(turn["content"]) + len(turn["reply"])
-            if used + size > _SERVER_RECENT_CHARS:
-                break
-            candidates.append(turn)
-            used += size
-            if len(candidates) >= _SERVER_RECENT_TURNS:
-                break
+        candidates = RequestAssembler._recent_complete_turns(
+            store, scope, max_chars, gap_minutes=gap_minutes, now=now,
+        )
 
         selected = []
-        for turn in reversed(candidates):
+        for turn in candidates:
             if str(turn["message_id"]) in seen_ids:
                 continue
             selected.append({
@@ -412,7 +411,7 @@ class RequestAssembler(BaseLLM):
         )
         server_recent = (
             self._server_recent_conversation(
-                store, scope, channel_context,
+                store, scope, channel_context, self.settings.history_max_chars,
                 gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
             )
             if use_memory
