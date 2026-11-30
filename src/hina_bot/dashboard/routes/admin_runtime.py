@@ -127,6 +127,8 @@ RUNTIME_CONFIG_SECTIONS = (
         "Web search and tool execution modes",
         (
             "chat_web_search",
+            "web_search_backend",
+            "url_context_backend",
             "gemini_service_tier",
             "gemini_search_api_mode",
             "code_execution_backend",

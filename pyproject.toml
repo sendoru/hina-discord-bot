@@ -9,6 +9,7 @@ description = "Hina roleplay Discord bot with isolated persistent memory and Ope
 requires-python = ">=3.11"
 dependencies = [
     "discord.py>=2.7,<3",
+    "aiohttp>=3.9,<4",
     "openai>=1.68,<3",
     "python-dotenv>=1.0,<2",
     "Pillow>=12.3,<14",

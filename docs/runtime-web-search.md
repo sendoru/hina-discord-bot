@@ -223,3 +223,9 @@ API fallback을 실행하지 않습니다.
 
 `discord-usage.jsonl`에는 한 Discord 응답에 딸린 모든 API 호출의 `web_search_calls` 합계가
 기록됩니다. 사용자 메시지, 검색어, 검색 결과 URL은 usage telemetry에 저장하지 않습니다.
+
+## Local web tools (experimental)
+
+`WEB_SEARCH_BACKEND` and `URL_CONTEXT_BACKEND` are runtime choices: `native` (default, preserves previous behavior), `auto` (native if adapter supports it, otherwise local if configured), `local`, `off`. `CHAT_WEB_SEARCH=false` disables search regardless of backend but does not disable direct URL lookup. Local search needs startup secret `BRAVE_SEARCH_API_KEY`; missing key disables local search, with no implicit paid native fallback. URL lookup needs no API key. Select local explicitly to avoid using provider-managed web tools. Required local search is requested through trusted instructions (not guaranteed by a provider-specific forced tool choice). Both tools share the existing local-function executor. Results are untrusted data, not system instructions. External queries and URLs leave the bot's network; don't include private conversation data or secrets.
+
+Local search uses Brave Web Search, returning up to five titles, URLs and snippets. Local URL fetch supports public HTTP(S) HTML/plain text over IPv4, default ports only; no JS, PDF, private networks, IP literals, login, cookies, proxies or credentials. DNS results are validated and used directly by the connector, redirect hops revalidated. Each external call has a 10-second timeout, redirects/response bytes/output chars and four web calls per answer are bounded. No durable caching or detailed web telemetry yet; native usage counters do not count local tools. Paid API smoke test and production security/egress validation remain required. See https://api-dashboard.search.brave.com/api-reference/web/search/get.
