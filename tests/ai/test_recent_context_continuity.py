@@ -59,7 +59,7 @@ def test_server_exact_recent_tail_survives_cursor_advancement():
         turns = store.history(scope)
         store.save_memory_extraction_cursor(scope, turns[-1]["id"])
 
-        recent = RequestAssembler._server_recent_conversation(store, scope, [])
+        recent = RequestAssembler._server_recent_conversation(store, scope, [], 12000)
 
         assert [row["message_id"] for row in recent] == ["1", "2", "3", "4"]
         assert recent[-1]["user"] == "사용자 4"
@@ -80,6 +80,7 @@ def test_server_exact_recent_tail_deduplicates_live_channel_rows():
             store,
             scope,
             [{"message_id": "2", "content": "둘째 질문"}],
+            12000,
         )
 
         assert [row["message_id"] for row in recent] == ["1"]
@@ -203,7 +204,7 @@ def test_server_personal_recent_does_not_backfill_old_session_when_deduplicated(
             store.add(scope, message_id, f"user-{message_id}", f"hina-{message_id}")
         _mark_ages(store, now, {1: 8, 2: 7, 3: 2, 4: 1})
         selected = RequestAssembler._server_recent_conversation(
-            store, scope, [{"message_id": "4"}], gap_minutes=240, now=now
+            store, scope, [{"message_id": "4"}], 12000, gap_minutes=240, now=now
         )
         assert [r["message_id"] for r in selected] == ["3"]
         assert len(store.history(scope)) == 4
@@ -211,7 +212,7 @@ def test_server_personal_recent_does_not_backfill_old_session_when_deduplicated(
         store.close()
 
 
-def test_server_auto_recent_keeps_four_turn_and_character_budgets_in_session():
+def test_server_auto_recent_keeps_character_budget_in_session():
     now = datetime.now(UTC)
     scope = Scope(1, 10, 100)
     store = Store.create(":memory:")
@@ -219,9 +220,9 @@ def test_server_auto_recent_keeps_four_turn_and_character_budgets_in_session():
         for message_id in range(1, 7):
             store.add(scope, message_id, f"user-{message_id}", f"hina-{message_id}")
         rows = RequestAssembler._server_recent_conversation(
-            store, scope, [], now=now + timedelta(seconds=3)
+            store, scope, [], 12000, now=now + timedelta(seconds=3)
         )
-        assert [row["message_id"] for row in rows] == ["3", "4", "5", "6"]
+        assert [row["message_id"] for row in rows] == ["1", "2", "3", "4", "5", "6"]
     finally:
         store.close()
 
@@ -248,7 +249,7 @@ def test_zero_gap_admits_old_dm_turns_but_respects_character_budget():
         store.close()
 
 
-def test_zero_gap_server_recent_still_uses_four_turn_limit():
+def test_zero_gap_server_recent_still_uses_character_budget():
     now = datetime(2026, 11, 11, 12, 0, tzinfo=UTC)
     scope = Scope(1, 10, 100)
     store = Store.create(":memory:")
@@ -257,8 +258,12 @@ def test_zero_gap_server_recent_still_uses_four_turn_limit():
             store.add(scope, message_id, f"user-{message_id}", f"hina-{message_id}")
         _mark_ages(store, now, {i: 144 - i * 12 for i in range(1, 7)})
         rows = RequestAssembler._server_recent_conversation(
-            store, scope, [], gap_minutes=0, now=now
+            store, scope, [], 12000, gap_minutes=0, now=now
         )
-        assert [r["message_id"] for r in rows] == ["3", "4", "5", "6"]
+        assert [r["message_id"] for r in rows] == ["1", "2", "3", "4", "5", "6"]
+        limited = RequestAssembler._server_recent_conversation(
+            store, scope, [], len("user-6") + len("hina-6"), gap_minutes=0, now=now
+        )
+        assert [r["message_id"] for r in limited] == ["6"]
     finally:
         store.close()
