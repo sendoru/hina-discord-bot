@@ -8,7 +8,11 @@ import pytest
 from hina_bot.ai.audio import CURRENT_AUDIO_INPUTS, AudioInput
 from hina_bot.ai.local_tools import LocalToolExecutor, LocalToolRegistry, LocalToolSpec
 from hina_bot.ai.model_routing import fixed_model_plan
-from hina_bot.ai.openrouter_capabilities import catalog_model_slug, parameter_support
+from hina_bot.ai.openrouter_capabilities import (
+    catalog_model_slug,
+    continuation_preferences,
+    parameter_support,
+)
 from hina_bot.ai.output_repair import OutputRepair
 from hina_bot.ai.provider_contract import operation_options
 from hina_bot.ai.providers import OpenRouterClient, ProviderAPIError
@@ -31,6 +35,9 @@ def wire(monkeypatch):
     async def transport(self, req):
         assert req.url.host == "openrouter.ai"
         if req.method == "GET":
+            if req.url.path == "/api/v1/providers":
+                assert "authorization" not in req.headers
+                return httpx.Response(200, json={"data": [{"name": "Wafer", "slug": "wafer"}]})
             if req.url.path == "/api/v1/models":
                 assert req.url.params["q"] == MODEL and "authorization" not in req.headers
                 return httpx.Response(200, json={"data": [{"id": MODEL, "reasoning": {
@@ -382,3 +389,69 @@ async def test_openrouter_answer_applies_options_after_decision_full_fallback(wi
     assert decision["decision_fallback"] == "full"
     assert decision["decision_reason"] == "unsupported_provider"
     assert "openrouter_request_options" not in decision
+
+
+async def test_continuation_provider_directory_when_endpoint_missing(wire):
+    posts, _, _ = wire
+    client = OpenRouterClient("fixture")
+    try:
+        await client.responses.create(
+            model=MODEL, input="fixture", _hina_openrouter_selected_provider="Wafer",
+        )
+    finally:
+        await client.close()
+    assert posts[0]["provider"] == {
+        "only": ["wafer"], "order": ["wafer"], "allow_fallbacks": False,
+    }
+
+
+@pytest.mark.parametrize(("preferences", "expected"), [
+    ({}, ["wafer/eu", "wafer/us"]),
+    ({"only": ["wafer/us"]}, ["wafer/us"]),
+    ({"only": ["wafer"], "ignore": ["wafer/eu"]}, ["wafer/us"]),
+    ({"order": ["wafer/eu"], "allow_fallbacks": False}, ["wafer/eu"]),
+])
+async def test_continuation_same_provider_variants_preserve_constraints(preferences, expected):
+    class Catalog:
+        async def model(self, model):
+            return {"endpoints": [
+                {"tag": "wafer/us", "provider_name": "Wafer"},
+                {"tag": "wafer/eu", "provider_name": "Wafer"},
+                {"tag": "other", "provider_name": "Other"},
+            ]}
+
+    preferences = {**preferences, "zdr": True, "data_collection": "deny"}
+    result = await continuation_preferences(Catalog(), MODEL, preferences, "Wafer")
+    assert result["only"] == result["order"] == expected
+    assert result["allow_fallbacks"] is False
+    assert result["zdr"] is True and result["data_collection"] == "deny"
+    assert result.get("ignore") == preferences.get("ignore")
+
+
+async def test_continuation_directory_respects_narrower_restrictions():
+    class Catalog:
+        async def model(self, model):
+            return {}
+
+        async def provider_slug(self, name):
+            return "wafer"
+
+    result = await continuation_preferences(
+        Catalog(), MODEL, {"only": ["wafer/us"], "ignore": ["wafer/eu"]}, "Wafer",
+    )
+    assert result["only"] == ["wafer/us"]
+    for preferences in ({"only": ["other"]}, {"ignore": ["wafer"]}):
+        with pytest.raises(ValueError, match="no longer allowed"):
+            await continuation_preferences(Catalog(), MODEL, preferences, "Wafer")
+
+
+async def test_continuation_cross_provider_name_collision_stops():
+    class Catalog:
+        async def model(self, model):
+            return {"endpoints": [
+                {"tag": "wafer", "provider_name": "Wafer"},
+                {"tag": "other", "provider_name": "Wafer"},
+            ]}
+
+    with pytest.raises(ValueError, match="unknown or ambiguous"):
+        await continuation_preferences(Catalog(), MODEL, {}, "Wafer")

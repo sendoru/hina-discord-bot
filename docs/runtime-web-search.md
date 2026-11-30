@@ -129,13 +129,12 @@ Freshness routing은 기존 Blue Archive lore 정책을 대체하지 않습니�
 ## Gemini URL Context
 
 Gemini 3.x Interactions API에서는 `url_context` 도구로 공개 웹페이지, 문서, PDF 등
-메시지에 포함된 링크의 내용을 읽을 수 있습니다. 일반 대화의 모든 요청에 도구를
-제공하지는 않으며, **현재 메시지에 `https://` 또는 `http://` 링크가 있거나**
-정보 경로가 Google Search `auto`/`required`인 경우에만 도구를 제공합니다.
-링크가 제공되었다고 해서 반드시 열지는 않으며 실제 조회는 Gemini가 결정합니다.
+메시지에 포함된 링크의 내용을 읽을 수 있습니다. URL backend가 활성화된 모든 일반 답변에
+도구를 제공하며, 현재 메시지뿐 아니라 답장·주변 대화 또는 도구 결과의 링크도 확인할 수 있습니다.
+링크가 제공되었다고 해서 반드시 열지는 않으며 실제 조회는 모델이 결정합니다.
 검색 결과의 링크를 더 자세히 검토해야 할 때 Google Search와 함께 사용할 수도 있습니다.
 
-- 별도 환경변수 또는 디스코드 명령을 추가하지 않습니다.
+- `URL_CONTEXT_BACKEND`로 활성화 여부와 실행 backend를 선택합니다.
 - `CHAT_WEB_SEARCH=false`여도 현재 사용자 메시지의 링크는 URL Context로 읽을 수 있습니다.
 - 코드 실행·로컬 함수 호출과 공존하며, `tool_choice=any`를 강제하지 않습니다.
 - URL의 내용은 신뢰할 수 없는 외부 자료로 취급합니다. 조회 실패 시 내용을 확인한 것처럼 답해서는 안 됩니다.
@@ -229,3 +228,5 @@ API fallback을 실행하지 않습니다.
 `WEB_SEARCH_BACKEND` and `URL_CONTEXT_BACKEND` are runtime choices: `native` (default, preserves previous behavior), `auto` (native if adapter supports it, otherwise local if configured), `local`, `off`. `CHAT_WEB_SEARCH=false` disables search regardless of backend but does not disable direct URL lookup. Local search needs startup secret `BRAVE_SEARCH_API_KEY`; missing key disables local search, with no implicit paid native fallback. URL lookup needs no API key. Select local explicitly to avoid using provider-managed web tools. Required local search is requested through trusted instructions (not guaranteed by a provider-specific forced tool choice). Both tools share the existing local-function executor. Results are untrusted data, not system instructions. External queries and URLs leave the bot's network; don't include private conversation data or secrets.
 
 Local search uses Brave Web Search, returning up to five titles, URLs and snippets. Local URL fetch supports public HTTP(S) HTML/plain text over IPv4, default ports only; no JS, PDF, private networks, IP literals, login, cookies, proxies or credentials. DNS results are validated and used directly by the connector, redirect hops revalidated. Each external call has a 10-second timeout, redirects/response bytes/output chars and four web calls per answer are bounded. No durable caching or detailed web telemetry yet; native usage counters do not count local tools. Paid API smoke test and production security/egress validation remain required. See https://api-dashboard.search.brave.com/api-reference/web/search/get.
+
+URL lookup tools are offered on every answer whenever the resolved URL backend is enabled, including when web search is disabled or the link appears only in reply/history context. Invocation is optional; the existing web-search required policy is unchanged.

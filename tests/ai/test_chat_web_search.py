@@ -327,3 +327,21 @@ async def test_local_web_backend_replaces_native_search(chat_llm):
         assert payload["tool_choice"] == "auto"
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url_backend,expected", [("local", True), ("auto", True), ("off", False)])
+async def test_url_tool_available_without_search_or_current_link(chat_llm, url_backend, expected):
+    llm, calls = chat_llm
+    llm.settings = replace(llm.settings, chat_web_search=False, url_context_backend=url_backend)
+    store = Store.create(":memory:")
+    try:
+        await llm.answer(store, Scope(None, 20, 100), "사용자", "이게 뭘까?")
+        payload = calls[-1]
+        names = {tool.get("name") for tool in payload.get("tools", [])}
+        assert ("read_url" in names) is expected
+        assert not web_tools(payload)
+        if expected:
+            assert payload["tool_choice"] == "auto"
+    finally:
+        store.close()
