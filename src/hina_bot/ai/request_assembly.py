@@ -425,15 +425,8 @@ class RequestAssembler(BaseLLM):
         fact_question = information_plan.fact_question
         search_backend, url_backend = resolve_web_backends(self.settings)
         search_mode = information_plan.search_mode if search_backend != "off" else "off"
-        # Historical URLs alone should not activate the tool on unrelated turns.
-        url_context_enabled = (
-            url_backend != "off"
-            and (
-                search_mode in {"auto", "required"}
-                or "https://" in visible_content.lower()
-                or "http://" in visible_content.lower()
-            )
-        )
+        # Always offer enabled URL lookup; the model decides whether to call it.
+        url_context_enabled = url_backend != "off"
         provenance = information_plan.provenance
         cross_channel_memory = use_memory and not current_channel_only
         structured_cross_space_memory = use_memory

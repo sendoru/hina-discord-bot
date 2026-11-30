@@ -69,38 +69,85 @@ def selected_provider(response):
     return name if isinstance(name, str) and name else None
 
 
+_PROVIDER_TAG = re.compile(r"[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*")
+
+
+def _provider_tag(value):
+    if isinstance(value, str) and _PROVIDER_TAG.fullmatch(value):
+        return value
+    return None
+
+
+def _tag_matches(tag, prefix):
+    return tag == prefix or tag.startswith(prefix + "/")
+
+
+def _restrict_tags(tags, restrictions):
+    """Intersect routing prefixes, never broaden an operator restriction."""
+    if not restrictions:
+        return tags
+    result = set()
+    for tag in tags:
+        for restriction in restrictions:
+            if not isinstance(restriction, str):
+                continue
+            if _tag_matches(tag, restriction):
+                result.add(tag)
+            elif _tag_matches(restriction, tag):
+                result.add(restriction)
+    return result
+
+
 async def continuation_preferences(catalog, model, preferences, provider_name):
-    """Resolve the selected display name to one catalog tag, never guess a slug."""
+    """Prefer exact endpoint tags, otherwise pin the known upstream provider.
+
+    Router response metadata identifies a display name, not necessarily a unique
+    region/variant. Never infer a slug from that name or switch to another provider.
+    """
     data = await bounded_model(catalog, model)
     endpoints = data.get("endpoints")
-    matches = [endpoint for endpoint in endpoints if isinstance(endpoint, dict)
-               and any(isinstance(endpoint.get(key), str)
-                       and endpoint[key].casefold() == provider_name.casefold()
-                       for key in ("provider_name", "tag"))
-               ] if isinstance(endpoints, list) else []
-    if len(matches) != 1:
+    tags = set()
+    for endpoint in endpoints if isinstance(endpoints, list) else ():
+        if not isinstance(endpoint, dict):
+            continue
+        if any(isinstance(endpoint.get(key), str)
+               and endpoint[key].casefold() == provider_name.casefold()
+               for key in ("provider_name", "tag", "name")):
+            tag = _provider_tag(endpoint.get("tag"))
+            if tag:
+                tags.add(tag)
+    if not tags and catalog is not None:
+        # Model metadata can be incomplete, stale or temporarily unavailable.
+        # Resolve the provider through the independent authoritative directory.
+        try:
+            async with asyncio.timeout(3.5):
+                slug = await catalog.provider_slug(provider_name)
+        except TimeoutError:
+            slug = None
+        if slug:
+            tags.add(slug)
+    if not tags or len({tag.split("/", 1)[0] for tag in tags}) != 1:
         raise ValueError("OpenRouter continuation endpoint is unknown or ambiguous")
-    tag = matches[0].get("tag")
-    if not isinstance(tag, str) or not tag:
-        raise ValueError("OpenRouter continuation endpoint tag is unavailable")
-    # A base slug may match other variants/regions. Only pin if the catalog
-    # resolves this tag to a single candidate endpoint.
-    if any(endpoint is not matches[0] and isinstance(endpoint, dict)
-           and (endpoint.get("tag") == tag or str(endpoint.get("tag") or "").startswith(tag + "/"))
-           for endpoint in endpoints):
-        raise ValueError("OpenRouter continuation endpoint tag is ambiguous")
-    allowed = preferences.get("only", ())
-    order = preferences.get("order", ()) if preferences.get("allow_fallbacks") is False else ()
-    for restriction in (allowed, order):
-        if restriction and not any(tag == name or tag.startswith(name + "/") for name in restriction):
-            raise ValueError("OpenRouter continuation endpoint is no longer allowed")
-    return {**preferences, "only": [tag], "order": [tag], "allow_fallbacks": False}
+    tags = _restrict_tags(tags, preferences.get("only", ()))
+    if preferences.get("allow_fallbacks") is False:
+        tags = _restrict_tags(tags, preferences.get("order", ()))
+    ignored = preferences.get("ignore", ())
+    tags = {tag for tag in tags if not any(
+        isinstance(prefix, str) and _tag_matches(tag, prefix) for prefix in ignored
+    )}
+    if not tags:
+        raise ValueError("OpenRouter continuation endpoint is no longer allowed")
+    pinned = sorted(tags)
+    # A base slug may cover multiple variants, but cannot cross providers.
+    # Preserve all other routing constraints, including ignore, ZDR and prices.
+    return {**preferences, "only": pinned, "order": pinned, "allow_fallbacks": False}
 
 
 class EndpointCatalog:
     def __init__(self, http):
         self.http = http
         self.cache = {}
+        self.provider_cache = (0, [])
         self.lock = asyncio.Lock()
 
     async def _read(self, path, *, params=None):
@@ -117,6 +164,21 @@ class EndpointCatalog:
                     return payload.get("data") if isinstance(payload, dict) else None
         except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
             return None
+
+    async def provider_slug(self, name):
+        async with self.lock:
+            expires, records = self.provider_cache
+            if expires <= monotonic():
+                payload = await self._read("providers")
+                records = payload if isinstance(payload, list) else []
+                self.provider_cache = (monotonic() + (600 if records else 15), records)
+            slugs = {
+                slug for item in records if isinstance(item, dict)
+                and (slug := _provider_tag(item.get("slug"))) and "/" not in slug
+                and any(isinstance(item.get(key), str) and item[key].casefold() == name.casefold()
+                        for key in ("name", "slug"))
+            }
+            return next(iter(slugs)) if len(slugs) == 1 else None
 
     async def model(self, model):
         model = catalog_model_slug(model)
