@@ -1716,10 +1716,10 @@ pre {
   .mobile-nav > summary {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-2);
+    gap: var(--space-1);
     align-items: center;
     min-height: 44px;
-    padding: 8px 10px;
+    padding: 8px;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: rgba(23, 28, 38, .90);
@@ -1749,13 +1749,17 @@ pre {
   }
 
   .mobile-nav-chevron {
-    color: var(--muted);
-    font-size: 16px;
+    width: 7px;
+    height: 7px;
+    margin-inline: 2px;
+    border: solid var(--muted);
+    border-width: 0 1px 1px 0;
+    transform: translateY(-2px) rotate(45deg);
     transition: transform .15s ease;
   }
 
   .mobile-nav[open] .mobile-nav-chevron {
-    transform: rotate(180deg);
+    transform: translateY(2px) rotate(225deg);
   }
 
   .mobile-nav-panel {
@@ -2001,6 +2005,8 @@ pre {
 }
 
 @media (max-width: 480px) {
+  .sidebar { column-gap: var(--space-1); }
+
   .mobile-nav-panel {
     grid-template-columns: minmax(0, 1fr);
   }
