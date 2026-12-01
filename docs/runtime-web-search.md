@@ -233,7 +233,7 @@ URL lookup tools are offered on every answer whenever the resolved URL backend i
 
 ### Runtime budgets
 
-- `WEB_TOOL_MAX_CALLS` (default 4, 1–64): combined local search and URL fetch attempts per answer; both share one budget, including unsuccessful attempts. Exhaustion returns `web_call_limit`. Native provider-managed calls do not consume it.
-- `LOCAL_TOOL_MAX_ROUNDS` (default 4, 1–16): total local function execution rounds per answer, including history/lore and other local tools. A round may contain several calls. The final model request removes tools to encourage a final answer.
+- `WEB_TOOL_MAX_CALLS` (default 4, 1–64) counts combined local search and URL fetch attempts per answer, including unsuccessful attempts. Once the final attempt begins, both web schemas become unavailable. While the tool loop is still active, additional structured calls to either function return `web_call_limit` without an external request. Other local tools stay available and native tools have their own limits.
+- `LOCAL_TOOL_MAX_ROUNDS` (default 4, 1–16) bounds local function execution rounds per answer, including history and lore. A round may contain several calls. The final model request drops tools and tool-specific instructions and retains the results already gathered. The [Discord output guard](local-function-tools.md#registry-and-execution-boundary) can regenerate that answer once with tools disabled.
 
 Both settings are available in Dashboard → Runtime Config → Search & Tools and `/config set`. A change takes effect on subsequent turns, without resetting in-flight budgets. No unlimited mode is provided; HTTP timeout, response size and redirect limits remain unchanged.

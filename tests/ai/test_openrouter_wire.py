@@ -1,12 +1,21 @@
 import json
 from dataclasses import replace
 from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
+from hina_bot.ai import local_web_tools
 from hina_bot.ai.audio import CURRENT_AUDIO_INPUTS, AudioInput
-from hina_bot.ai.local_tools import LocalToolExecutor, LocalToolRegistry, LocalToolSpec
+from hina_bot.ai.local_tools import (
+    CURRENT_LOCAL_TOOLS,
+    LocalToolError,
+    LocalToolExecutor,
+    LocalToolRegistry,
+    LocalToolSpec,
+    ToolRoundLimitError,
+)
 from hina_bot.ai.model_routing import fixed_model_plan
 from hina_bot.ai.openrouter_capabilities import (
     catalog_model_slug,
@@ -16,8 +25,10 @@ from hina_bot.ai.openrouter_capabilities import (
 from hina_bot.ai.output_repair import OutputRepair
 from hina_bot.ai.provider_contract import operation_options
 from hina_bot.ai.providers import OpenRouterClient, ProviderAPIError
+from hina_bot.ai.request_assembly import LOCAL_WEB_SEARCH_REQUIRED_POLICY, URL_CONTEXT_POLICY
 from hina_bot.ai.runtime_llm import LLM
 from hina_bot.ai.semantic_model_routing import SemanticModelRouter
+from hina_bot.ai.tool_protocol import RawToolProtocolError
 from hina_bot.ai.usage import UsageLogger
 from hina_bot.ai.vision import CURRENT_VISUAL_INPUTS, VisualInput
 from hina_bot.core.config import Settings
@@ -26,6 +37,11 @@ from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
 
 MODEL = "fixture/model"
+GLM_TOOL_TEXT = (
+    "<tool_call>read_url<arg_key>url</arg_key><arg_value>"
+    "https://en.wikipedia.org/wiki/Erd%C5%91s%E2%80%93Ginzburg%E2%80%93Ziv_theorem"
+    "</arg_value></tool_call>"
+)
 
 
 @pytest.fixture
@@ -184,6 +200,133 @@ async def test_required_search_local_continuation(wire, tmp_path):
                                  "require_parameters": True, "zdr": True}
     assert posts[1]["input"][1:3] == [reasoning, call]
     assert posts[1]["input"][3]["call_id"] == "call" and posts[1]["tool_choice"] == "auto"
+
+
+@pytest.mark.parametrize("retry_kind", ["text", "raw", "function"])
+async def test_local_web_exhaustion_and_tool_free_regeneration(wire, monkeypatch, retry_kind):
+    posts, _, outputs = wire
+    search = AsyncMock(side_effect=LocalToolError("search_failed"))
+    read = AsyncMock(return_value={"text": "fixture web evidence", "untrusted": True})
+    echo = AsyncMock(return_value={"value": "fixture local result"})
+    monkeypatch.setattr(local_web_tools, "search_web", search)
+    monkeypatch.setattr(local_web_tools, "fetch_url", read)
+    registry = LocalToolRegistry()
+    registry.register(LocalToolSpec("echo", "Echo", {"type": "object", "properties": {}}), echo)
+
+    def call(call_id, name, **arguments):
+        return {
+            "type": "function_call", "id": f"fc_{call_id}", "call_id": call_id,
+            "name": name, "arguments": json.dumps(arguments),
+        }
+
+    url = "https://example.org/fixture"
+    good_answer = "확인할 수 있었던 내용을 정리했어."
+    retry_outputs = {
+        "text": good_answer,
+        "raw": f"확인 중이야. {GLM_TOOL_TEXT}",
+        "function": [call("retry_echo", "echo")],
+    }
+    outputs.extend([
+        [call("search", "search_web", query="fixture")],
+        [call("read", "read_url", url=url), call("same_batch", "search_web", query="extra")],
+        [call("stale", "read_url", url=url), call("echo", "echo")],
+        [
+            {"type": "reasoning", "id": "rs", "encrypted_content": "opaque", "summary": [
+                {"type": "summary_text", "text": "Search limit reached"},
+            ]},
+            {"type": "message", "id": "msg", "role": "assistant", "status": "completed",
+             "content": [{"type": "output_text", "text": GLM_TOOL_TEXT, "annotations": []}]},
+        ],
+        retry_outputs[retry_kind],
+    ])
+    settings = Settings(
+        discord_token="fixture", provider="openrouter", model=MODEL, usage_log_path="",
+        model_routing_mode="fixed", routing_classifier_mode="active", output_repair_mode="off",
+        chat_web_search=True, web_search_backend="local", url_context_backend="local",
+        brave_search_api_key="fixture", web_tool_max_calls=2, local_tool_max_rounds=3,
+    )
+    client = OpenRouterClient("fixture", settings=settings)
+    bot = LLM(settings, client=client, classifier_client=NS(close=AsyncMock()))
+    token = CURRENT_LOCAL_TOOLS.set(registry)
+    store = Store.create(":memory:")
+    try:
+        def answer():
+            return bot.answer(
+                store, Scope(None, 123, 456), "fixture", "이번 추석 연휴 시작까지 며칠 남았어?",
+                use_memory=False,
+            )
+
+        if retry_kind == "text":
+            assert await answer() == good_answer
+        else:
+            error = RawToolProtocolError if retry_kind == "raw" else ToolRoundLimitError
+            with pytest.raises(error):
+                await answer()
+    finally:
+        CURRENT_LOCAL_TOOLS.reset(token)
+        store.close()
+        await bot.close()
+
+    search.assert_awaited_once_with("fixture", "fixture")
+    read.assert_awaited_once_with(url)
+    echo.assert_awaited_once_with({})
+    assert len(posts) == 5
+    for request in posts[:2]:
+        assert {tool["name"] for tool in request["tools"]} == {"search_web", "read_url", "echo"}
+        assert LOCAL_WEB_SEARCH_REQUIRED_POLICY.strip() in request["instructions"]
+    assert [tool["name"] for tool in posts[2]["tools"]] == ["echo"]
+    assert posts[2]["tool_choice"] == "auto"
+    for request in posts[2:]:
+        assert LOCAL_WEB_SEARCH_REQUIRED_POLICY.strip() not in request["instructions"]
+        assert URL_CONTEXT_POLICY.strip() not in request["instructions"]
+    final, retry = posts[-2:]
+    assert all("tools" not in request and "tool_choice" not in request for request in (final, retry))
+    assert retry["input"] == final["input"]
+    assert retry["input"][:len(posts[0]["input"])] == posts[0]["input"]
+    assert retry["provider"] == final["provider"]
+    assert GLM_TOOL_TEXT not in json.dumps(retry)
+    assert "[도구 없이 최종 답변]" in final["instructions"]
+    assert retry["instructions"].count("[도구 없이 최종 답변]") == 1
+    results = {
+        item["call_id"]: json.loads(item["output"])
+        for item in retry["input"] if item.get("type") == "function_call_output"
+    }
+    assert results["read"]["result"]["text"] == "fixture web evidence"
+    assert results["echo"]["result"]["value"] == "fixture local result"
+    assert results["search"]["result"]["error"] == "search_failed"
+    assert results["same_batch"] == results["stale"] == {
+        "ok": False, "result": {"error": "web_call_limit"},
+    }
+
+
+@pytest.mark.parametrize("quoted", [
+    "```xml\n{call}\n```",
+    "~~~xml\n{call}\n~~~",
+    "예시: `{call}`",
+    "예시:\n> {call}",
+    ">>> 예시:\n{call}",
+    "예시: “{call}”",
+])
+async def test_tool_protocol_examples_do_not_trigger_regeneration(wire, quoted):
+    posts, _, outputs = wire
+    example = quoted.format(call=GLM_TOOL_TEXT)
+    outputs.append(example)
+    settings = Settings(
+        discord_token="fixture", provider="openrouter", model=MODEL,
+        usage_log_path="", chat_web_search=False, output_repair_mode="off",
+    )
+    client = OpenRouterClient("fixture", settings=settings)
+    bot = LLM(settings, client=client)
+    store = Store.create(":memory:")
+    try:
+        assert await bot.answer(
+            store, Scope(None, 123, 456), "fixture", "도구 호출 텍스트 예시가 뭐야?",
+            use_memory=False,
+        ) == example
+    finally:
+        store.close()
+        await bot.close()
+    assert len(posts) == 1
 
 
 @pytest.mark.parametrize(("failure", "status"), [(503, 503), ("fixture timeout", 408), (429, 429)])

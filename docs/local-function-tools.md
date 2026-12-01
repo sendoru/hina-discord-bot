@@ -38,22 +38,32 @@ exceptions are converted to `internal_tool_error`; exception messages are never 
 The executor:
 
 1. sends the model request,
-2. extracts function calls,
+2. extracts structured function-call items from the provider response,
 3. executes registered handlers,
 4. appends function-call outputs,
 5. lets the model continue with `tool_choice=auto` while local-tool rounds remain,
 6. after the last permitted local-tool round, makes one **tool-free final answer request**
    with the collected tool results and original conversation state.
 
-The loop is bounded to four local-tool execution rounds by default. On the final
-continuation, all tool schemas and tool-choice options are omitted, including managed
-tools (such as web search). This works for adapters that do not forward `tool_choice`
-to the provider and avoids another `requires_action` loop. The finalization policy
-is maintained in `src/hina_bot/prompts/integration/local_tool_finalization.md` so the
-model can answer from available evidence without inventing missing history.
-If the provider still emits a function call without being offered a tool, the
-existing `ToolRoundLimitError` safeguard remains in effect. Provider failures,
-timeouts, and invalid/empty final responses still follow existing error handling.
+The loop is bounded to four local-tool execution rounds by default. When the shared
+local web budget runs out, both web functions are disabled in the registry and omitted
+from subsequent requests along with their usage instructions. Other enabled tools
+remain available until the round limit. See [runtime budgets](runtime-web-search.md#runtime-budgets).
+
+At the round limit, or when budget exhaustion leaves no tools available, the
+final continuation omits all tool schemas, tool-choice options, and tool-specific
+instructions. The finalization policy in
+`src/hina_bot/prompts/integration/local_tool_finalization.md` directs the model to
+answer from the conversation and the evidence already gathered. A structured function
+call returned during this tool-free continuation raises `ToolRoundLimitError`.
+
+Plain text resembling tool-call protocol is never executed. Before Discord delivery,
+the answer is checked for raw protocol such as `<tool_call>` and `<arg_key>`, both
+before and after optional output repair. Code and quoted examples are preserved.
+A leak triggers one tool-free regeneration using the same conversation, accumulated
+local tool results, and continuation state. The rejected answer is omitted from the
+retry input. A second leak or a structured function call during regeneration follows
+the existing Discord generation failure path.
 
 ## Provider adapters
 

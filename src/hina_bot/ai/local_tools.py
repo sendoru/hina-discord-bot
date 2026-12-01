@@ -30,7 +30,7 @@ class LocalToolError(RuntimeError):
 
 
 class ToolRoundLimitError(RuntimeError):
-    """The model kept requesting local tools beyond the configured bound."""
+    """The model requested a local tool during tool-free finalization."""
 
 
 @dataclass(frozen=True)
@@ -87,12 +87,14 @@ class ToolLoopResult:
     response: Any
     responses: tuple[Any, ...]
     local_calls: int
+    final_request: dict
 
 
 @dataclass(frozen=True)
 class _RegisteredTool:
     spec: LocalToolSpec
     handler: ToolHandler
+    unavailable_error: Callable[[], str | None] | None
 
 
 class LocalToolRegistry:
@@ -101,10 +103,13 @@ class LocalToolRegistry:
     def __init__(self):
         self._tools: dict[str, _RegisteredTool] = {}
 
-    def register(self, spec: LocalToolSpec, handler: ToolHandler) -> None:
+    def register(
+        self, spec: LocalToolSpec, handler: ToolHandler, *,
+        unavailable_error: Callable[[], str | None] | None = None,
+    ) -> None:
         if spec.name in self._tools:
             raise ValueError(f"Duplicate local tool: {spec.name}")
-        self._tools[spec.name] = _RegisteredTool(spec, handler)
+        self._tools[spec.name] = _RegisteredTool(spec, handler, unavailable_error)
 
     def copy(self) -> LocalToolRegistry:
         """Request-local registry copy: never mutate shared Discord tool handlers."""
@@ -113,7 +118,18 @@ class LocalToolRegistry:
         return clone
 
     def schemas(self) -> list[dict]:
-        return [registered.spec.provider_schema() for registered in self._tools.values()]
+        unavailable = self.unavailable_names()
+        return [
+            registered.spec.provider_schema()
+            for name, registered in self._tools.items()
+            if name not in unavailable
+        ]
+
+    def unavailable_names(self) -> set[str]:
+        return {
+            name for name, tool in self._tools.items()
+            if tool.unavailable_error is not None and tool.unavailable_error()
+        }
 
     def __bool__(self) -> bool:
         return bool(self._tools)
@@ -122,6 +138,9 @@ class LocalToolRegistry:
         registered = self._tools.get(call.name)
         if registered is None:
             return LocalToolResult(call.call_id, call.name, {"error": "unknown_tool"}, True)
+        unavailable = registered.unavailable_error() if registered.unavailable_error else None
+        if unavailable:
+            return LocalToolResult(call.call_id, call.name, {"error": unavailable}, True)
         if call.error_code or call.arguments is None:
             return LocalToolResult(
                 call.call_id,
@@ -285,18 +304,37 @@ def continuation_request(
 
 
 _FINAL_TOOL_ROUND_POLICY = load_prompt("local_tool_finalization.md")
+_REGENERATE_TOOL_TEXT_POLICY = load_prompt("tool_text_regeneration.md")
 
 
-def _final_answer_request(request: dict) -> dict:
-    """Retain the completed tool round, but disallow further tool execution."""
+def _without_tool_instructions(instructions: str, policies: tuple[str, ...]) -> str:
+    # Remove whole, explicitly tracked prompt blocks, including on PDF continuations.
+    wrapped = "\n" + instructions + "\n"
+    for policy in policies:
+        if policy:
+            wrapped = wrapped.replace("\n" + policy + "\n", "\n")
+    return wrapped[1:-1]
+
+
+def final_answer_request(
+    request: dict, *, tool_instructions: tuple[str, ...] = (), regenerate: bool = False,
+) -> dict:
+    """Keep the existing conversation and results in a tool-free answer request."""
     final_request = dict(request)
     # Omitting schemas also disables function calls for provider adapters that do
     # not forward tool_choice (notably Gemini Interactions/generateContent).
     final_request.pop("tools", None)
     final_request.pop("tool_choice", None)
-    previous_instructions = str(final_request.get("instructions") or "").strip()
+    previous_instructions = _without_tool_instructions(
+        final_request.get("instructions") or "", tool_instructions,
+    ).strip()
+    final_policy = _FINAL_TOOL_ROUND_POLICY.strip()
     final_request["instructions"] = "\n\n".join(
-        text for text in (previous_instructions, _FINAL_TOOL_ROUND_POLICY.strip())
+        text for text in (
+            previous_instructions,
+            "" if previous_instructions.endswith(final_policy) else final_policy,
+            _REGENERATE_TOOL_TEXT_POLICY.strip() if regenerate else "",
+        )
         if text
     )
     return final_request
@@ -317,29 +355,45 @@ class LocalToolExecutor:
         self.registry = registry
         self.max_rounds = int(max_rounds)
 
-    async def run(self, send, request: dict, *, provider: str = "") -> ToolLoopResult:
+    async def run(
+        self, send, request: dict, *, provider: str = "",
+        tool_instructions: tuple[str, ...] = (),
+        web_instructions: tuple[str, ...] = (),
+    ) -> ToolLoopResult:
         """Call send(request) until the model stops requesting local functions."""
 
         current_request = dict(request)
         responses = []
         local_calls = 0
-
         for round_index in range(self.max_rounds + 1):
+            tools = current_request.get("tools") or []
+            unavailable = self.registry.unavailable_names()
+            available = [
+                tool for tool in tools
+                if tool.get("type") != "function" or tool.get("name") not in unavailable
+            ]
+            finalizing = round_index == self.max_rounds or bool(tools and not available)
+            if finalizing:
+                current_request = final_answer_request(
+                    current_request, tool_instructions=tool_instructions,
+                )
+            elif len(available) < len(tools):
+                current_request["tools"] = available
+                current_request["instructions"] = _without_tool_instructions(
+                    current_request.get("instructions") or "", web_instructions,
+                )
+
             response = await send(current_request)
             responses.append(response)
             calls = extract_local_tool_calls(response)
             if not calls:
-                return ToolLoopResult(response, tuple(responses), local_calls)
-            if round_index >= self.max_rounds:
-                raise ToolRoundLimitError("local tool round limit exceeded")
+                return ToolLoopResult(response, tuple(responses), local_calls, current_request)
+            if finalizing:
+                raise ToolRoundLimitError("tool call returned during tool-free finalization")
 
             results = tuple([await self.registry.execute(call) for call in calls])
             local_calls += len(calls)
             current_request = continuation_request(current_request, response, calls, results, provider=provider)
-            if round_index == self.max_rounds - 1:
-                # Give the model one final, tool-free chance to answer rather than
-                # failing just because it would otherwise request another tool.
-                current_request = _final_answer_request(current_request)
 
         raise ToolRoundLimitError("local tool round limit exceeded")
 
@@ -356,4 +410,5 @@ __all__ = [
     "ToolRoundLimitError",
     "continuation_request",
     "extract_local_tool_calls",
+    "final_answer_request",
 ]
