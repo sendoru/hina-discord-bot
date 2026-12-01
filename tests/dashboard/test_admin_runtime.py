@@ -681,6 +681,14 @@ def test_browser_admin_audit_compact_and_copyable(runtime_browser, width):
         expect(result.locator("pre")).to_be_visible()
         error.locator("summary").click()
         assert error.locator("pre").text_content() == f"ValidationError\n{AUDIT_ERROR}"
+        action = result.locator(".admin-audit-identifiers dd").first
+        expect(action).to_be_visible()
+        action_name = action.inner_text()
+        assert action_name
+        result.locator("xpath=ancestor::tr").get_by_role(
+            "button", name=f"Copy action {action_name}", exact=True
+        ).press("Enter")
+        assert page.evaluate("navigator.clipboard.readText()") == action_name
         if width < 1440:
             assert abs(result.bounding_box()["width"] - result.locator("xpath=ancestor::tr")
                        .bounding_box()["width"]) < 2
@@ -856,3 +864,28 @@ def test_browser_provider_disclosure_preserves_atomic_queue_and_audit_refresh(ru
     expect(provider.locator(".runtime-config-current > div > code")).to_have_text("openai")
     expect(provider.locator(".runtime-config-reset button")).to_have_count(0)
     assert page.evaluate("window.runtimeTestSentinel") == 123
+
+ 
+@pytest.mark.parametrize("width", (320, 390, 768))
+def test_browser_mobile_header_single_sticky_row(runtime_browser, width):
+    from playwright.sync_api import expect
+
+    page, _ = runtime_browser
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto("/admin/runtime")
+    header = page.locator(".sidebar")
+    menu = header.locator(".mobile-nav")
+    assert header.bounding_box()["height"] <= 64
+    expect(header.locator(".mode-badge")).to_be_visible()
+    expect(menu.locator(".mobile-nav-current")).to_have_text("Runtime Config")
+    page.evaluate("window.scrollTo(0, 600)")
+    assert header.bounding_box()["y"] == 0
+    assert header.bounding_box()["height"] <= 64
+    menu.locator("summary").press("Enter")
+    expect(menu.locator(".mobile-timezone")).to_be_visible()
+    expect(menu.locator(".mobile-timezone")).to_contain_text("Asia/Seoul")
+    menu.locator('a[href="/traces"]').focus()
+    page.keyboard.press("Escape")
+    expect(menu.locator("summary")).to_be_focused()
+    assert menu.get_attribute("open") is None
+    assert page.evaluate("document.documentElement.scrollWidth") == width

@@ -33,14 +33,13 @@
   <div class="app-shell">
     <aside class="sidebar">
       <div class="sidebar-branding">
-        <a class="brand" href="/">
+        <a class="brand" href="/" aria-label="Hina Dashboard · Overview">
           <img class="brand-mark" src="{{ static_asset('hina-dashboard-icon.webp') }}" alt="">
           <span class="brand-copy">
             <strong>Hina</strong>
             <small>Dashboard</small>
           </span>
         </a>
-        <span class="mobile-timezone" title="Display timezone">{{ dashboard_timezone }}</span>
         <span class="badge mode-badge{% if dashboard_write_enabled %} mode-write{% endif %}">{{ "admin-write" if dashboard_write_enabled else "read-only" }}</span>
       </div>
 
@@ -55,6 +54,7 @@
           <span class="mobile-nav-chevron" aria-hidden="true">⌄</span>
         </summary>
         <nav class="mobile-nav-panel" aria-label="Mobile dashboard sections">
+          <span class="mobile-timezone">Display timezone · {{ dashboard_timezone }}</span>
           {{ section_links(mobile=true) }}
         </nav>
       </details>

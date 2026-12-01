@@ -15,19 +15,25 @@
       {% set failed = action.error_type or action.error_message %}
       <tr role="row">
         <td role="cell" class="admin-audit-id"><code data-copy-text="{{ action.id }}" tabindex="0" role="button" aria-label="Copy ID {{ action.id }}">#{{ action.id }}</code></td>
-        <td role="cell" class="admin-audit-action"><code title="{{ action.action }}">{{ action.action }}</code></td>
+        <td role="cell" class="admin-audit-action"><code title="{{ action.action }}" data-copy-text="{{ action.action }}" tabindex="0" role="button" aria-label="Copy action {{ action.action }}">{{ action.action }}</code></td>
         <td role="cell" class="admin-audit-target"><code {% if action.target %}title="{{ action.target }}" data-copy-text="{{ action.target }}"
             tabindex="0" role="button" aria-label="Copy target {{ action.target }}"{% endif %}>{{ action.target or "—" }}</code></td>
         <td role="cell" class="admin-audit-status">{{ status_badge(action.status) }}</td>
         <td role="cell" class="admin-audit-result">
-          {% if failed or (action.result_json and action.result_json != "{}") %}
-          <details id="admin-audit-{{ action.id }}">
-            <summary>{{ "Error details" if failed else "Result JSON" }}</summary>
+          {% set has_payload = failed or (action.result_json and action.result_json != "{}") %}
+          <details id="admin-audit-{{ action.id }}"{% if not has_payload %} class="admin-audit-identifiers-only"{% endif %}>
+            <summary>{{ "Error details" if failed else "Result JSON" if has_payload else "Action details" }}</summary>
+            <dl class="admin-audit-identifiers">
+              <div><dt>Action</dt><dd><code>{{ action.action }}</code></dd></div>
+              <div><dt>Target</dt><dd><code>{{ action.target or "—" }}</code></dd></div>
+            </dl>
+            {% if has_payload %}
             <pre id="{{ payload_id }}" data-copy-disabled tabindex="0" aria-label="{{ 'Error for' if failed else 'Result JSON for' }} #{{ action.id }}">{{ [action.error_type, action.error_message] | select | join("\n") if failed else action.result_json }}</pre>
             <button type="button" class="secondary" data-copy-target="{{ payload_id }}"
                     aria-label="Copy {{ 'error' if failed else 'result JSON' }} for #{{ action.id }}">Copy</button>
+            {% endif %}
           </details>
-          {% else %}—{% endif %}
+          {% if not has_payload %}<span class="admin-audit-empty">—</span>{% endif %}
         </td>
         <td role="cell" class="admin-audit-created">{{ action.created_at | localtime }}</td>
       </tr>
