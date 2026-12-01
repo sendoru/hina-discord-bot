@@ -21,7 +21,7 @@
         <td role="cell" class="admin-audit-status">{{ status_badge(action.status) }}</td>
         <td role="cell" class="admin-audit-result">
           {% set has_payload = failed or (action.result_json and action.result_json != "{}") %}
-          <details id="admin-audit-{{ action.id }}"{% if not has_payload %} class="admin-audit-identifiers-only"{% endif %}>
+          <details id="admin-audit-{{ action.id }}">
             <summary>{{ "Error details" if failed else "Result JSON" if has_payload else "Action details" }}</summary>
             <dl class="admin-audit-identifiers">
               <div><dt>Action</dt><dd><code>{{ action.action }}</code></dd></div>
@@ -33,7 +33,6 @@
                     aria-label="Copy {{ 'error' if failed else 'result JSON' }} for #{{ action.id }}">Copy</button>
             {% endif %}
           </details>
-          {% if not has_payload %}<span class="admin-audit-empty">—</span>{% endif %}
         </td>
         <td role="cell" class="admin-audit-created">{{ action.created_at | localtime }}</td>
       </tr>

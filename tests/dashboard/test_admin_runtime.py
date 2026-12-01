@@ -467,6 +467,8 @@ AUDIT_ROUTE_RESULT = json.dumps({
     },
     "source": "db",
 })
+AUDIT_LONG_ACTION = "runtime.fixture." + "long-action-identifier-" * 12 + "<action&>"
+AUDIT_LONG_TARGET = "guild:123456789012345678:channel:" + "long-target-identifier-" * 12 + "<target&>"
 AUDIT_ERROR = ("Provider rejected the route.\n" + "synthetic_error_payload_" * 25)[:500]
 RUNTIME_VIEWPORTS = (320, 360, 390, 420, 768, 1440)
 
@@ -502,6 +504,10 @@ def seed_runtime_browser_database(tmp_path):
                  "{}", "ValidationError", AUDIT_ERROR),
                 (227, "runtime-result", "runtime.provider", "provider", "succeeded",
                  AUDIT_ROUTE_RESULT, "", ""),
+                (228, "runtime-no-payload", AUDIT_LONG_ACTION, AUDIT_LONG_TARGET, "succeeded",
+                 "{}", "", ""),
+                (229, "runtime-long-identifiers", AUDIT_LONG_ACTION, AUDIT_LONG_TARGET, "succeeded",
+                 '{"synthetic": true}', "", ""),
                 (123456789, "state-error", "memory.purge", "guild:1:channel:987654321098765432",
                  "failed", "{}", "ValidationError", AUDIT_ERROR),
             ),
@@ -681,14 +687,6 @@ def test_browser_admin_audit_compact_and_copyable(runtime_browser, width):
         expect(result.locator("pre")).to_be_visible()
         error.locator("summary").click()
         assert error.locator("pre").text_content() == f"ValidationError\n{AUDIT_ERROR}"
-        action = result.locator(".admin-audit-identifiers dd").first
-        expect(action).to_be_visible()
-        action_name = action.inner_text()
-        assert action_name
-        result.locator("xpath=ancestor::tr").get_by_role(
-            "button", name=f"Copy action {action_name}", exact=True
-        ).press("Enter")
-        assert page.evaluate("navigator.clipboard.readText()") == action_name
         if width < 1440:
             assert abs(result.bounding_box()["width"] - result.locator("xpath=ancestor::tr")
                        .bounding_box()["width"]) < 2
@@ -701,6 +699,41 @@ def test_browser_admin_audit_compact_and_copyable(runtime_browser, width):
         table.get_by_role("button", name=f"Copy ID {ids[1]}", exact=True).press("Enter")
         assert page.evaluate("navigator.clipboard.readText()") == str(ids[1])
         assert page.evaluate("document.documentElement.scrollWidth") == width
+
+
+@pytest.mark.parametrize("width", RUNTIME_VIEWPORTS)
+def test_browser_long_audit_identifiers(runtime_browser, width):
+    from playwright.sync_api import expect
+
+    page, _ = runtime_browser
+    page.set_viewport_size({"width": width, "height": 900})
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.goto("/admin/runtime")
+    table = page.get_by_role("table", name="runtime admin audit")
+    region = page.get_by_role("region", name="runtime admin audit")
+    assert region.evaluate("el => el.scrollWidth === el.clientWidth")
+    for action_id, label in ((228, "Action details"), (229, "Result JSON")):
+        details = table.locator(f"#admin-audit-{action_id}")
+        row = details.locator("xpath=ancestor::tr")
+        closed_height = row.bounding_box()["height"]
+        assert closed_height <= (110 if width == 1440 else 175)
+        values = details.locator(".admin-audit-identifiers dd")
+        expect(values.first).to_be_hidden()
+        summary = details.locator("summary")
+        expect(summary).to_have_text(label)
+        summary.press("Enter")
+        expect(values).to_have_text([AUDIT_LONG_ACTION, AUDIT_LONG_TARGET])
+        expect(values.nth(1)).to_be_visible()
+        expect(details.locator("pre")).to_have_count(int(action_id == 229))
+        for name, value, key in (
+            ("action", AUDIT_LONG_ACTION, "Enter"),
+            ("target", AUDIT_LONG_TARGET, "Space"),
+        ):
+            row.get_by_role("button", name=f"Copy {name} {value}", exact=True).press(key)
+            assert page.evaluate("navigator.clipboard.readText()") == value
+        summary.press("Enter")
+        assert row.bounding_box()["height"] == closed_height
+    assert page.evaluate("document.documentElement.scrollWidth") == width
 
 
 @pytest.mark.parametrize("runtime_browser", [True, False], ids=["admin", "read-only"], indirect=True)
@@ -801,6 +834,8 @@ def test_browser_provider_disclosure_preserves_atomic_queue_and_audit_refresh(ru
     page.evaluate("window.runtimeTestSentinel = 123")
     result = page.locator("#admin-audit-227")
     result.locator("summary").click()
+    identifiers_only = page.locator("#admin-audit-228")
+    identifiers_only.locator("summary").click()
     page.locator("[data-runtime-config-search-input]").fill("llm_provider")
     provider = page.locator("#runtime-setting-provider")
     disclosure = provider.locator(".runtime-provider-editor")
@@ -856,6 +891,11 @@ def test_browser_provider_disclosure_preserves_atomic_queue_and_audit_refresh(ru
             "SELECT payload_json FROM admin_commands WHERE id=?", (commands[1].id,)
         ).fetchone()[0] == "{}"
 
+    expect(identifiers_only.locator(".admin-audit-identifiers dd").last).to_be_visible()
+    identifiers_only.locator("xpath=ancestor::tr").get_by_role(
+        "button", name=f"Copy target {AUDIT_LONG_TARGET}", exact=True
+    ).press("Enter")
+    assert page.evaluate("navigator.clipboard.readText()") == AUDIT_LONG_TARGET
     expect(result.locator("pre")).to_be_visible()
     result.get_by_role("button", name="Copy result JSON for #227").click()
     assert page.evaluate("navigator.clipboard.readText()") == AUDIT_ROUTE_RESULT
@@ -865,27 +905,67 @@ def test_browser_provider_disclosure_preserves_atomic_queue_and_audit_refresh(ru
     expect(provider.locator(".runtime-config-reset button")).to_have_count(0)
     assert page.evaluate("window.runtimeTestSentinel") == 123
 
- 
-@pytest.mark.parametrize("width", (320, 390, 768))
-def test_browser_mobile_header_single_sticky_row(runtime_browser, width):
+
+@pytest.mark.parametrize(
+    ("runtime_browser", "mode"), [(True, "admin-write"), (False, "read-only")],
+    ids=["admin", "read-only"], indirect=["runtime_browser"],
+)
+def test_browser_sticky_navigation(runtime_browser, mode):
     from playwright.sync_api import expect
 
     page, _ = runtime_browser
-    page.set_viewport_size({"width": width, "height": 900})
-    page.goto("/admin/runtime")
-    header = page.locator(".sidebar")
-    menu = header.locator(".mobile-nav")
-    assert header.bounding_box()["height"] <= 64
-    expect(header.locator(".mode-badge")).to_be_visible()
-    expect(menu.locator(".mobile-nav-current")).to_have_text("Runtime Config")
-    page.evaluate("window.scrollTo(0, 600)")
-    assert header.bounding_box()["y"] == 0
-    assert header.bounding_box()["height"] <= 64
-    menu.locator("summary").press("Enter")
-    expect(menu.locator(".mobile-timezone")).to_be_visible()
-    expect(menu.locator(".mobile-timezone")).to_contain_text("Asia/Seoul")
-    menu.locator('a[href="/traces"]').focus()
-    page.keyboard.press("Escape")
-    expect(menu.locator("summary")).to_be_focused()
-    assert menu.get_attribute("open") is None
-    assert page.evaluate("document.documentElement.scrollWidth") == width
+    for width in RUNTIME_VIEWPORTS:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.goto("/admin/runtime")
+        header = page.locator(".sidebar")
+        expect(header.locator(".mode-badge")).to_have_text(mode)
+        menu = header.locator(".mobile-nav")
+        if width == 1440:
+            expect(menu).to_be_hidden()
+            expect(header.locator(".sidebar-footer .timezone-badge")).to_have_text("Asia/Seoul")
+            expect(header.locator('.sidebar-nav [aria-current="page"]')).to_have_text("Runtime Config")
+        else:
+            toggle = menu.locator("summary")
+            current = menu.locator(".mobile-nav-current")
+            expect(current).to_have_text("Runtime Config")
+            assert current.evaluate("el => el.scrollWidth <= el.clientWidth")
+            timezone = menu.locator(".mobile-timezone")
+            expect(timezone).to_be_hidden()
+            page.evaluate("window.scrollTo(0, 600)")
+            closed_header = header.bounding_box()
+            assert closed_header["y"] == 0
+            assert closed_header["height"] <= 64
+            toggle.press("Enter")
+            panel = menu.locator("nav")
+            panel_box = panel.bounding_box()
+            assert abs(panel_box["width"] - (width - 24)) <= 1
+            assert panel_box["y"] >= closed_header["height"]
+            assert header.bounding_box() == closed_header
+            expect(timezone).to_have_text("Display timezone · Asia/Seoul")
+            expect(panel.locator('[aria-current="page"]')).to_have_text("Runtime Config")
+            page.keyboard.press("Tab")
+            expect(panel.locator("a").first).to_be_focused()
+            page.keyboard.press("Escape")
+            expect(toggle).to_be_focused()
+            assert menu.get_attribute("open") is None
+            toggle.press("Enter")
+            panel.locator("a").last.focus()
+            page.keyboard.press("Tab")
+            assert menu.get_attribute("open") is None
+            expect(page.locator("main :focus")).to_be_focused()
+        assert page.evaluate("document.documentElement.scrollWidth") == width
+
+        page.goto("/analytics")
+        section_nav = page.locator(".section-nav")
+        section_nav.get_by_role("link", name="Performance", exact=True).click()
+        page.wait_for_function("""() => {
+            const nav = document.querySelector(".section-nav");
+            const navBox = nav.getBoundingClientRect();
+            const anchor = document.querySelector("#runtime-performance").getBoundingClientRect();
+            return location.hash === "#runtime-performance"
+                && Math.abs(navBox.top - parseFloat(getComputedStyle(nav).top)) < 1
+                && anchor.top >= navBox.bottom && anchor.top < navBox.bottom + 24;
+        }""")
+        if width != 1440:
+            assert section_nav.bounding_box()["y"] >= header.bounding_box()["height"]
+        assert page.evaluate("document.documentElement.scrollWidth") == width

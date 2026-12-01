@@ -91,6 +91,9 @@ Completed command rows retain action/target/result/error audit metadata but scru
 A command that was `running` when the bot stopped is marked failed on restart rather than retried
 automatically.
 
+In the audit table, open Result JSON, Error details, or Action details to read the full
+Action and Target. Select the Action or Target cell value to copy it.
+
 Existing raw-retention behavior is unchanged. The dashboard does not turn `turns` into a permanent
 conversation archive; it can only inspect rows that the normal bounded retention policy still keeps.
 
@@ -275,6 +278,7 @@ The dashboard has one display/search timezone. It is resolved as:
 SQLite and telemetry timestamps remain stored in UTC. Dashboard `datetime-local` controls are
 interpreted in the configured dashboard timezone and converted to UTC at the query boundary.
 Rendered timestamps are converted back to the dashboard timezone.
+The display timezone appears in the mobile navigation menu or the desktop sidebar.
 
 High-traffic inspection views expose quick local-time windows such as Today, 1h, 24h, 7d and 30d.
 

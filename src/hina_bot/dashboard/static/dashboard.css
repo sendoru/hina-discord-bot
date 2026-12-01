@@ -3902,7 +3902,15 @@ pre {
   min-width: 9rem;
 }
 
-.admin-audit-identifiers-only { display: none; }
+:is(.admin-audit-action, .admin-audit-target) code {
+  display: block;
+  width: fit-content;
+  max-width: min(18vw, 18rem);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .admin-audit-identifiers {
   margin: 0 0 var(--space-2);
 }
@@ -4044,15 +4052,6 @@ pre {
   .admin-audit-status { grid-area: status; justify-self: end; }
   .admin-audit-created { grid-area: created; color: var(--muted); }
   .admin-audit-result { grid-area: result; }
-  .admin-audit-result > .admin-audit-identifiers-only { display: block; }
-  .admin-audit-result > .admin-audit-empty { display: none; }
-
-  :is(.admin-audit-action, .admin-audit-target) code {
-    display: block;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
 
   .admin-audit-table :is([data-copy-text], summary, button) { min-height: 44px; }
   .admin-audit-table [data-copy-text] {
