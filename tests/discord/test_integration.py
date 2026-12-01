@@ -23,6 +23,7 @@ from hina_bot.core.store import Store
 if AVAILABLE:
     from hina_bot.ai.information_pipeline import LLM
     from hina_bot.ai.llm import POLICY
+    from hina_bot.ai.runtime_llm import LLM as RuntimeLLM
     from hina_bot.core.config import Settings
     from hina_bot.discord.bot import HinaClient
 
@@ -267,6 +268,49 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stored["reply_delivered"], 1)
         self.assertEqual(stored["error_type"], "ValueError")
         self.assertEqual(stored["turn_id"], failed["turn_id"])
+
+    async def test_repair_and_regeneration_tool_text_use_existing_discord_fallback(self):
+        raw = "<tool_call>read_url<arg_key>url</arg_key><arg_value>https://example.org"
+        raw += "</arg_value></tool_call>"
+        responses = iter(("괜찮아 [1]", raw, raw))
+        posts = []
+
+        def handler(request):
+            body = json.loads(request.content)
+            posts.append(body)
+            return httpx.Response(200, json={
+                "id": f"resp_{len(posts)}", "object": "response", "created_at": 0,
+                "status": "completed", "model": body["model"],
+                "output": [{
+                    "type": "message", "id": "msg", "role": "assistant", "status": "completed",
+                    "content": [{"type": "output_text", "text": next(responses), "annotations": []}],
+                }],
+            })
+
+        settings = Settings(
+            discord_token="test", provider="openai", model="answer-model", fast_model="repair-model",
+            chat_web_search=False, url_context_backend="off", output_repair_mode="conservative",
+            usage_log_path="",
+        )
+        llm = RuntimeLLM(settings, client=AsyncOpenAI(
+            api_key="fixture",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        ))
+        self.bot.llm = llm
+        await self.bot.on_message(self.message())
+
+        self.assertEqual([post["model"] for post in posts], [
+            "answer-model", "repair-model", "answer-model",
+        ])
+        self.assertEqual(posts[-1]["input"], posts[0]["input"])
+        self.assertNotIn("tools", posts[-1])
+        self.assertNotIn("tool_choice", posts[-1])
+        self.channel.send.assert_awaited_once()
+        fallback = self.channel.send.call_args.args[0]
+        self.assertEqual(fallback, "지금은 답변을 이어가기 어렵네요. 잠시 후 다시 불러 주세요.")
+        stored = self.store.db.execute("SELECT * FROM failed_turns WHERE message_id='1'").fetchone()
+        self.assertEqual(stored["reply"], fallback)
+        self.assertEqual(stored["error_type"], "RawToolProtocolError")
 
     async def test_shared_summary_failure_is_partial_success_and_does_not_block_structured(self):
         secret = "shared-memory-error-marker"

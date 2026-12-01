@@ -68,12 +68,14 @@ async def test_registry_is_request_local_and_bounded(monkeypatch, max_calls):
     registry = web.attach_local_web_tools(original, search=True, url=True, api_key="test", max_calls=max_calls)
     assert original.schemas() == []
     assert {s["name"] for s in registry.schemas()} == {"search_web", "read_url"}
+    copied = registry.copy()
     for i in range(max_calls):
         call = (LocalToolCall("call", "read_url", {"url": "https://example.org"}) if i % 2
                 else LocalToolCall("call", "search_web", {"query": "hello"}))
         result = await registry.execute(call)
         assert not result.is_error
-    result = await registry.execute(LocalToolCall("call", "search_web", {"query": "hello"}))
+    assert registry.schemas() == copied.schemas() == []
+    result = await copied.execute(LocalToolCall("call", "search_web", {"query": "hello"}))
     assert result.is_error and result.output["error"] == "web_call_limit"
 
     result = await registry.execute(LocalToolCall("call", "read_url", {"url": "https://example.org"}))

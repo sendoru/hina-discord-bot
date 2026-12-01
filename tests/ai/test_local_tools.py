@@ -374,11 +374,11 @@ async def test_executor_finishes_with_tool_free_answer_at_round_limit():
     original = {
         "model": "test",
         "input": [{"role": "user", "content": "what was the earlier name?"}],
-        "instructions": "Original instructions.",
+        "instructions": "Original instructions.\nForce an echo call.",
         "tools": registry.schemas(),
         "tool_choice": "auto",
     }
-    result = await executor.run(send, original)
+    result = await executor.run(send, original, tool_instructions=("Force an echo call.",))
 
     assert result.response.output_text == "I cannot verify the earlier name."
     assert result.local_calls == 2
@@ -389,6 +389,8 @@ async def test_executor_finishes_with_tool_free_answer_at_round_limit():
     assert "tools" not in requests[2]
     assert "tool_choice" not in requests[2]
     assert "Original instructions." in requests[2]["instructions"]
+    assert "Force an echo call." in requests[1]["instructions"]
+    assert "Force an echo call." not in requests[2]["instructions"]
     assert "더 이상 도구를 호출하지 말고" in requests[2]["instructions"]
     assert json.loads(requests[2]["input"][-1]["output"])["ok"] is True
     # The executor must never mutate the input request provided by its caller.

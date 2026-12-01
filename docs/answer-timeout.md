@@ -8,8 +8,9 @@ without a bot restart.
 
 The setting is a **wall-clock deadline for each answer provider request**.
 It covers provider SDK retries and provider-managed tools within the request.
-A subsequent provider request after a local tool result, or an explicit
-transient retry, gets a fresh deadline. It does **not** cap the entire
+A subsequent provider request after a local tool result, a tool-free regeneration
+after rejected output, or an explicit transient retry gets a fresh deadline.
+It does **not** cap the entire
 Discord turn, local tool execution, context assembly, message delivery,
 or output repair.
 
