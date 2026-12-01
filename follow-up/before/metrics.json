@@ -1,0 +1,1373 @@
+{
+  "chromium": "156.0.8078.4",
+  "results": {
+    "admin-320": {
+      "header": {
+        "runtime": {
+          "viewport": 320,
+          "doc": 320,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 100
+        },
+        "toggle": {
+          "x": 12,
+          "y": 49,
+          "width": 296,
+          "height": 42
+        },
+        "mode": "admin-write",
+        "sticky": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 100
+        },
+        "current": "Runtime Config",
+        "currentClipped": false,
+        "timezoneClosed": true,
+        "panel": {
+          "x": 12,
+          "y": 98,
+          "width": 296,
+          "height": 520
+        },
+        "openHeader": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 100
+        },
+        "timezone": "Asia/Seoul",
+        "active": "Runtime Config",
+        "openLayout": {
+          "viewport": 320,
+          "doc": 320,
+          "scrollX": 0,
+          "scrollY": 118
+        },
+        "tabEnters": true,
+        "escapeRestores": true,
+        "tabExits": true
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 100
+        },
+        "nav": {
+          "x": 12,
+          "y": 104,
+          "width": 296,
+          "height": 58
+        },
+        "target": {
+          "x": 12,
+          "y": 168.39,
+          "width": 296,
+          "height": 103.5
+        },
+        "layout": {
+          "viewport": 320,
+          "doc": 320,
+          "scrollX": 0,
+          "scrollY": 1334
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 320,
+          "doc": 320,
+          "scrollX": 0,
+          "scrollY": 2523
+        },
+        "227": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": false,
+          "tableScrollWidth": 266,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 105,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 266,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 266,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 251,
+          "restoredHeight": 159,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    },
+    "admin-360": {
+      "header": {
+        "runtime": {
+          "viewport": 360,
+          "doc": 360,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 100
+        },
+        "toggle": {
+          "x": 12,
+          "y": 49,
+          "width": 336,
+          "height": 42
+        },
+        "mode": "admin-write",
+        "sticky": {
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 100
+        },
+        "current": "Runtime Config",
+        "currentClipped": false,
+        "timezoneClosed": true,
+        "panel": {
+          "x": 12,
+          "y": 98,
+          "width": 336,
+          "height": 520
+        },
+        "openHeader": {
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 100
+        },
+        "timezone": "Asia/Seoul",
+        "active": "Runtime Config",
+        "openLayout": {
+          "viewport": 360,
+          "doc": 360,
+          "scrollX": 0,
+          "scrollY": 118
+        },
+        "tabEnters": true,
+        "escapeRestores": true,
+        "tabExits": true
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 100
+        },
+        "nav": {
+          "x": 12,
+          "y": 104,
+          "width": 336,
+          "height": 58
+        },
+        "target": {
+          "x": 12,
+          "y": 168.39,
+          "width": 336,
+          "height": 79.5
+        },
+        "layout": {
+          "viewport": 360,
+          "doc": 360,
+          "scrollX": 0,
+          "scrollY": 1238
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 360,
+          "doc": 360,
+          "scrollX": 0,
+          "scrollY": 2424
+        },
+        "227": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": false,
+          "tableScrollWidth": 306,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 105,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 306,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 306,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 251,
+          "restoredHeight": 159,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    },
+    "admin-390": {
+      "header": {
+        "runtime": {
+          "viewport": 390,
+          "doc": 390,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 100
+        },
+        "toggle": {
+          "x": 12,
+          "y": 49,
+          "width": 366,
+          "height": 42
+        },
+        "mode": "admin-write",
+        "sticky": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 100
+        },
+        "current": "Runtime Config",
+        "currentClipped": false,
+        "timezoneClosed": true,
+        "panel": {
+          "x": 12,
+          "y": 98,
+          "width": 366,
+          "height": 520
+        },
+        "openHeader": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 100
+        },
+        "timezone": "Asia/Seoul",
+        "active": "Runtime Config",
+        "openLayout": {
+          "viewport": 390,
+          "doc": 390,
+          "scrollX": 0,
+          "scrollY": 118
+        },
+        "tabEnters": true,
+        "escapeRestores": true,
+        "tabExits": true
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 100
+        },
+        "nav": {
+          "x": 12,
+          "y": 104,
+          "width": 366,
+          "height": 58
+        },
+        "target": {
+          "x": 12,
+          "y": 168.39,
+          "width": 366,
+          "height": 79.5
+        },
+        "layout": {
+          "viewport": 390,
+          "doc": 390,
+          "scrollX": 0,
+          "scrollY": 1214
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 390,
+          "doc": 390,
+          "scrollX": 0,
+          "scrollY": 2326
+        },
+        "227": {
+          "closedHeight": 159,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 336,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 105,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 336,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 336,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 251,
+          "restoredHeight": 159,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    },
+    "admin-420": {
+      "header": {
+        "runtime": {
+          "viewport": 420,
+          "doc": 420,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 420,
+          "height": 100
+        },
+        "toggle": {
+          "x": 12,
+          "y": 49,
+          "width": 396,
+          "height": 42
+        },
+        "mode": "admin-write",
+        "sticky": {
+          "x": 0,
+          "y": 0,
+          "width": 420,
+          "height": 100
+        },
+        "current": "Runtime Config",
+        "currentClipped": false,
+        "timezoneClosed": true,
+        "panel": {
+          "x": 12,
+          "y": 98,
+          "width": 396,
+          "height": 520
+        },
+        "openHeader": {
+          "x": 0,
+          "y": 0,
+          "width": 420,
+          "height": 100
+        },
+        "timezone": "Asia/Seoul",
+        "active": "Runtime Config",
+        "openLayout": {
+          "viewport": 420,
+          "doc": 420,
+          "scrollX": 0,
+          "scrollY": 118
+        },
+        "tabEnters": true,
+        "escapeRestores": true,
+        "tabExits": true
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 420,
+          "height": 100
+        },
+        "nav": {
+          "x": 12,
+          "y": 104,
+          "width": 396,
+          "height": 58
+        },
+        "target": {
+          "x": 12,
+          "y": 168.39,
+          "width": 396,
+          "height": 79.5
+        },
+        "layout": {
+          "viewport": 420,
+          "doc": 420,
+          "scrollX": 0,
+          "scrollY": 1214
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 420,
+          "doc": 420,
+          "scrollX": 0,
+          "scrollY": 2302
+        },
+        "227": {
+          "closedHeight": 159,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 366,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 105,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 366,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 366,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 251,
+          "restoredHeight": 159,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    },
+    "admin-768": {
+      "header": {
+        "runtime": {
+          "viewport": 768,
+          "doc": 768,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 768,
+          "height": 100
+        },
+        "toggle": {
+          "x": 12,
+          "y": 49,
+          "width": 744,
+          "height": 42
+        },
+        "mode": "admin-write",
+        "sticky": {
+          "x": 0,
+          "y": 0,
+          "width": 768,
+          "height": 100
+        },
+        "current": "Runtime Config",
+        "currentClipped": false,
+        "timezoneClosed": true,
+        "panel": {
+          "x": 12,
+          "y": 98,
+          "width": 744,
+          "height": 374
+        },
+        "openHeader": {
+          "x": 0,
+          "y": 0,
+          "width": 768,
+          "height": 100
+        },
+        "timezone": "Asia/Seoul",
+        "active": "Runtime Config",
+        "openLayout": {
+          "viewport": 768,
+          "doc": 768,
+          "scrollX": 0,
+          "scrollY": 118
+        },
+        "tabEnters": true,
+        "escapeRestores": true,
+        "tabExits": true
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 768,
+          "height": 100
+        },
+        "nav": {
+          "x": 16,
+          "y": 104,
+          "width": 736,
+          "height": 46
+        },
+        "target": {
+          "x": 16,
+          "y": 167.89,
+          "width": 736,
+          "height": 55.5
+        },
+        "layout": {
+          "viewport": 768,
+          "doc": 768,
+          "scrollX": 0,
+          "scrollY": 1101
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 768,
+          "doc": 768,
+          "scrollX": 0,
+          "scrollY": 2147
+        },
+        "227": {
+          "closedHeight": 159,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 702,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 105,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 702,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 702,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 255,
+          "restoredHeight": 159,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    },
+    "admin-1440": {
+      "header": {
+        "runtime": {
+          "viewport": 1440,
+          "doc": 1440,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 216,
+          "height": 900
+        },
+        "toggle": null,
+        "mode": "admin-write",
+        "timezone": "Asia/Seoul"
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 216,
+          "height": 900
+        },
+        "nav": {
+          "x": 250,
+          "y": 12,
+          "width": 525.89,
+          "height": 46
+        },
+        "target": {
+          "x": 250,
+          "y": 76.3,
+          "width": 1156,
+          "height": 55.5
+        },
+        "layout": {
+          "viewport": 1440,
+          "doc": 1440,
+          "scrollX": 0,
+          "scrollY": 825
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 1440,
+          "doc": 1440,
+          "scrollX": 0,
+          "scrollY": 1713
+        },
+        "227": {
+          "closedHeight": 67,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 2838,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 1539.75,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 2838,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 1539.75,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 2838,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 1539.75,
+          "restoredHeight": 1539.75,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    },
+    "readonly-320": {
+      "header": {
+        "runtime": {
+          "viewport": 320,
+          "doc": 320,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 100
+        },
+        "toggle": {
+          "x": 12,
+          "y": 49,
+          "width": 296,
+          "height": 42
+        },
+        "mode": "read-only",
+        "sticky": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 100
+        },
+        "current": "Runtime Config",
+        "currentClipped": false,
+        "timezoneClosed": true,
+        "panel": {
+          "x": 12,
+          "y": 98,
+          "width": 296,
+          "height": 520
+        },
+        "openHeader": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 100
+        },
+        "timezone": "Asia/Seoul",
+        "active": "Runtime Config",
+        "openLayout": {
+          "viewport": 320,
+          "doc": 320,
+          "scrollX": 0,
+          "scrollY": 118
+        },
+        "tabEnters": true,
+        "escapeRestores": true,
+        "tabExits": true
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 100
+        },
+        "nav": {
+          "x": 12,
+          "y": 104,
+          "width": 296,
+          "height": 58
+        },
+        "target": {
+          "x": 12,
+          "y": 168.39,
+          "width": 296,
+          "height": 103.5
+        },
+        "layout": {
+          "viewport": 320,
+          "doc": 320,
+          "scrollX": 0,
+          "scrollY": 1334
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 320,
+          "doc": 320,
+          "scrollX": 0,
+          "scrollY": 2424
+        },
+        "227": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": false,
+          "tableScrollWidth": 266,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 105,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 266,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 266,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 251,
+          "restoredHeight": 159,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    },
+    "readonly-360": {
+      "header": {
+        "runtime": {
+          "viewport": 360,
+          "doc": 360,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 100
+        },
+        "toggle": {
+          "x": 12,
+          "y": 49,
+          "width": 336,
+          "height": 42
+        },
+        "mode": "read-only",
+        "sticky": {
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 100
+        },
+        "current": "Runtime Config",
+        "currentClipped": false,
+        "timezoneClosed": true,
+        "panel": {
+          "x": 12,
+          "y": 98,
+          "width": 336,
+          "height": 520
+        },
+        "openHeader": {
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 100
+        },
+        "timezone": "Asia/Seoul",
+        "active": "Runtime Config",
+        "openLayout": {
+          "viewport": 360,
+          "doc": 360,
+          "scrollX": 0,
+          "scrollY": 118
+        },
+        "tabEnters": true,
+        "escapeRestores": true,
+        "tabExits": true
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 100
+        },
+        "nav": {
+          "x": 12,
+          "y": 104,
+          "width": 336,
+          "height": 58
+        },
+        "target": {
+          "x": 12,
+          "y": 168.39,
+          "width": 336,
+          "height": 79.5
+        },
+        "layout": {
+          "viewport": 360,
+          "doc": 360,
+          "scrollX": 0,
+          "scrollY": 1238
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 360,
+          "doc": 360,
+          "scrollX": 0,
+          "scrollY": 2313
+        },
+        "227": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": false,
+          "tableScrollWidth": 306,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 105,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 306,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 306,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 251,
+          "restoredHeight": 159,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    },
+    "readonly-390": {
+      "header": {
+        "runtime": {
+          "viewport": 390,
+          "doc": 390,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 100
+        },
+        "toggle": {
+          "x": 12,
+          "y": 49,
+          "width": 366,
+          "height": 42
+        },
+        "mode": "read-only",
+        "sticky": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 100
+        },
+        "current": "Runtime Config",
+        "currentClipped": false,
+        "timezoneClosed": true,
+        "panel": {
+          "x": 12,
+          "y": 98,
+          "width": 366,
+          "height": 520
+        },
+        "openHeader": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 100
+        },
+        "timezone": "Asia/Seoul",
+        "active": "Runtime Config",
+        "openLayout": {
+          "viewport": 390,
+          "doc": 390,
+          "scrollX": 0,
+          "scrollY": 118
+        },
+        "tabEnters": true,
+        "escapeRestores": true,
+        "tabExits": true
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 100
+        },
+        "nav": {
+          "x": 12,
+          "y": 104,
+          "width": 366,
+          "height": 58
+        },
+        "target": {
+          "x": 12,
+          "y": 168.39,
+          "width": 366,
+          "height": 79.5
+        },
+        "layout": {
+          "viewport": 390,
+          "doc": 390,
+          "scrollX": 0,
+          "scrollY": 1214
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 390,
+          "doc": 390,
+          "scrollX": 0,
+          "scrollY": 2215
+        },
+        "227": {
+          "closedHeight": 159,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 336,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 105,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 336,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 336,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 251,
+          "restoredHeight": 159,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    },
+    "readonly-420": {
+      "header": {
+        "runtime": {
+          "viewport": 420,
+          "doc": 420,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 420,
+          "height": 100
+        },
+        "toggle": {
+          "x": 12,
+          "y": 49,
+          "width": 396,
+          "height": 42
+        },
+        "mode": "read-only",
+        "sticky": {
+          "x": 0,
+          "y": 0,
+          "width": 420,
+          "height": 100
+        },
+        "current": "Runtime Config",
+        "currentClipped": false,
+        "timezoneClosed": true,
+        "panel": {
+          "x": 12,
+          "y": 98,
+          "width": 396,
+          "height": 520
+        },
+        "openHeader": {
+          "x": 0,
+          "y": 0,
+          "width": 420,
+          "height": 100
+        },
+        "timezone": "Asia/Seoul",
+        "active": "Runtime Config",
+        "openLayout": {
+          "viewport": 420,
+          "doc": 420,
+          "scrollX": 0,
+          "scrollY": 118
+        },
+        "tabEnters": true,
+        "escapeRestores": true,
+        "tabExits": true
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 420,
+          "height": 100
+        },
+        "nav": {
+          "x": 12,
+          "y": 104,
+          "width": 396,
+          "height": 58
+        },
+        "target": {
+          "x": 12,
+          "y": 168.39,
+          "width": 396,
+          "height": 79.5
+        },
+        "layout": {
+          "viewport": 420,
+          "doc": 420,
+          "scrollX": 0,
+          "scrollY": 1214
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 420,
+          "doc": 420,
+          "scrollX": 0,
+          "scrollY": 2191
+        },
+        "227": {
+          "closedHeight": 159,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 366,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 105,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 366,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 366,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 251,
+          "restoredHeight": 159,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    },
+    "readonly-768": {
+      "header": {
+        "runtime": {
+          "viewport": 768,
+          "doc": 768,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 768,
+          "height": 100
+        },
+        "toggle": {
+          "x": 12,
+          "y": 49,
+          "width": 744,
+          "height": 42
+        },
+        "mode": "read-only",
+        "sticky": {
+          "x": 0,
+          "y": 0,
+          "width": 768,
+          "height": 100
+        },
+        "current": "Runtime Config",
+        "currentClipped": false,
+        "timezoneClosed": true,
+        "panel": {
+          "x": 12,
+          "y": 98,
+          "width": 744,
+          "height": 374
+        },
+        "openHeader": {
+          "x": 0,
+          "y": 0,
+          "width": 768,
+          "height": 100
+        },
+        "timezone": "Asia/Seoul",
+        "active": "Runtime Config",
+        "openLayout": {
+          "viewport": 768,
+          "doc": 768,
+          "scrollX": 0,
+          "scrollY": 118
+        },
+        "tabEnters": true,
+        "escapeRestores": true,
+        "tabExits": true
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 768,
+          "height": 100
+        },
+        "nav": {
+          "x": 16,
+          "y": 104,
+          "width": 736,
+          "height": 46
+        },
+        "target": {
+          "x": 16,
+          "y": 167.89,
+          "width": 736,
+          "height": 55.5
+        },
+        "layout": {
+          "viewport": 768,
+          "doc": 768,
+          "scrollX": 0,
+          "scrollY": 1101
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 768,
+          "doc": 768,
+          "scrollX": 0,
+          "scrollY": 2013
+        },
+        "227": {
+          "closedHeight": 159,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 702,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 105,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 702,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 159,
+          "actionClipped": true,
+          "targetClipped": true,
+          "tableScrollWidth": 702,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 255,
+          "restoredHeight": 159,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    },
+    "readonly-1440": {
+      "header": {
+        "runtime": {
+          "viewport": 1440,
+          "doc": 1440,
+          "scrollX": 0,
+          "scrollY": 0
+        },
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 216,
+          "height": 900
+        },
+        "toggle": null,
+        "mode": "read-only",
+        "timezone": "Asia/Seoul"
+      },
+      "anchor": {
+        "header": {
+          "x": 0,
+          "y": 0,
+          "width": 216,
+          "height": 900
+        },
+        "nav": {
+          "x": 250,
+          "y": 12,
+          "width": 525.89,
+          "height": 46
+        },
+        "target": {
+          "x": 250,
+          "y": 76.3,
+          "width": 1156,
+          "height": 55.5
+        },
+        "layout": {
+          "viewport": 1440,
+          "doc": 1440,
+          "scrollX": 0,
+          "scrollY": 825
+        }
+      },
+      "audit": {
+        "layout": {
+          "viewport": 1440,
+          "doc": 1440,
+          "scrollX": 0,
+          "scrollY": 1784
+        },
+        "227": {
+          "closedHeight": 67,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 2838,
+          "actionLength": 16,
+          "targetLength": 8
+        },
+        "228": {
+          "closedHeight": 1539.75,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 2838,
+          "copyTarget": true,
+          "actionLength": 301,
+          "targetLength": 318
+        },
+        "229": {
+          "closedHeight": 1539.75,
+          "actionClipped": false,
+          "targetClipped": false,
+          "tableScrollWidth": 2838,
+          "copyTarget": true,
+          "detailsMatch": false,
+          "detailsVisible": false,
+          "openedHeight": 1539.75,
+          "restoredHeight": 1539.75,
+          "actionLength": 301,
+          "targetLength": 318
+        }
+      },
+      "errors": []
+    }
+  }
+}
