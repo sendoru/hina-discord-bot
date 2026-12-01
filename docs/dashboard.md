@@ -91,6 +91,9 @@ Completed command rows retain action/target/result/error audit metadata but scru
 A command that was `running` when the bot stopped is marked failed on restart rather than retried
 automatically.
 
+In the audit table, open Result JSON, Error details, or Action details to read the full
+Action and Target. Select the Action or Target cell value to copy it.
+
 Existing raw-retention behavior is unchanged. The dashboard does not turn `turns` into a permanent
 conversation archive; it can only inspect rows that the normal bounded retention policy still keeps.
 
@@ -119,7 +122,7 @@ after completion.
 ## Runtime configuration editing
 
 The runtime editor never updates `runtime_config` directly. POST actions append `runtime.set`,
-`runtime.reset`, or `runtime.reset_all` commands to the audited queue. The bot applies the changes
+`runtime.reset`, `runtime.reset_all`, or `runtime.provider` commands to the audited queue. The bot applies the changes
 through RuntimeSettings and refreshes recent-context side effects. **Clear All Overrides** shows the
 number of stored rows (including obsolete keys), asks for confirmation, and clears all overrides
 present when the command executes. The startup snapshot and all unrelated data are preserved.
@@ -141,8 +144,15 @@ restart to load those edits.
 
 The editor shows the persisted DB override, its source, and the startup value captured by the
 bot when a snapshot is available. Startup values without a snapshot are marked unavailable.
-Settings can be searched in either access mode. On narrower screens, each setting places its
-value and editor on a full-width row. Override maintenance contains the bulk reset action.
+Settings can be searched in either access mode. On narrower screens, each row shows the setting,
+current value, source, and edit action when writes are enabled. Open the information button for the
+internal key, type, timestamps, and constraints. Editors use the full row width. Open **Change route**
+under LLM_PROVIDER to edit the provider and all model IDs together. Individual reset actions appear
+for stored overrides. Override maintenance contains the bulk reset action.
+
+Recent actions in Runtime Config, Prompt State, and State show compact rows on narrow screens.
+Open **Result JSON** or **Error details** to read and copy the full output. The command ID and target
+can also be copied directly from the row.
 
 ## Turn correlation
 
@@ -268,6 +278,7 @@ The dashboard has one display/search timezone. It is resolved as:
 SQLite and telemetry timestamps remain stored in UTC. Dashboard `datetime-local` controls are
 interpreted in the configured dashboard timezone and converted to UTC at the query boundary.
 Rendered timestamps are converted back to the dashboard timezone.
+The display timezone appears in the mobile navigation menu or the desktop sidebar.
 
 High-traffic inspection views expose quick local-time windows such as Today, 1h, 24h, 7d and 30d.
 

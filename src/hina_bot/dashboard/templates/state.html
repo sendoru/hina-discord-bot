@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_scope_picker.html" import scope_picker %}
 {% from "_scope_ui.html" import scope_realm, scope_channel, scope_user, scope_raw, scope_metadata %}
-{% from "_status_ui.html" import status_badge %}
+{% from "_admin_audit_ui.html" import admin_audit_table %}
 {% block title %}State · Hina Dashboard{% endblock %}
 {% block content %}
 {% macro admin_scope_fields() -%}
@@ -413,27 +413,7 @@
   <summary>Recent state admin actions{% if data.admin_actions %} · {{ data.admin_actions|length }}{% endif %}</summary>
   <p class="muted">완료된 action은 제출 payload를 보존하지 않습니다.</p>
   {% if data.admin_actions %}
-  <div class="table-wrap" tabindex="0" role="region" aria-label="state admin audit">
-    <table>
-      <thead><tr><th>ID</th><th>Action</th><th>Target</th><th>Status</th><th>Result / error</th><th>Created</th></tr></thead>
-      <tbody>
-      {% for action in data.admin_actions %}
-      <tr>
-        <td>#{{ action.id }}</td>
-        <td><code>{{ action.action }}</code></td>
-        <td><code>{{ action.target }}</code></td>
-        <td>{{ status_badge(action.status) }}</td>
-        <td>
-          {% if action.error_type %}<strong>{{ action.error_type }}</strong><br><small>{{ action.error_message }}</small>
-          {% elif action.result_json and action.result_json != "{}" %}<code>{{ action.result_json }}</code>
-          {% else %}—{% endif %}
-        </td>
-        <td>{{ action.created_at | localtime }}</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
+{{ admin_audit_table(data.admin_actions, "state admin audit") }}
   {% else %}
   <p class="muted">아직 state admin action이 없습니다.</p>
   {% endif %}

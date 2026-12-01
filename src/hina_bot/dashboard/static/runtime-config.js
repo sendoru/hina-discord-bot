@@ -3,7 +3,7 @@
   const resetAllForm = document.querySelector("[data-runtime-reset-all-form]");
   resetAllForm?.addEventListener("submit", (event) => {
     const hasDrafts = document.querySelector(
-      '[data-runtime-config-editor].is-editing, [data-runtime-collection-manage][aria-expanded="true"]',
+      '[data-runtime-config-editor].is-editing, [data-runtime-collection-manage][aria-expanded="true"], .runtime-provider-editor[open]',
     );
     const warning = "Clear all runtime DB overrides? This restores startup settings." +
       (hasDrafts ? " Open setting drafts will be discarded." : "");
@@ -12,6 +12,14 @@
       return;
     }
     resetAllForm.elements.namedItem("confirm").value = "yes";
+  });
+
+  document.addEventListener("reset", (event) => {
+    const form = event.target;
+    if (form.id !== "runtime-provider-route-form") return;
+    const editor = form.closest(".runtime-provider-editor");
+    editor.open = false;
+    editor.querySelector("summary").focus();
   });
 
   const searchInput = document.querySelector("[data-runtime-config-search-input]");
@@ -142,13 +150,15 @@
         }
       });
 
-      cancel.addEventListener("click", () => closeScalarEditor(editor));
-
+      const cancelEdit = () => {
+        closeScalarEditor(editor);
+        edit.focus();
+      };
+      cancel.addEventListener("click", cancelEdit);
       input.addEventListener("keydown", (event) => {
         if (event.key !== "Escape") return;
         event.preventDefault();
-        closeScalarEditor(editor);
-        edit.focus();
+        cancelEdit();
       });
     }
 

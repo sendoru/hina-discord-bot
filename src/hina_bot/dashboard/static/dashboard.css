@@ -1553,7 +1553,6 @@ pre {
   }
 
   .sidebar-footer { display: none; }
-  .mobile-timezone { display: inline; }
 
   .container {
     padding:
@@ -1687,23 +1686,40 @@ pre {
   }
 
   html {
-    --dashboard-header-offset: calc(104px + env(safe-area-inset-top));
+    --dashboard-header-offset: calc(64px + env(safe-area-inset-top));
     scroll-padding-top: var(--dashboard-header-offset);
   }
 
+  /* One sticky row, with the menu panel anchored to the entire header. */
+  .sidebar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+    padding-block: max(6px, env(safe-area-inset-top)) 6px;
+  }
+
+  .sidebar-branding { display: contents; }
+  .sidebar .brand { grid-column: 1; grid-row: 1; min-height: 44px; }
+  .sidebar .brand-copy { display: none; }
+  .sidebar .mode-badge { grid-column: 3; grid-row: 1; white-space: nowrap; }
+
   .mobile-nav {
-    position: relative;
+    position: static;
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
     display: block;
-    margin-top: 2px;
+    margin: 0;
   }
 
   .mobile-nav > summary {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: var(--space-2);
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-1);
     align-items: center;
-    min-height: 40px;
-    padding: 8px 10px;
+    min-height: 44px;
+    padding: 8px;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: rgba(23, 28, 38, .90);
@@ -1716,11 +1732,11 @@ pre {
   }
 
   .mobile-nav-label {
-    color: var(--muted-2);
-    font-size: 12px;
-    font-weight: 650;
-    letter-spacing: .04em;
-    text-transform: uppercase;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .mobile-nav-current {
@@ -1733,18 +1749,22 @@ pre {
   }
 
   .mobile-nav-chevron {
-    color: var(--muted);
-    font-size: 16px;
+    width: 7px;
+    height: 7px;
+    margin-inline: 2px;
+    border: solid var(--muted);
+    border-width: 0 1px 1px 0;
+    transform: translateY(-2px) rotate(45deg);
     transition: transform .15s ease;
   }
 
   .mobile-nav[open] .mobile-nav-chevron {
-    transform: rotate(180deg);
+    transform: translateY(2px) rotate(225deg);
   }
 
   .mobile-nav-panel {
     position: absolute;
-    inset: 100% 0 auto;
+    inset: 100% max(12px, env(safe-area-inset-right)) auto max(12px, env(safe-area-inset-left));
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
@@ -1759,8 +1779,15 @@ pre {
     box-shadow: 0 8px 24px #0005;
   }
 
-  .mobile-nav-panel > .mobile-nav-link {
+  .mobile-nav-panel > .mobile-nav-link,
+  .mobile-nav-panel > .mobile-timezone {
     grid-column: 1 / -1;
+  }
+
+  .mobile-nav-panel > .mobile-timezone {
+    display: block;
+    padding: 4px 8px;
+    white-space: normal;
   }
 
   .mobile-nav-group {
@@ -1978,6 +2005,8 @@ pre {
 }
 
 @media (max-width: 480px) {
+  .sidebar { column-gap: var(--space-1); }
+
   .mobile-nav-panel {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2699,6 +2728,10 @@ pre {
   white-space: normal;
 }
 
+.state-inventory .scope-id {
+  white-space: nowrap;
+}
+
 .state-notes {
   table-layout: fixed;
 }
@@ -2765,6 +2798,10 @@ pre {
     gap: 8px;
     padding-bottom: 0;
   }
+}
+
+@media (max-width: 380px) {
+  .state-notes tbody tr { grid-template-columns: minmax(0, 1fr); }
 }
 
 .conversation-head-primary {
@@ -3855,9 +3892,49 @@ pre {
   margin-bottom: 8px;
 }
 
-.runtime-action-result {
-  display: inline-block;
-  max-width: 32rem;
+.admin-audit-id,
+.admin-audit-action,
+.admin-audit-status,
+.admin-audit-created {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.admin-audit-table td {
+  vertical-align: middle;
+}
+
+.admin-audit-result > details {
+  min-width: 9rem;
+}
+
+:is(.admin-audit-action, .admin-audit-target) code {
+  display: block;
+  width: fit-content;
+  max-width: min(18vw, 18rem);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.admin-audit-identifiers {
+  margin: 0 0 var(--space-2);
+}
+.admin-audit-identifiers > div { margin-bottom: var(--space-1); }
+.admin-audit-identifiers dd { white-space: normal; overflow-wrap: anywhere; }
+
+.admin-audit-result summary,
+.runtime-provider-editor > summary {
+  min-height: 36px;
+  padding-block: var(--space-2);
+  color: var(--accent-strong);
+  cursor: pointer;
+}
+
+.admin-audit-result pre {
+  max-height: 16rem;
+  margin-block: 0 var(--space-2);
+  overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -3937,12 +4014,18 @@ pre {
 }
 
 #runtime-provider-route-form :is(input, select) { width: 100%; min-width: 0; }
-.runtime-mobile-value-label { display: none; }
+.runtime-provider-current small { display: block; }
+
+.runtime-provider-editor > summary {
+  width: fit-content;
+  white-space: nowrap;
+}
 
 @media (max-width: 1000px) {
-  .table-wrap .runtime-config-table { display: block; min-width: 0; }
-  .runtime-config-table tbody { display: block; }
+  .table-wrap :is(.runtime-config-table, .admin-audit-table) { display: block; min-width: 0; }
+  :is(.runtime-config-table, .admin-audit-table) tbody { display: block; }
 
+  .admin-audit-table thead,
   .runtime-config-table thead,
   .responsive-table thead {
     position: absolute;
@@ -3952,13 +4035,67 @@ pre {
     clip-path: inset(50%);
   }
 
+  .admin-audit-table tbody > tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "id action status" "target target created" "result result result";
+    gap: 0 var(--space-2);
+    align-items: center;
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .admin-audit-table td {
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .admin-audit-id { grid-area: id; }
+  .admin-audit-action { grid-area: action; }
+  .admin-audit-target { grid-area: target; }
+  .admin-audit-status { grid-area: status; justify-self: end; }
+  .admin-audit-created { grid-area: created; color: var(--muted); }
+  .admin-audit-result { grid-area: result; }
+
+  .admin-audit-table :is([data-copy-text], summary, button) { min-height: 44px; }
+  .admin-audit-table [data-copy-text] {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    line-height: 40px;
+  }
+
+  .admin-audit-result summary,
+  .runtime-provider-editor > summary,
+  .runtime-config-current .runtime-json-preview > summary { display: list-item; }
+
   tr[data-runtime-config-setting-row]:not([hidden]) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "setting source" "value value" "action reset";
-    gap: var(--space-2) var(--space-3);
-    padding: var(--space-3);
+    grid-template-columns: minmax(0, 1fr) auto 3.75rem;
+    grid-template-areas: "setting setting source" "value action action";
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border);
+  }
+
+  tr[data-runtime-config-setting-row]:has(.runtime-config-reset form):not([hidden]) {
+    grid-template-areas: "setting setting source" "value action action" "reset reset reset";
+  }
+
+  tr[data-runtime-config-setting-row]:is(.is-editing, :has(.runtime-json-preview[open])):not([hidden]) {
+    grid-template-areas: "setting setting source" "value value value" "action reset reset";
+  }
+
+  [data-runtime-config-readonly] tr[data-runtime-config-setting-row]:not([hidden]),
+  #runtime-setting-provider:not([hidden]) {
+    grid-template-areas: "setting setting source" "value value value";
+  }
+
+  #runtime-setting-provider:has(.runtime-config-reset form):not([hidden]) {
+    grid-template-areas: "setting setting source" "value value value" "reset reset reset";
   }
 
   .runtime-config-table td {
@@ -3970,22 +4107,57 @@ pre {
   }
 
   .runtime-config-setting { grid-area: setting; }
-  .runtime-config-source { grid-area: source; color: var(--muted); font-size: 12px; }
+  .runtime-config-source {
+    grid-area: source;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: end;
+  }
   .runtime-config-current { grid-area: value; }
-  .runtime-config-action { grid-area: action; }
-  .runtime-config-reset { grid-area: reset; }
+  .runtime-config-action { grid-area: action; justify-self: end; }
+  .runtime-config-reset { grid-area: reset; justify-self: end; }
   .runtime-config-edit-actions { flex-wrap: wrap; }
 
-  .runtime-config-setting strong,
-  .runtime-config-setting small,
-  .runtime-config-current-value > code,
-  .runtime-config-action button,
-  .runtime-config-reset button {
+  [data-runtime-config-readonly] .runtime-config-action,
+  .runtime-config-action:empty,
+  .runtime-config-reset:not(:has(form)),
+  .runtime-config-setting .runtime-config-setting-meta {
+    display: none;
+  }
+
+  .runtime-config-help-toggle {
+    flex: 0 0 44px;
+    min-height: 44px;
+  }
+
+  .runtime-config-help-meta > span {
     white-space: normal;
     overflow-wrap: anywhere;
   }
 
-  .runtime-mobile-value-label { display: block; color: var(--muted); font-size: 12px; }
+  .runtime-config-setting strong,
+  .runtime-config-current-value > code,
+  .runtime-config-current-value small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .runtime-config-action button,
+  .runtime-config-reset button,
+  .runtime-provider-editor > summary {
+    min-height: 44px;
+  }
+
+  .runtime-provider-current {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0 var(--space-2);
+  }
+
+  .runtime-provider-editor[open] { width: 100%; }
+  .runtime-provider-editor > summary { padding-block: var(--space-3); }
 
   .runtime-config-table tr:not([data-runtime-config-setting-row], [hidden]),
   .runtime-config-table tr:not([data-runtime-config-setting-row], [hidden]) > td {
@@ -3996,7 +4168,13 @@ pre {
 
   .runtime-config-edit-form { position: static; display: none; }
   [data-runtime-config-editor].is-editing .runtime-config-edit-form { display: block; }
-  [data-runtime-config-editor].is-editing .runtime-config-current-view { display: none; }
+  [data-runtime-config-editor].is-editing .runtime-config-current-view {
+    display: block;
+    visibility: visible;
+    margin-bottom: var(--space-2);
+  }
+
+  [data-runtime-config-editor].is-editing .runtime-config-action { justify-self: start; }
 
   .runtime-json-view,
   .runtime-json-form,
