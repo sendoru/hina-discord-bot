@@ -1,0 +1,1568 @@
+{
+  "admin-320": {
+    "runtime": {
+      "width": 320,
+      "header": 100,
+      "rowHeights": [
+        109,
+        109,
+        109,
+        157,
+        109,
+        109,
+        170
+      ],
+      "completeRowsIn600px": 5,
+      "initialCompleteRows": 2,
+      "lastSettingsBottom": 1497,
+      "providerSectionBottom": 1613,
+      "firstScalarEditScroll": 0,
+      "auditScroll": 1729
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 320,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 320,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 104,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 261,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "providerRow": 119,
+    "errors": []
+  },
+  "admin-360": {
+    "runtime": {
+      "width": 360,
+      "header": 100,
+      "rowHeights": [
+        109,
+        109,
+        109,
+        157,
+        109,
+        109,
+        157
+      ],
+      "completeRowsIn600px": 5,
+      "initialCompleteRows": 2,
+      "lastSettingsBottom": 1459,
+      "providerSectionBottom": 1576,
+      "firstScalarEditScroll": 0,
+      "auditScroll": 1630
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 360,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 360,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 104,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 261,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "providerRow": 119,
+    "errors": []
+  },
+  "admin-390": {
+    "runtime": {
+      "width": 390,
+      "header": 100,
+      "rowHeights": [
+        109,
+        109,
+        109,
+        157,
+        109,
+        109,
+        157
+      ],
+      "completeRowsIn600px": 5,
+      "initialCompleteRows": 3,
+      "lastSettingsBottom": 1417,
+      "providerSectionBottom": 1533,
+      "firstScalarEditScroll": 0,
+      "auditScroll": 1550
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 390,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 390,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 104,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 221,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "providerRow": 119,
+    "errors": []
+  },
+  "admin-420": {
+    "runtime": {
+      "width": 420,
+      "header": 100,
+      "rowHeights": [
+        109,
+        109,
+        109,
+        157,
+        109,
+        109,
+        157
+      ],
+      "completeRowsIn600px": 5,
+      "initialCompleteRows": 3,
+      "lastSettingsBottom": 1417,
+      "providerSectionBottom": 1533,
+      "firstScalarEditScroll": 0,
+      "auditScroll": 1550
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 420,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 420,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 104,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 221,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "providerRow": 119,
+    "errors": []
+  },
+  "admin-768": {
+    "runtime": {
+      "width": 768,
+      "header": 100,
+      "rowHeights": [
+        109,
+        109,
+        109,
+        157,
+        109,
+        109,
+        157
+      ],
+      "completeRowsIn600px": 5,
+      "initialCompleteRows": 3,
+      "lastSettingsBottom": 1345,
+      "providerSectionBottom": 1443,
+      "firstScalarEditScroll": 0,
+      "auditScroll": 1393
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 768,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 768,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 68,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 89,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "providerRow": 119,
+    "errors": []
+  },
+  "admin-1440": {
+    "runtime": {
+      "width": 1440,
+      "header": null,
+      "rowHeights": [
+        61,
+        61,
+        61,
+        61,
+        61,
+        61,
+        61
+      ],
+      "completeRowsIn600px": 7,
+      "initialCompleteRows": 7,
+      "lastSettingsBottom": 870,
+      "providerSectionBottom": 968,
+      "firstScalarEditScroll": 0,
+      "auditScroll": 918
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 67,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 67,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 1440,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 67,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 67,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 1440,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 67,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 67,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 68,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 68,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "providerRow": 86,
+    "errors": []
+  },
+  "readonly-320": {
+    "runtime": {
+      "width": 320,
+      "header": 100,
+      "rowHeights": [
+        87,
+        83,
+        84,
+        105,
+        83,
+        83,
+        105
+      ],
+      "completeRowsIn600px": 6,
+      "initialCompleteRows": 1,
+      "lastSettingsBottom": 1398,
+      "providerSectionBottom": 1515,
+      "firstScalarEditScroll": 39,
+      "auditScroll": 1630
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 320,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 320,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 104,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 261,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "errors": []
+  },
+  "readonly-360": {
+    "runtime": {
+      "width": 360,
+      "header": 100,
+      "rowHeights": [
+        87,
+        83,
+        84,
+        105,
+        83,
+        83,
+        105
+      ],
+      "completeRowsIn600px": 6,
+      "initialCompleteRows": 2,
+      "lastSettingsBottom": 1349,
+      "providerSectionBottom": 1465,
+      "firstScalarEditScroll": 0,
+      "auditScroll": 1519
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 360,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 360,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 104,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 261,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "errors": []
+  },
+  "readonly-390": {
+    "runtime": {
+      "width": 390,
+      "header": 100,
+      "rowHeights": [
+        87,
+        83,
+        84,
+        105,
+        83,
+        83,
+        105
+      ],
+      "completeRowsIn600px": 6,
+      "initialCompleteRows": 2,
+      "lastSettingsBottom": 1306,
+      "providerSectionBottom": 1422,
+      "firstScalarEditScroll": 0,
+      "auditScroll": 1439
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 390,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 390,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 104,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 221,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "errors": []
+  },
+  "readonly-420": {
+    "runtime": {
+      "width": 420,
+      "header": 100,
+      "rowHeights": [
+        87,
+        83,
+        84,
+        105,
+        83,
+        83,
+        105
+      ],
+      "completeRowsIn600px": 6,
+      "initialCompleteRows": 2,
+      "lastSettingsBottom": 1306,
+      "providerSectionBottom": 1422,
+      "firstScalarEditScroll": 0,
+      "auditScroll": 1439
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 420,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 420,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 104,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 221,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "errors": []
+  },
+  "readonly-768": {
+    "runtime": {
+      "width": 768,
+      "header": 100,
+      "rowHeights": [
+        87,
+        83,
+        84,
+        105,
+        83,
+        83,
+        105
+      ],
+      "completeRowsIn600px": 6,
+      "initialCompleteRows": 3,
+      "lastSettingsBottom": 1211,
+      "providerSectionBottom": 1308,
+      "firstScalarEditScroll": 0,
+      "auditScroll": 1258
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 159,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 768,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 768,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 159,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 68,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 89,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "errors": []
+  },
+  "readonly-1440": {
+    "runtime": {
+      "width": 1440,
+      "header": null,
+      "rowHeights": [
+        61,
+        61,
+        61,
+        61,
+        61,
+        61,
+        61
+      ],
+      "completeRowsIn600px": 7,
+      "initialCompleteRows": 6,
+      "lastSettingsBottom": 941,
+      "providerSectionBottom": 1039,
+      "firstScalarEditScroll": 0,
+      "auditScroll": 989
+    },
+    "runtimeAudit": [
+      {
+        "label": "#227",
+        "height": 67,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      },
+      {
+        "label": "#226",
+        "height": 67,
+        "lines": {
+          "id": 1,
+          "action": 1,
+          "target": 1,
+          "status": 1
+        }
+      }
+    ],
+    "prompts": {
+      "width": 1440,
+      "rows": [
+        {
+          "label": "#224",
+          "height": 67,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#223",
+          "height": 67,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ]
+    },
+    "state": {
+      "width": 1440,
+      "rows": [
+        {
+          "label": "#123456789",
+          "height": 67,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        },
+        {
+          "label": "#225",
+          "height": 67,
+          "lines": {
+            "id": 1,
+            "action": 1,
+            "target": 1,
+            "status": 1
+          }
+        }
+      ],
+      "inventories": [
+        {
+          "headers": [
+            "Realm",
+            "Channel",
+            "Enabled override",
+            "Capture override"
+          ],
+          "rows": [
+            {
+              "height": 68,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "headers": [
+            "Kind",
+            "Realm",
+            "User",
+            "Content"
+          ],
+          "rows": [
+            {
+              "height": 68,
+              "idLines": [
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "errors": []
+  }
+}
