@@ -5,7 +5,7 @@ The 320–420px captures use touch emulation. All measurements are CSS pixels.
 
 - Before is the PR parent [df751d4c](https://github.com/sendoru/hina-discord-bot/commit/df751d4c).
 - Received is [e7edcc7e](https://github.com/sendoru/hina-discord-bot/commit/e7edcc7e).
-- After is [fa08beca](https://github.com/sendoru/hina-discord-bot/commit/fa08beca5c7c13485bd0a6cd77ce2a1d831d1c58).
+- After is [f4fa034f](https://github.com/sendoru/hina-discord-bot/commit/f4fa034f47a70b96267b81a36254cad7b50f60df).
 
 [Before measurements](before/metrics.json) · [Received measurements](received/metrics.json) · [After measurements](after/metrics.json)
 

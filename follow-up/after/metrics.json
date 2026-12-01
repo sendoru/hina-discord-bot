@@ -16,9 +16,9 @@
           "height": 57
         },
         "toggle": {
-          "x": 50,
+          "x": 46,
           "y": 6,
-          "width": 161.16,
+          "width": 169.16,
           "height": 44
         },
         "mode": "admin-write",
@@ -142,9 +142,9 @@
           "height": 57
         },
         "toggle": {
-          "x": 50,
+          "x": 46,
           "y": 6,
-          "width": 201.16,
+          "width": 209.16,
           "height": 44
         },
         "mode": "admin-write",
@@ -268,9 +268,9 @@
           "height": 57
         },
         "toggle": {
-          "x": 50,
+          "x": 46,
           "y": 6,
-          "width": 231.16,
+          "width": 239.16,
           "height": 44
         },
         "mode": "admin-write",
@@ -394,9 +394,9 @@
           "height": 57
         },
         "toggle": {
-          "x": 50,
+          "x": 46,
           "y": 6,
-          "width": 261.16,
+          "width": 269.16,
           "height": 44
         },
         "mode": "admin-write",
@@ -736,9 +736,9 @@
           "height": 57
         },
         "toggle": {
-          "x": 50,
+          "x": 46,
           "y": 6,
-          "width": 177.91,
+          "width": 185.91,
           "height": 44
         },
         "mode": "read-only",
@@ -862,9 +862,9 @@
           "height": 57
         },
         "toggle": {
-          "x": 50,
+          "x": 46,
           "y": 6,
-          "width": 217.91,
+          "width": 225.91,
           "height": 44
         },
         "mode": "read-only",
@@ -988,9 +988,9 @@
           "height": 57
         },
         "toggle": {
-          "x": 50,
+          "x": 46,
           "y": 6,
-          "width": 247.91,
+          "width": 255.91,
           "height": 44
         },
         "mode": "read-only",
@@ -1114,9 +1114,9 @@
           "height": 57
         },
         "toggle": {
-          "x": 50,
+          "x": 46,
           "y": 6,
-          "width": 277.91,
+          "width": 285.91,
           "height": 44
         },
         "mode": "read-only",
