@@ -86,6 +86,12 @@
   });
 
   document.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-copy-target]");
+    if (button) {
+      const source = document.getElementById(button.dataset.copyTarget);
+      void copyText(source?.textContent ?? "", button);
+      return;
+    }
     const target = event.target.closest("[data-copy-text]");
     if (!target || target.closest("a, button")) return;
     copyText(target.dataset.copyText || target.textContent || "", target);

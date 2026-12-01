@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_status_ui.html" import status_badge %}
+{% from "_admin_audit_ui.html" import admin_audit_table %}
 {% macro collection_preview(items, extra=0, show_spaces=False) -%}
 <span class="runtime-collection-preview">
   {% for item in items %}
@@ -12,9 +12,32 @@
   {% endif %}
 </span>
 {%- endmacro %}
+{% macro setting_title(row) -%}
+<div class="runtime-config-setting-title">
+  <strong>{{ row.env_name }}</strong>
+  <button type="button" class="runtime-config-help-toggle"
+          data-runtime-config-help-toggle="{{ row.key }}"
+          aria-controls="runtime-config-help-{{ row.key }}" aria-expanded="false"
+          aria-label="Show help for {{ row.env_name }}">ⓘ</button>
+</div>
+<small class="runtime-config-setting-meta"><code>{{ row.key }}</code> · {{ row.kind }}</small>
+<div class="runtime-command-status" data-runtime-command-status role="status" aria-live="polite" hidden></div>
+{%- endmacro %}
+{% macro reset_cell(row) -%}
+<td role="cell" class="runtime-config-reset">
+  {% if dashboard_write_enabled and row.has_override %}
+  <form method="post" action="/admin/runtime/reset">
+    <input type="hidden" name="_csrf" value="{{ admin_csrf_token }}">
+    <input type="hidden" name="_request_id" value="{{ admin_form_nonce() }}">
+    <input type="hidden" name="key" value="{{ row.key }}">
+    <button type="submit" class="secondary">{{ "Reset route" if row.key == "provider" else "Reset" }}</button>
+  </form>
+  {% endif %}
+</td>
+{%- endmacro %}
 {% macro runtime_section_table(rows) -%}
   <div class="table-wrap runtime-config-table-wrap" tabindex="0">
-    <table class="runtime-config-table" role="table">
+    <table class="runtime-config-table" role="table"{% if not dashboard_write_enabled %} data-runtime-config-readonly{% endif %}>
       <thead role="rowgroup">
         <tr role="row">
           <th scope="col" role="columnheader" class="runtime-config-setting-header">Setting</th>
@@ -29,64 +52,57 @@
         {% if row.key == "provider" %}
         <tr role="row" id="runtime-setting-provider" data-runtime-config-key="provider" data-runtime-config-setting-row data-runtime-config-search="llm_provider provider global model route">
           <td role="cell" class="runtime-config-setting">
-            <strong>LLM_PROVIDER</strong>
-            <small>provider · atomic route</small>
-            <div class="runtime-command-status" data-runtime-command-status role="status" aria-live="polite" hidden></div>
+            {{ setting_title(row) }}
           </td>
           <td role="cell" class="runtime-config-source"><span class="sr-only">Source </span>{{ row.source }}</td>
-          <td role="cell" class="runtime-config-current"><span class="runtime-mobile-value-label" aria-hidden="true">Current value</span>
-            <code>{{ row.value or "startup snapshot unavailable" }}</code>
-            {% if row.source == "db" %}<small class="muted">startup {{ row.startup_value }}</small>{% endif %}
-            <form id="runtime-provider-route-form" method="post" action="/admin/runtime/provider">
-              <input type="hidden" name="_csrf" value="{{ admin_csrf_token }}">
-              <input type="hidden" name="_request_id" value="{{ admin_form_nonce() }}">
-              <label for="runtime-route-provider">Target provider</label>
-              <select id="runtime-route-provider" name="provider" required {% if not dashboard_write_enabled %}disabled{% endif %}>
-                {% for option in row.editor_choices %}
-                <option value="{{ option }}" {% if option == row.edit_value %}selected{% endif %}>{{ option }}</option>
+          <td role="cell" class="runtime-config-current runtime-provider-current">
+            <div>
+              <code>{{ row.value or "startup snapshot unavailable" }}</code>
+              {% if row.override_error %}
+                <small class="runtime-config-value-note">invalid DB override · using startup</small>
+              {% elif row.source == "db" %}
+                <small class="runtime-config-value-note">startup {{ row.startup_value or "unavailable" }}</small>
+              {% endif %}
+            </div>
+            {% if dashboard_write_enabled %}
+            <details class="runtime-provider-editor">
+              <summary>Change route</summary>
+              <form id="runtime-provider-route-form" method="post" action="/admin/runtime/provider">
+                <input type="hidden" name="_csrf" value="{{ admin_csrf_token }}">
+                <input type="hidden" name="_request_id" value="{{ admin_form_nonce() }}">
+                <label for="runtime-route-provider">Target provider</label>
+                <select id="runtime-route-provider" name="provider" required>
+                  {% for option in row.editor_choices %}
+                  <option value="{{ option }}" {% if option == row.edit_value %}selected{% endif %}>{{ option }}</option>
+                  {% endfor %}
+                </select>
+                {% for key, title in [("model", "Fixed model"), ("fast_model", "Fast model"), ("smart_model", "Smart model"), ("output_repair_model", "Repair model")] %}
+                <label for="runtime-route-{{ key }}">{{ title }}</label>
+                <input id="runtime-route-{{ key }}" name="{{ key }}" maxlength="200" required
+                       {% if key == "output_repair_model" %}value="auto"{% endif %}>
                 {% endfor %}
-              </select>
-              {% for key, title in [("model", "Fixed model"), ("fast_model", "Fast model"), ("smart_model", "Smart model"), ("output_repair_model", "Repair model")] %}
-              <label for="runtime-route-{{ key }}">{{ title }}</label>
-              <input id="runtime-route-{{ key }}" name="{{ key }}" maxlength="200" required
-                     {% if key == "output_repair_model" %}value="auto"{% endif %}
-                     {% if not dashboard_write_enabled %}disabled{% endif %}>
-              {% endfor %}
-              <small class="muted">Enter model IDs for the target provider. Existing requests stay on their original route. API keys must already be configured.</small>
-            </form>
+                <small class="muted">Enter model IDs for the target provider. Existing requests stay on their original route. API keys must already be configured.</small>
+                <div class="runtime-config-edit-actions">
+                  <button type="submit">Switch route</button>
+                  <button type="reset" class="secondary">Cancel</button>
+                </div>
+              </form>
+            </details>
+            {% endif %}
           </td>
-          <td role="cell" class="runtime-config-action">
-            <button type="submit" form="runtime-provider-route-form" {% if not dashboard_write_enabled %}disabled{% endif %}>Switch route</button>
-          </td>
-          <td role="cell" class="runtime-config-reset">
-            <form method="post" action="/admin/runtime/reset">
-              <input type="hidden" name="_csrf" value="{{ admin_csrf_token }}">
-              <input type="hidden" name="_request_id" value="{{ admin_form_nonce() }}">
-              <input type="hidden" name="key" value="provider">
-              <button type="submit" class="secondary" {% if not dashboard_write_enabled or not row.has_override %}disabled{% endif %}>Reset route</button>
-            </form>
-          </td>
+          <td role="cell" class="runtime-config-action"></td>
+          {{ reset_cell(row) }}
         </tr>
         {% else %}
         <tr role="row" id="runtime-setting-{{ row.key }}" data-runtime-config-key="{{ row.key }}" data-runtime-config-setting-row data-runtime-config-search="{{ (row.env_name ~ ' ' ~ row.key ~ ' ' ~ row.kind ~ ' ' ~ row.help_description) | lower }}" {% if not row.is_collection %}data-runtime-config-editor{% endif %}>
           <td role="cell" class="runtime-config-setting">
-            <div class="runtime-config-setting-title">
-              <strong>{{ row.env_name }}</strong>
-              <button type="button"
-                      class="runtime-config-help-toggle"
-                      data-runtime-config-help-toggle="{{ row.key }}"
-                      aria-controls="runtime-config-help-{{ row.key }}"
-                      aria-expanded="false"
-                      aria-label="Show help for {{ row.env_name }}">ⓘ</button>
-            </div>
-            <small><code>{{ row.key }}</code> · {{ row.kind }}</small>
-            <div class="runtime-command-status" data-runtime-command-status role="status" aria-live="polite" hidden></div>
+            {{ setting_title(row) }}
           </td>
           <td role="cell" class="runtime-config-source"><span class="sr-only">Source </span>{{ row.source }}{% if row.source == "startup" and row.startup_from_file %} (file){% endif %}</td>
-          <td role="cell" class="runtime-config-current"><span class="runtime-mobile-value-label" aria-hidden="true">Current value</span>
+          <td role="cell" class="runtime-config-current">
             {% if row.is_collection %}
               <div class="runtime-config-current-view runtime-collection-current">
-                <span class="runtime-config-current-value">
+                <div class="runtime-config-current-value">
                   {% if row.source == "startup" and not row.startup_available %}
                     <span class="muted">startup snapshot unavailable</span>
                   {% else %}
@@ -96,19 +112,16 @@
                     <small class="runtime-config-value-note">invalid DB override · using startup</small>
                   {% elif row.source == "db" %}
                     <small class="runtime-config-value-note">
-                      startup {{ collection_preview(row.startup_preview, row.startup_extra, row.kind == "prefixes") }}
+                      {% if row.startup_available %}
+                        startup {{ collection_preview(row.startup_preview, row.startup_extra, row.kind == "prefixes") }}
+                      {% else %}startup snapshot unavailable{% endif %}
                     </small>
-                  {% elif row.startup_captured_at %}
-                    <small class="runtime-config-value-note">captured {{ row.startup_captured_at | localtime }}</small>
                   {% endif %}
-                  {% if row.updated_at and row.has_override %}
-                    <small class="runtime-config-value-note">override updated {{ row.updated_at | localtime }}</small>
-                  {% endif %}
-                </span>
+                </div>
               </div>
             {% else %}
               <div class="runtime-config-current-view{% if row.is_json %} runtime-json-view{% endif %}" data-runtime-config-view>
-                <span class="runtime-config-current-value">
+                <div class="runtime-config-current-value">
                   {% if row.value is not none %}
                     {% if row.is_json %}
                     <details class="runtime-json-preview">
@@ -130,13 +143,10 @@
                       <pre>{{ row.startup_edit_value }}</pre>
                     </details>
                     {% else %}<small class="runtime-config-value-note">startup {{ row.startup_value }}</small>{% endif %}
-                  {% elif row.source == "startup" and row.startup_captured_at %}
-                    <small class="runtime-config-value-note">captured {{ row.startup_captured_at | localtime }}</small>
+                  {% elif row.source == "db" %}
+                    <small class="runtime-config-value-note">startup snapshot unavailable</small>
                   {% endif %}
-                  {% if row.updated_at and row.has_override %}
-                    <small class="runtime-config-value-note">override updated {{ row.updated_at | localtime }}</small>
-                  {% endif %}
-                </span>
+                </div>
               </div>
               <form id="runtime-config-form-{{ row.key }}"
                     class="runtime-config-edit-form{% if row.is_json %} runtime-json-form{% endif %}"
@@ -213,15 +223,9 @@
               </div>
             {% endif %}
           </td>
-          <td role="cell" class="runtime-config-reset">
-            <form method="post" action="/admin/runtime/reset">
-              <input type="hidden" name="_csrf" value="{{ admin_csrf_token }}">
-              <input type="hidden" name="_request_id" value="{{ admin_form_nonce() }}">
-              <input type="hidden" name="key" value="{{ row.key }}">
-              <button type="submit" class="secondary" {% if not dashboard_write_enabled or not row.has_override %}disabled{% endif %}>Reset</button>
-            </form>
-          </td>
+          {{ reset_cell(row) }}
         </tr>
+        {% endif %}
         <tr role="row" id="runtime-config-help-{{ row.key }}"
             class="runtime-config-help-row"
             data-runtime-config-help-row="{{ row.key }}"
@@ -230,7 +234,14 @@
             <div class="runtime-config-help">
               <p>{{ row.help_description }}</p>
               <div class="runtime-config-help-meta">
+                <span><strong>Key</strong> <code>{{ row.key }}</code></span>
                 <span><strong>Type</strong> <code>{{ row.help_type }}</code></span>
+                {% if row.startup_captured_at %}
+                <span><strong>Startup captured</strong> {{ row.startup_captured_at | localtime }}</span>
+                {% endif %}
+                {% if row.updated_at and row.has_override %}
+                <span><strong>Override updated</strong> {{ row.updated_at | localtime }}</span>
+                {% endif %}
                 {% for constraint in row.help_constraints %}
                 <span>{{ constraint }}</span>
                 {% endfor %}
@@ -339,7 +350,6 @@
           </td>
         </tr>
         {% endif %}
-        {% endif %}
       {% endfor %}
       </tbody>
     </table>
@@ -420,29 +430,7 @@
     </div>
   </div>
   {% if actions %}
-  <div class="table-wrap" tabindex="0">
-    <table>
-      <thead><tr><th>ID</th><th>Action</th><th>Target</th><th>Status</th><th>Result / error</th><th>Created</th></tr></thead>
-      <tbody>
-      {% for action in actions %}
-        <tr>
-          <td>#{{ action.id }}</td>
-          <td><code>{{ action.action }}</code></td>
-          <td><code>{{ action.target }}</code></td>
-          <td>{{ status_badge(action.status) }}</td>
-          <td>
-            {% if action.error_type %}
-              <strong>{{ action.error_type }}</strong><br><small>{{ action.error_message }}</small>
-            {% elif action.result_json and action.result_json != "{}" %}
-              <code class="runtime-action-result">{{ action.result_json }}</code>
-            {% else %}—{% endif %}
-          </td>
-          <td>{{ action.created_at | localtime }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
+{{ admin_audit_table(actions, "runtime admin audit") }}
   {% else %}
   <p class="muted">아직 runtime admin action이 없습니다.</p>
   {% endif %}

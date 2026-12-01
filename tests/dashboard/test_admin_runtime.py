@@ -1,15 +1,20 @@
 import json
 import sqlite3
+from contextlib import closing
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
-from hina_bot.core.admin_commands import AdminCommand
+from hina_bot.core.admin_commands import (
+    AdminCommand,
+    claim_next_admin_command,
+    finish_admin_command,
+)
 from hina_bot.core.config import Settings
 from hina_bot.core.db_schema import initialize_connection
-from hina_bot.core.runtime_config import RUNTIME_SETTING_SPECS, RuntimeSettings
+from hina_bot.core.runtime_config import PROVIDER_ROUTE_KEYS, RUNTIME_SETTING_SPECS, RuntimeSettings
 from hina_bot.core.store import Store
 from hina_bot.dashboard.app import create_app
 from hina_bot.dashboard.config import DashboardSettings
@@ -454,28 +459,76 @@ def test_runtime_dashboard_async_submission(tmp_path, path, fields, action, targ
         assert db.execute("SELECT COUNT(*) FROM admin_commands").fetchone()[0] == 1
 
 
+AUDIT_ROUTE_RESULT = json.dumps({
+    "provider": "openrouter",
+    **{
+        key: "synthetic-lab/" + "long-provider-model-identifier-" * 5 + key
+        for key in ("model", "fast_model", "smart_model", "output_repair_model")
+    },
+    "source": "db",
+})
+AUDIT_ERROR = ("Provider rejected the route.\n" + "synthetic_error_payload_" * 25)[:500]
+RUNTIME_VIEWPORTS = (320, 360, 390, 420, 768, 1440)
+
+
+def seed_runtime_browser_database(tmp_path):
+    database = tmp_path / "hina.sqlite3"
+    store = Store.create(str(database))
+    initialize_connection(store.db, ("admin",))
+    runtime = RuntimeSettings(Settings(
+        discord_token="test", channel_context_chars=6000,
+        openrouter_request_options={"future_option": "a" * 4096},
+    ), store)
+    runtime.capture_startup_snapshot()
+    runtime.set_text("cooldown", "7")
+    store.settings.set_runtime_value("empty_response_reply", "invalid JSON")
+    scope = "guild:123456789012345678:channel:987654321098765432"
+    store.set_chat_log_mode_override(scope, "off")
+    store.set_note("guild:123456789012345678:user:987654321098765432", "Synthetic note")
+    with store.db:
+        store.db.executemany(
+            """INSERT INTO admin_commands
+               (id, request_id, actor, action, target, status, result_json, error_type,
+                error_message, created_at)
+               VALUES (?, ?, 'fixture', ?, ?, ?, ?, ?, ?, '2026-11-30 11:23:00')""",
+            (
+                (223, "prompt-result", "instruction.add", "fixture.rule", "succeeded",
+                 json.dumps({"id": "long-rule-" * 50}), "", ""),
+                (224, "prompt-error", "knowledge.add", "world_fact:fixture", "failed",
+                 "{}", "ValidationError", AUDIT_ERROR),
+                (225, "state-result", "note.set", "guild:1:user:123456789012345678", "succeeded",
+                 json.dumps({"target": "long-target-" * 50}), "", ""),
+                (226, "runtime-error", "runtime.provider", "provider", "failed",
+                 "{}", "ValidationError", AUDIT_ERROR),
+                (227, "runtime-result", "runtime.provider", "provider", "succeeded",
+                 AUDIT_ROUTE_RESULT, "", ""),
+                (123456789, "state-error", "memory.purge", "guild:1:channel:987654321098765432",
+                 "failed", "{}", "ValidationError", AUDIT_ERROR),
+            ),
+        )
+    store.close()
+    return database
+
+
+def runtime_browser_app(tmp_path, database, *, write_enabled):
+    return create_app(DashboardSettings(
+        database_path=str(database),
+        usage_log_path=str(tmp_path / "usage.jsonl"),
+        event_log_path=str(tmp_path / "events.jsonl"),
+        write_enabled=write_enabled,
+    ))
+
+
 @pytest.fixture
-def runtime_browser(tmp_path):
+def runtime_browser(tmp_path, request):
     playwright = pytest.importorskip("playwright.sync_api")
     import socket
     import threading
 
     import uvicorn
 
-    database = tmp_path / "hina.sqlite3"
-    store = Store.create(str(database))
-    initialize_connection(store.db, ("admin",))
-    RuntimeSettings(Settings(
-        discord_token="test", channel_context_chars=6000,
-        openrouter_request_options={"future_option": "a" * 4096},
-    ), store).capture_startup_snapshot()
-    store.close()
-    app = create_app(DashboardSettings(
-        database_path=str(database),
-        usage_log_path=str(tmp_path / "usage.jsonl"),
-        event_log_path=str(tmp_path / "events.jsonl"),
-        write_enabled=True,
-    ))
+    database = seed_runtime_browser_database(tmp_path)
+    app = runtime_browser_app(tmp_path, database, write_enabled=getattr(request, "param", True))
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -486,10 +539,10 @@ def runtime_browser(tmp_path):
         try:
             with playwright.sync_playwright() as driver:
                 browser = driver.chromium.launch()
-                page = browser.new_page()
+                page = browser.new_page(base_url=f"http://127.0.0.1:{port}")
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
-                page.goto(f"http://127.0.0.1:{port}/admin/runtime")
+                page.goto("/admin/runtime")
                 yield page, database
                 assert errors == []
                 browser.close()
@@ -569,5 +622,237 @@ def test_browser_runtime_long_openrouter_json_keeps_table_width(runtime_browser,
     row.locator("[data-runtime-config-edit]").click()
     editor = row.locator("[data-runtime-json-input]")
     assert json.loads(editor.input_value()) == {"future_option": "a" * 4096}
+    if width == 390:
+        assert editor.bounding_box()["width"] >= row.bounding_box()["width"] - 26
     assert table.evaluate("(table) => table.scrollWidth") <= initial_width
     assert page.evaluate("document.documentElement.scrollWidth") == width
+    editor.fill("{")
+    row.locator("[data-runtime-json-format]").click()
+    assert not editor.evaluate("editor => editor.validity.valid")
+    editor.fill('{"future_option":"new"}')
+    row.locator("[data-runtime-json-format]").click()
+    assert editor.input_value() == json.dumps({"future_option": "new"}, indent=2)
+    row.locator("[data-runtime-config-cancel]").click()
+    row.locator("[data-runtime-config-edit]").click()
+    assert json.loads(editor.input_value()) == {"future_option": "a" * 4096}
+
+
+@pytest.mark.parametrize("width", RUNTIME_VIEWPORTS)
+def test_browser_admin_audit_compact_and_copyable(runtime_browser, width):
+    from playwright.sync_api import expect
+
+    page, _ = runtime_browser
+    page.set_viewport_size({"width": width, "height": 900})
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    for path, label, ids in (
+        ("/admin/runtime", "runtime admin audit", (227, 226)),
+        ("/admin/prompts", "prompt state admin audit", (223, 224)),
+        ("/state", "state admin audit", (225, 123456789)),
+    ):
+        page.goto(path)
+        if path == "/state":
+            page.locator(".state-audit > summary").click()
+            scopes = page.locator(".state-inventory .scope-id")
+            assert scopes.count() == 4
+            assert scopes.evaluate_all("""ids => ids.every(id => {
+                const range = document.createRange();
+                range.selectNodeContents(id);
+                return range.getClientRects().length === 1;
+            })""")
+        table = page.get_by_role("table", name=label)
+        expect(table.get_by_role("columnheader")).to_have_count(6)
+        assert table.evaluate("(table) => getComputedStyle(table).display") == (
+            "table" if width == 1440 else "block"
+        )
+        for action_id in ids:
+            detail = table.locator(f"#admin-audit-{action_id}")
+            row = detail.locator("xpath=ancestor::tr")
+            expect(detail.locator("pre")).to_be_hidden()
+            assert row.bounding_box()["height"] <= (110 if width == 1440 else 175)
+            for selector in (".admin-audit-id", ".admin-audit-action", ".admin-audit-status"):
+                assert row.locator(selector).evaluate("""cell => {
+                    const range = document.createRange();
+                    range.selectNodeContents(cell.firstElementChild);
+                    return new Set([...range.getClientRects()].map(rect => rect.y)).size;
+                }""") == 1, (width, action_id, selector)
+        result = table.locator(f"#admin-audit-{ids[0]}")
+        error = table.locator(f"#admin-audit-{ids[1]}")
+        result.locator("summary").press("Enter")
+        expect(result.locator("pre")).to_be_visible()
+        error.locator("summary").click()
+        assert error.locator("pre").text_content() == f"ValidationError\n{AUDIT_ERROR}"
+        if width < 1440:
+            assert abs(result.bounding_box()["width"] - result.locator("xpath=ancestor::tr")
+                       .bounding_box()["width"]) < 2
+        copy = result.get_by_role("button", name=f"Copy result JSON for #{ids[0]}")
+        copy.click()
+        expected = AUDIT_ROUTE_RESULT if path == "/admin/runtime" else result.locator("pre").text_content()
+        assert page.evaluate("navigator.clipboard.readText()") == expected
+        error.get_by_role("button", name=f"Copy error for #{ids[1]}").click()
+        assert page.evaluate("navigator.clipboard.readText()") == f"ValidationError\n{AUDIT_ERROR}"
+        table.get_by_role("button", name=f"Copy ID {ids[1]}", exact=True).press("Enter")
+        assert page.evaluate("navigator.clipboard.readText()") == str(ids[1])
+        assert page.evaluate("document.documentElement.scrollWidth") == width
+
+
+@pytest.mark.parametrize("runtime_browser", [True, False], ids=["admin", "read-only"], indirect=True)
+def test_browser_runtime_mobile_settings_disclosures(runtime_browser):
+    from playwright.sync_api import expect
+
+    page, _ = runtime_browser
+    page.set_viewport_size({"width": 320, "height": 900})
+    write_enabled = page.locator(".mode-badge").inner_text() == "admin-write"
+    startup = page.locator("#runtime-setting-dm_always_reply")
+    override = page.locator("#runtime-setting-cooldown")
+    invalid = page.locator("#runtime-setting-empty_response_reply")
+    expect(startup.locator(".runtime-config-setting-meta")).to_be_hidden()
+    expect(invalid.locator(".runtime-config-value-note")).to_contain_text("invalid DB override")
+    expect(override.locator(".runtime-config-value-note")).to_contain_text("startup")
+    expect(startup.locator(".runtime-config-reset button")).to_have_count(0)
+    assert startup.bounding_box()["height"] < 120
+    assert startup.locator(".runtime-config-help-toggle").bounding_box()["height"] >= 44
+    startup.locator(".runtime-config-help-toggle").press("Enter")
+    help_row = page.locator("#runtime-config-help-dm_always_reply")
+    expect(help_row).to_contain_text("dm_always_reply")
+    expect(help_row).to_contain_text("Startup captured")
+    override.locator(".runtime-config-help-toggle").click()
+    expect(page.locator("#runtime-config-help-cooldown")).to_contain_text("Override updated")
+    search = page.locator("[data-runtime-config-search-input]")
+    search.fill("llm_provider")
+    provider = page.locator("#runtime-setting-provider")
+    expect(provider).to_be_visible()
+    expect(provider.locator("form#runtime-provider-route-form")).to_be_hidden()
+    search.fill("")
+    expect(help_row).to_be_visible()
+    expect(provider).to_be_hidden()
+    assert page.evaluate("document.documentElement.scrollWidth") == 320
+
+    if not write_enabled:
+        expect(startup.locator("[data-runtime-config-edit]")).to_be_hidden()
+        expect(override.locator(".runtime-config-reset button")).to_have_count(0)
+        expect(provider.locator(".runtime-provider-editor")).to_have_count(0)
+        return
+
+    expect(override.locator(".runtime-config-reset button")).to_be_visible()
+    override.locator("[data-runtime-config-edit]").click()
+    editor = override.locator("[data-runtime-config-input]")
+    expect(editor).to_be_focused()
+    expect(override.locator(".runtime-config-value-note")).to_be_visible()
+    assert editor.bounding_box()["width"] >= override.bounding_box()["width"] - 26
+    expect(page.locator("[data-runtime-config-input]:visible")).to_have_count(1)
+    editor.fill("12")
+    editor.press("Escape")
+    expect(override.locator("[data-runtime-config-edit]")).to_be_focused()
+    override.locator("[data-runtime-config-edit]").click()
+    expect(editor).to_have_value("7.0")
+    override.locator("[data-runtime-config-cancel]").click()
+    collection = page.locator("#runtime-setting-call_prefixes")
+    collection.locator("[data-runtime-collection-manage]").click()
+    collection_editor = page.locator("#runtime-collection-call_prefixes form")
+    assert collection_editor.bounding_box()["width"] >= collection.bounding_box()["width"] - 26
+    collection_editor.locator("[data-runtime-collection-add-input]").fill("synthetic")
+    collection_editor.locator("[data-runtime-collection-add]").click()
+    expect(collection_editor.locator("[data-runtime-collection-list]")).to_contain_text("synthetic")
+    collection_editor.locator("[data-runtime-collection-cancel]").click()
+    collection.locator("[data-runtime-collection-manage]").click()
+    expect(collection_editor.locator("[data-runtime-collection-list]")).not_to_contain_text("synthetic")
+    assert page.evaluate("document.documentElement.scrollWidth") == 320
+
+
+def test_browser_provider_disclosure_preserves_atomic_queue_and_audit_refresh(runtime_browser):
+    from playwright.sync_api import expect
+
+    page, database = runtime_browser
+    page.set_viewport_size({"width": 390, "height": 900})
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    commands = []
+
+    def submit(route):
+        response = route.fetch()
+        command_id = response.json()["command_id"]
+        with closing(Store.open_existing(str(database))) as store:
+            runtime = RuntimeSettings(Settings(discord_token="test", gemini_api_key="test"), store)
+            command = claim_next_admin_command(store.db)
+            assert command.id == command_id
+            commands.append(command)
+            try:
+                if command.action == "runtime.provider":
+                    values = runtime.set_provider_route(command.payload)
+                    result = {**values, "source": "db"}
+                else:
+                    result = {"provider": runtime.reset(command.payload["key"])}
+            except ValueError as error:
+                finish_admin_command(store.db, command_id, error_type="ValueError",
+                                     error_message=str(error))
+            else:
+                finish_admin_command(store.db, command_id, result=result)
+        route.fulfill(response=response)
+
+    page.route("**/admin/runtime/provider", submit)
+    page.route("**/admin/runtime/reset", submit)
+    page.evaluate("window.runtimeTestSentinel = 123")
+    result = page.locator("#admin-audit-227")
+    result.locator("summary").click()
+    page.locator("[data-runtime-config-search-input]").fill("llm_provider")
+    provider = page.locator("#runtime-setting-provider")
+    disclosure = provider.locator(".runtime-provider-editor")
+    form = disclosure.locator("form")
+    expect(form).to_be_hidden()
+    disclosure.locator("summary").press("Enter")
+    model = form.locator('[name="model"]')
+    assert model.bounding_box()["width"] >= provider.bounding_box()["width"] - 26
+    model.fill("cancelled-draft")
+    form.get_by_role("button", name="Cancel").click()
+    expect(disclosure.locator("summary")).to_be_focused()
+    expect(form).to_be_hidden()
+    assert not commands
+    disclosure.locator("summary").click()
+    expect(model).to_have_value("")
+    switch = form.get_by_role("button", name="Switch route")
+    switch.click()
+    assert not commands
+    choice = form.locator('[name="provider"]')
+    choice.select_option("openrouter")
+    models = json.loads(AUDIT_ROUTE_RESULT)
+    for key in ("model", "fast_model", "smart_model"):
+        form.locator(f'[name="{key}"]').fill(models[key])
+    maintenance = page.locator(".runtime-reset-all")
+    maintenance.locator("summary").click()
+    confirmations = []
+
+    def cancel_clear(dialog):
+        confirmations.append(dialog.message)
+        dialog.dismiss()
+
+    page.once("dialog", cancel_clear)
+    maintenance.get_by_role("button", name="Clear All Overrides", exact=False).click()
+    assert "Open setting drafts will be discarded" in confirmations[0]
+    assert not commands
+    status = provider.locator("[data-runtime-command-status]")
+    switch.click()
+    expect(status).to_contain_text("API key is not configured at startup")
+    expect(model).to_have_value(models["model"])
+    assert set(commands[0].payload) == set(PROVIDER_ROUTE_KEYS)
+    with closing(Store.open_existing(str(database))) as store:
+        assert not (set(store.settings.runtime_values()) & set(PROVIDER_ROUTE_KEYS))
+    choice.select_option("gemini")
+    switch.click()
+    expect(status).to_contain_text("Applied")
+    expect(form).to_be_hidden()
+    expect(provider.locator(".runtime-config-current")).to_contain_text("startup openai")
+    assert commands[0].request_id != commands[1].request_id
+    assert commands[1].payload["model"] == models["model"]
+    with closing(Store.open_existing(str(database))) as store:
+        assert set(store.settings.runtime_values()) & set(PROVIDER_ROUTE_KEYS) == set(PROVIDER_ROUTE_KEYS)
+        assert store.db.execute(
+            "SELECT payload_json FROM admin_commands WHERE id=?", (commands[1].id,)
+        ).fetchone()[0] == "{}"
+
+    expect(result.locator("pre")).to_be_visible()
+    result.get_by_role("button", name="Copy result JSON for #227").click()
+    assert page.evaluate("navigator.clipboard.readText()") == AUDIT_ROUTE_RESULT
+    provider.locator(".runtime-config-reset button").click()
+    expect(status).to_contain_text("Applied")
+    expect(provider.locator(".runtime-config-current > div > code")).to_have_text("openai")
+    expect(provider.locator(".runtime-config-reset button")).to_have_count(0)
+    assert page.evaluate("window.runtimeTestSentinel") == 123

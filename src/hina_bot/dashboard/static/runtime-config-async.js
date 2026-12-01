@@ -91,6 +91,10 @@
         }
         old.replaceWith(next);
       }
+      for (const details of actions.querySelectorAll("details[open][id]")) {
+        const next = page.getElementById(details.id);
+        if (next instanceof HTMLDetailsElement) next.open = true;
+      }
       actions.replaceWith(nextActions);
       bulkButton.textContent = nextBulk.textContent;
       bulkDisabled = nextBulk.disabled;

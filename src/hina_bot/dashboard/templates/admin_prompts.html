@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_status_ui.html" import status_badge %}
+{% from "_admin_audit_ui.html" import admin_audit_table %}
 {% block title %}Prompt State · Hina Dashboard{% endblock %}
 {% block content %}
 {% macro command_fields() -%}
@@ -191,27 +191,7 @@
     </div>
   </div>
   {% if data.actions %}
-  <div class="table-wrap" tabindex="0" role="region" aria-label="prompt state admin audit">
-    <table>
-      <thead><tr><th>ID</th><th>Action</th><th>Target</th><th>Status</th><th>Result / error</th><th>Created</th></tr></thead>
-      <tbody>
-      {% for action in data.actions %}
-      <tr>
-        <td>#{{ action.id }}</td>
-        <td><code>{{ action.action }}</code></td>
-        <td><code>{{ action.target }}</code></td>
-        <td>{{ status_badge(action.status) }}</td>
-        <td>
-          {% if action.error_type %}<strong>{{ action.error_type }}</strong><br><small>{{ action.error_message }}</small>
-          {% elif action.result_json and action.result_json != "{}" %}<code>{{ action.result_json }}</code>
-          {% else %}—{% endif %}
-        </td>
-        <td>{{ action.created_at | localtime }}</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
+{{ admin_audit_table(data.actions, "prompt state admin audit") }}
   {% else %}
   <p class="muted">아직 prompt-state admin action이 없습니다.</p>
   {% endif %}
