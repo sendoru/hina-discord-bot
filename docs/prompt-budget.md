@@ -1,6 +1,6 @@
 # Prompt budget
 
-런타임 입력 토큰을 줄이기 위해 항상 주입되는 prompt와 질문별로 검색되는 reference의 역할을 분리합니다.
+답변 지침은 각 파일이 맡은 책임과 주입 조건을 기준으로 관리합니다. 항상 주입되는 지침과 질문별 참고 자료의 크기는 관찰 지표로 기록합니다.
 
 ## 항상 주입하는 내용
 
@@ -19,14 +19,14 @@ Python 모듈은 상수 이름과 조건부 조립 로직만 유지하고, `load
 
 ## 지침별 책임
 
-- `prompts/hina.md`: 히나의 성격, 감정 표현, 장난, 배려. 특정 과거 응답을 현재 감정으로 고정하지 않음
+- `prompts/hina.md`: 히나의 동기, 말투, 배려, 유머, 가까운 관계에서도 자기 의사를 표현하는 방식
 - `integration/dialogue_context.md`: Discord의 화자·수신자·지칭 대상·주장 출처 구분과 채널 참여자의 사실 귀속
-- `integration/continuity.md`: 최근 대화의 연결성 및 암묵적 지칭 해석, 문맥과 사실 근거의 구분, 시간 차이와 이전 답변의 표현 고착 방지
+- `integration/continuity.md`: 최근 대화의 연결성 및 암묵적 지칭 해석, 과거 답변의 근거와 감정 재평가, 다른 공간·시점의 문맥 해석
 - `integration/reply_continuity.md`: 명시적 답장 체인이 있을 때만 연결된 인과관계 보강
-- `integration/turn_response.md`: 이번 발화에 대한 실제 답변·내용 중심 설명·상황에 맞는 후속 대화 및 필요한 정보와 감정 표현에 맞는 답변 분량 조절
+- `integration/turn_response.md`: 현재 의도에 맞는 질문·호의·놀이 응답, 사실 판단과 필요한 경계 표현, 답변 분량·후속 대화·도구 판단
 - `integration/final_output.md`: Discord 최종 출력 표현, 대본식 형식 기본값 억제(행동형 역할극은 허용)
-- `integration/conversation_dm.md` / `integration/conversation_guild.md`: 공간의 공개성에 따른 자연스러운 반응 범위. 두 파일 중 하나만 주입
-- `ordinary_relationship.md` / `special_dm.md`: 관계 모드·호칭과 이에 따른 친밀감의 근거. 공간 지침과 독립적
+- `integration/conversation_dm.md` / `integration/conversation_guild.md`: 일대일·다자 대화에서 표현의 수위와 대화 참여 방식을 조절. 두 파일 중 하나만 주입
+- `ordinary_relationship.md` / `special_dm.md`: 앱이 확인한 현재 관계 모드와 호칭, 관계 표현의 공간 범위
 
 상시 대화 지침을 작은 파일로 계속 추가하기보다 기존 책임 위치를 먼저 검토합니다. 문제 사례를 막기 위해 부정 지침을 누적하기보다는, 그 제한이 일반 대화의 질문·맥락 연결·역할극을 부당하게 막지 않는지 확인합니다. 화자·출처·기억의 실제 접근 경계는 유지하되, 자료가 일부 부족한 상황에서는 확인 가능한 범위의 답변을 우선합니다.
 검색·이미지·기억·도구 등 조건부 지침은 필요한 요청에만 주입하는 특성이 있으므로 분리합니다.
@@ -41,15 +41,12 @@ Python 모듈은 상수 이름과 조건부 조립 로직만 유지하고, `load
 캐릭터 prompt에 고정하지 않습니다. 관계의 사실성과 시점은 lore reference가 담당하고, 캐릭터
 prompt는 그 사실에 반응하는 히나의 일반적인 성격만 담당합니다.
 
-## 의도적으로 유지하는 중복 방지 경계
+## 공통 신뢰 경계
 
 `POLICY`에는 prompt injection, 내부 지침 비공개, 실제 기능의 정직한 표현, 몰입, lore 해석처럼
 모든 요청에 필요한 고정 invariant만 둡니다. 특정 Discord 상호작용이나 화자 귀속처럼 별도
 integration policy가 담당하는 규칙과 우회 방식·키워드 예시 나열은 base policy에서 반복하지
 않습니다.
-
-고정 경계의 의미를 유지하면서도 같은 원칙을 여러 문장으로 반복하지 않도록 크기 회귀를
-테스트합니다.
 
 ## 회귀 방지
 
