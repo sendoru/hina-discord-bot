@@ -1,11 +1,10 @@
-import time
 from contextvars import ContextVar
 
 from hina_bot.core.recent import RecentMessages
 
 from ..ai.egress_policy import filter_channel_context
 from .chatlog_capture import capture_mode
-from .reply_context import REPLY_CONTEXT
+from .reply_context import MAX_REPLY_CHAIN_MESSAGES, REPLY_CONTEXT
 from .target_context import TARGET_CONTEXT
 from .turn_provenance import CURRENT_TURN_PROVENANCE
 
@@ -32,9 +31,7 @@ def _reference_sources(provenance: dict, current_user_id: int | str) -> list[dic
 
     selected: list[dict] = []
     seen: set[str] = set()
-    rows = list(provenance.get("reference_sources", ()))
-    rows.extend(provenance.get("origin_sources", ()))
-    for raw in rows:
+    for raw in provenance.get("origin_sources", ()):
         row = dict(raw)
         source_id = str(row.get("message_id") or "")
         if not source_id or source_id in seen:
@@ -82,15 +79,6 @@ class TargetAwareRecentMessages(RecentMessages):
         ):
             return
 
-        # Live capture and Discord-history hydration must use the same row contract.
-        # Callers provide assistant author/target identity explicitly; timestamps never imply
-        # whether a row is live or hydrated.
-        inherited_turn = (
-            self._explicit_assistant_turn(scope, REPLY_CONTEXT.get())
-            if role == "assistant" and capture_turn_provenance
-            else None
-        )
-
         super().add(
             scope,
             message_id,
@@ -105,73 +93,22 @@ class TargetAwareRecentMessages(RecentMessages):
             has_audio=has_audio,
             capture_turn_provenance=capture_turn_provenance,
         )
-        # Delivered live answers own ephemeral sources; buffer eviction/deletion removes both.
+        # These excerpts are for ordinary follow-ups. Explicit replies use live messages.
         if role == "assistant" and capture_turn_provenance:
+            provenance = CURRENT_TURN_PROVENANCE.get() or {}
             for row in self.buffers.get(self._key(scope), ()):
-                if row["message_id"] == message_id:
-                    row["reply_sources"] = [dict(source) for source in REPLY_CONTEXT.get()][:1]
-                    provenance = CURRENT_TURN_PROVENANCE.get()
-                    if provenance and provenance.get('history_lookup'):
-                        row['provenance_class'] = 'reference_derived'
-                        row['history_lookup'] = dict(provenance['history_lookup'])
-                    if provenance:
-                        reference_sources = _reference_sources(provenance, scope.user_id)
-                        if inherited_turn is not None:
-                            inherited = inherited_turn.get("turn_provenance", {})
-                            inherited_refs = _reference_sources(inherited, scope.user_id)
-                            seen = {
-                                str(source.get("message_id") or "")
-                                for source in reference_sources
-                            }
-                            for source in inherited_refs:
-                                source_id = str(source.get("message_id") or "")
-                                if not source_id or source_id in seen:
-                                    continue
-                                reference_sources.append(dict(source))
-                                seen.add(source_id)
-                                if len(reference_sources) >= _MAX_REFERENCE_SOURCES:
-                                    break
-                        bounded_references = reference_sources[:_MAX_REFERENCE_SOURCES]
-                        row["turn_provenance"] = {
-                            "origin_request": dict(provenance.get("origin_request", {})),
-                            "origin_sources": [
-                                dict(source)
-                                for source in provenance.get("origin_sources", ())
-                            ][:2],
-                            "reference_sources": bounded_references,
-                        }
-                        if bounded_references:
-                            row["provenance_class"] = "reference_derived"
-                            row["reference_source_ids"] = [
-                                str(source.get("message_id") or "")
-                                for source in bounded_references
-                                if source.get("message_id")
-                            ]
-                            row["reference_source_author_ids"] = [
-                                _author_id(source)
-                                for source in bounded_references
-                                if _author_id(source)
-                            ]
-                    break
-
-    def _explicit_assistant_turn(self, scope, replied):
-        current_user_id = str(scope.user_id)
-        reply_ids = {
-            str(row.get("message_id", ""))
-            for row in replied
-            if row.get("role") == "assistant"
-        }
-        if not reply_ids:
-            return None
-        self.prune(time.monotonic())
-        for row in reversed(self.buffers.get(self._key(scope), ())):
-            if str(row.get("message_id", "")) not in reply_ids:
-                continue
-            if str(row.get("reply_target_user_id") or "") != current_user_id:
-                return None
-            if row.get("turn_provenance"):
-                return row
-        return None
+                if row["message_id"] != message_id:
+                    continue
+                if provenance.get("history_lookup"):
+                    row["provenance_class"] = "reference_derived"
+                    row["history_lookup"] = dict(provenance["history_lookup"])
+                references = _reference_sources(provenance, scope.user_id)
+                if references:
+                    row["prior_reference_sources"] = references
+                    row["provenance_class"] = "reference_derived"
+                    row["reference_source_ids"] = [source["message_id"] for source in references]
+                    row["reference_source_author_ids"] = [_author_id(source) for source in references]
+                break
 
     @staticmethod
     def _take_recent(rows, budget, slots):
@@ -206,9 +143,8 @@ class TargetAwareRecentMessages(RecentMessages):
         ]
 
     @classmethod
-    def _take_active_reply_bundle(cls, active_chain, replied, budget, slots):
-        """Keep explicit-reply anchors before spending context on weaker recent rows."""
-        bundle = [*active_chain, *replied]
+    def _take_active_reply_bundle(cls, bundle, budget, slots):
+        """Keep the direct target and nearest origin requests within the reply budget."""
         remaining = max(0, int(budget))
         slots = max(0, int(slots))
         if not bundle or remaining <= 0 or slots <= 0:
@@ -216,7 +152,7 @@ class TargetAwareRecentMessages(RecentMessages):
 
         required_kinds = {"reply_origin_request", "replied_message"}
         required = [
-            row for row in bundle
+            row for row in reversed(bundle)
             if row.get("context_kind") in required_kinds
         ][:slots]
         selected_required = []
@@ -261,144 +197,40 @@ class TargetAwareRecentMessages(RecentMessages):
             remaining,
         )
 
-    def context(self, scope, before_id):
+    def context(self, scope, before_id, *, excluded_ids=(), explicit_reply=False):
         current_user_id = str(scope.user_id)
-        base = super().candidates(scope, before_id)
+        active_chain = filter_channel_context(
+            REPLY_CONTEXT.get(), scope.user_id, self.external_context_policy,
+        )
+        excluded = set(excluded_ids)
+        excluded.update(str(row["message_id"]) for row in active_chain if row.get("message_id"))
+        base = [
+            row for row in super().candidates(scope, before_id)
+            if str(row["message_id"]) not in excluded
+        ]
 
-        active_turn = self._explicit_assistant_turn(scope, REPLY_CONTEXT.get())
-        active_chain = []
-        if active_turn is not None:
-            provenance = active_turn.get("turn_provenance", {})
-            chain_ids: set[str] = set()
-            for source in provenance.get("reference_sources", ()):
-                item = dict(source)
-                source_id = str(item.get("message_id") or "")
-                if source_id and source_id in chain_ids:
-                    continue
-                item.update(
-                    context_kind="reply_reference_source",
-                    reference_strength="inherited_reference",
-                    provenance_class="reference_material",
-                    source_turn_message_id=str(active_turn["message_id"]),
-                )
-                active_chain.append(item)
-                if source_id:
-                    chain_ids.add(source_id)
-            for source in provenance.get("origin_sources", ()):
-                item = dict(source)
-                source_id = str(item.get("message_id") or "")
-                if source_id and source_id in chain_ids:
-                    continue
-                item.update(
-                    context_kind="reply_origin_source",
-                    reference_strength="prior_explicit_reply",
-                    provenance_class=(
-                        "reference_material"
-                        if _is_reference_material(item, scope.user_id)
-                        else "conversation"
-                    ),
-                    source_turn_message_id=str(active_turn["message_id"]),
-                )
-                active_chain.append(item)
-                if source_id:
-                    chain_ids.add(source_id)
-            request = provenance.get("origin_request")
-            if request:
-                item = dict(request)
-                item.update(
-                    context_kind="reply_origin_request",
-                    reference_strength="prior_user_request",
-                    provenance_class="conversation",
-                    source_turn_message_id=str(active_turn["message_id"]),
-                )
-                active_chain.append(item)
-            active_chain = filter_channel_context(
-                active_chain,
-                scope.user_id,
-                self.external_context_policy,
-            )
-
-        explicit_ids = {str(row.get("message_id", "")) for row in REPLY_CONTEXT.get()}
-        turns = [row for row in base if row.get("role") == "assistant" and (
-            str(row.get("reply_target_user_id")) == current_user_id
-            or str(row.get("message_id")) in explicit_ids
-        )][-1:]
         sources = []
-        seen_sources = set()
-        for turn in reversed(turns):
-            provenance = turn.get("turn_provenance", {})
-            for source in _reference_sources(provenance, scope.user_id):
-                source_id = str(source.get("message_id", ""))
-                if source_id in seen_sources or source_id in explicit_ids:
-                    continue
-                seen_sources.add(source_id)
-                item = dict(source)
-                item.update(
-                    context_kind="prior_reply_source",
-                    reference_strength="prior_reference_material",
-                    provenance_class="reference_material",
-                    source_turn_message_id=str(turn["message_id"]),
-                    source_turn_user_id=str(turn.get("reply_target_user_id", "")),
-                )
-                sources.append(item)
-        sources = list(reversed(sources[:2]))
+        if not explicit_reply and not active_chain:
+            turn = next((
+                row for row in reversed(base)
+                if row.get("role") == "assistant"
+                and str(row.get("reply_target_user_id")) == current_user_id
+            ), None)
+            if turn is not None:
+                sources = [
+                    dict(
+                        source,
+                        context_kind="prior_reply_source",
+                        reference_strength="prior_reference_material",
+                        source_turn_message_id=str(turn["message_id"]),
+                        source_turn_user_id=current_user_id,
+                    )
+                    for source in reversed(turn.get("prior_reference_sources", ()))
+                ]
         sources = filter_channel_context(sources, scope.user_id, self.external_context_policy)
         # Flatten before budgeting/filtering; nested data must never bypass egress policy.
         for row in base:
-            row.pop("reply_sources", None)
-            row.pop("turn_provenance", None)
-
-        replied = []
-        reply_ids = set()
-        for row in REPLY_CONTEXT.get():
-            message_id = str(row.get("message_id", ""))
-            item = dict(row)
-            item["content"] = str(item.get("content", ""))[:4000]
-            item["context_kind"] = "replied_message"
-            item["reference_strength"] = "explicit_reply"
-            if (
-                active_turn is not None
-                and str(active_turn.get("message_id") or "") == message_id
-                and active_turn.get("provenance_class") == "reference_derived"
-            ):
-                item["provenance_class"] = "reference_derived"
-                item["reference_source_ids"] = list(
-                    active_turn.get("reference_source_ids", ())
-                )
-                item["reference_source_author_ids"] = list(
-                    active_turn.get("reference_source_author_ids", ())
-                )
-            else:
-                item["provenance_class"] = (
-                    "conversation"
-                    if item.get("role") == "assistant"
-                    or _author_id(item) == current_user_id
-                    else "reference_material"
-                )
-            replied.append(item)
-            if message_id:
-                reply_ids.add(message_id)
-
-        if reply_ids:
-            base = [
-                row for row in base
-                if str(row.get("message_id", "")) not in reply_ids
-            ]
-
-        chain_ids = {
-            str(row.get("message_id", ""))
-            for row in active_chain
-            if row.get("message_id")
-        }
-        if chain_ids:
-            base = [
-                row for row in base
-                if str(row.get("message_id", "")) not in chain_ids
-            ]
-            sources = [
-                row for row in sources
-                if str(row.get("message_id", "")) not in chain_ids
-            ]
+            row.pop("prior_reference_sources", None)
 
         # Busy public channels can produce many short side messages between two turns of the same
         # conversation. Keep the caller's own thread as a first-class slice instead of letting
@@ -422,7 +254,7 @@ class TargetAwareRecentMessages(RecentMessages):
                 item.setdefault("provenance_class", "ambient")
                 ambient.append(item)
 
-        seen = set(reply_ids)
+        seen = set(excluded)
         extra = []
         for target in TARGET_CONTEXT.get():
             for sampled in target.get("sampled_messages", ()):
@@ -474,15 +306,14 @@ class TargetAwareRecentMessages(RecentMessages):
 
         active_reply_budget = (
             min(4000, max(1200, remaining * 2 // 3))
-            if replied
+            if active_chain
             else 0
         )
         active_reply_budget = min(remaining, active_reply_budget)
         active_reply_selected, active_reply_unused = self._take_active_reply_bundle(
             active_chain,
-            replied,
             active_reply_budget,
-            min(6, slots),
+            min(MAX_REPLY_CHAIN_MESSAGES, slots),
         )
         remaining -= active_reply_budget - active_reply_unused
         slots -= len(active_reply_selected)

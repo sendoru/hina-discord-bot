@@ -406,6 +406,11 @@ class HinaClient(BaseHinaClient):
             scope,
             strict_egress=strict_egress,
         )
+        use_channel_context = (
+            scope.guild_id is not None and self.store.chat_log_enabled(scope)
+        )
+        reply_messages = {}
+        reply_exclusions = set()
         if text is not None:
             target_result, reply_result = await asyncio.gather(
                 _timed(
@@ -425,29 +430,30 @@ class HinaClient(BaseHinaClient):
                         allowed_author_id=(
                             {scope.user_id, self.user.id} if strict_egress else None
                         ),
+                        scope=scope,
+                        store=self.store if use_channel_context else None,
+                        fetched_messages=reply_messages,
+                        excluded_ids=reply_exclusions,
                     )
                 ),
             )
             sampled, target_context_ms = target_result
-            replied, reply_context_ms = reply_result
+            reply_chain, reply_context_ms = reply_result
         else:
             sampled = []
-            replied = []
+            reply_chain = []
             target_context_ms = 0
             reply_context_ms = 0
 
+        replied = [row for row in reply_chain if row.get("context_kind") == "replied_message"]
         visual_context_started = time.perf_counter()
         selected_context = []
         history_hydration_ms = 0
         history_hydration_needed = False
         channel_context_select_ms = 0
-        if (
-            text is not None
-            and scope.guild_id is not None
-            and self.store.chat_log_enabled(scope)
-        ):
+        if text is not None and use_channel_context:
             target_selection_token = TARGET_CONTEXT.set(tuple(sampled))
-            reply_selection_token = REPLY_CONTEXT.set(tuple(replied))
+            reply_selection_token = REPLY_CONTEXT.set(tuple(reply_chain))
             try:
                 history_hydration_needed = self.recent.needs_hydration(scope)
                 history_hydration_started = time.perf_counter()
@@ -456,7 +462,10 @@ class HinaClient(BaseHinaClient):
                     (time.perf_counter() - history_hydration_started) * 1000
                 )
                 channel_context_select_started = time.perf_counter()
-                selected_context = self.recent.context(scope, message.id)
+                selected_context = self.recent.context(
+                    scope, message.id, excluded_ids=reply_exclusions,
+                    explicit_reply=getattr(message, "reference", None) is not None,
+                )
                 channel_context_select_ms = round(
                     (time.perf_counter() - channel_context_select_started) * 1000
                 )
@@ -475,6 +484,7 @@ class HinaClient(BaseHinaClient):
             await collect_visual_inputs(
                 message,
                 context_refs=visual_refs,
+                fetched_messages=reply_messages,
                 limits=VisionLimits.from_settings(self.settings),
                 cache=self.visual_cache,
                 diagnostics=visual_diagnostics,
@@ -484,7 +494,7 @@ class HinaClient(BaseHinaClient):
         )
         visual_fetch_ms = round((time.perf_counter() - visual_fetch_started) * 1000)
         audio_fetch_started = time.perf_counter()
-        audio_refs = audio_context_refs([*replied, *selected_context])
+        audio_refs = audio_context_refs(selected_context if use_channel_context else replied)
         unavailable_audio = bool(
             text is not None and self.settings.audio_input_enabled
             and self.settings.provider not in {"gemini", "openrouter"}
@@ -494,6 +504,7 @@ class HinaClient(BaseHinaClient):
             await collect_audio_inputs(
                 message,
                 context_refs=audio_refs,
+                fetched_messages=reply_messages,
                 limits=self.audio_limits,
             )
             if (text is not None and self.settings.audio_input_enabled
@@ -566,8 +577,20 @@ class HinaClient(BaseHinaClient):
         visual_token = CURRENT_VISUAL_INPUTS.set(tuple(visuals))
         unavailable_token = CURRENT_AUDIO_UNAVAILABLE.set(unavailable_audio)
         audio_token = CURRENT_AUDIO_INPUTS.set(tuple(audio_inputs))
+        # Ordinary follow-ups may keep a small excerpt from the caller's own prior answer.
+        # A newly recovered cross-user chain belongs only to this explicit invocation.
+        own_answer = replied and replied[0].get("reply_target_user_id") == str(scope.user_id)
+        prior_sources = [
+            row for row in reversed(selected_context)
+            if row.get("context_kind") == "reply_origin_source"
+            and row.get("provenance_class") == "reference_material"
+        ] if own_answer else []
+        provenance_visuals = visuals if own_answer else [
+            visual for visual in visuals
+            if visual.context_kind not in {"reply_origin_request", "reply_origin_source"}
+        ]
         provenance_token = CURRENT_TURN_PROVENANCE.set(
-            build_turn_provenance(message, text or "", replied, visuals)
+            build_turn_provenance(message, text or "", [*replied, *prior_sources], provenance_visuals)
             if text is not None
             else None
         )

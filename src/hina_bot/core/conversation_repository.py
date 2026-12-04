@@ -156,6 +156,44 @@ class ConversationRepository:
         return self.db.execute("SELECT 1 FROM turns WHERE message_id=?",
                                (str(message_id),)).fetchone() is not None
 
+    def _assistant_deliveries(self, scope: Scope, ids):
+        placeholders = ",".join("?" for _ in ids)
+        return self.db.execute(
+            "SELECT j.value AS reply_id,t.message_id,t.user_id,t.context_provenance FROM turns t, "
+            "json_each(CASE WHEN json_valid(t.context_provenance) "
+            "THEN t.context_provenance ELSE '{}' END,'$.assistant_message_ids') j "
+            "WHERE t.realm=? AND t.scope=(? || t.user_id) "
+            f"AND CAST(j.value AS TEXT) IN ({placeholders}) "
+            "AND j.type IN ('text','integer') "
+            "AND (t.user_id=? OR ?)", (
+                scope.realm, scope.channel + ":user:", *ids,
+                str(scope.user_id), scope.guild_id is not None,
+            ),
+        )
+
+    def assistant_delivery_origin(
+        self, scope: Scope, delivery_id: int,
+    ) -> tuple[int, int, set[str]] | None:
+        """Return the trigger ID, author and sibling delivery IDs of a retained turn."""
+        matches = {}
+        for row in self._assistant_deliveries(scope, [str(delivery_id)]):
+            provenance = json.loads(row["context_provenance"])
+            deliveries = provenance.get("assistant_message_ids")
+            if not isinstance(deliveries, list):
+                continue
+            if provenance.get("source_trigger_kind") == "withdrawn":
+                return None
+            try:
+                trigger_id = int(row["message_id"])
+                author_id = int(row["user_id"])
+            except (ValueError, TypeError):
+                return None
+            siblings = {str(value) for value in deliveries if type(value) in (int, str)}
+            matches[trigger_id] = (trigger_id, author_id, siblings)
+            if len(matches) > 1:
+                return None
+        return next(iter(matches.values()), None)
+
     def chat_history_reply_metadata(self, scope: Scope, message_ids):
         """Recover content-free provenance for delivered history-derived assistant messages."""
         ids = list(dict.fromkeys(str(value) for value in message_ids))
@@ -163,14 +201,7 @@ class ConversationRepository:
             raise ValueError('Expected at most 100 message IDs')
         if not ids:
             return {}
-        placeholders = ','.join('?' for _ in ids)
-        rows = self.db.execute(
-            "SELECT j.value AS reply_id,t.context_provenance FROM turns t, "
-            "json_each(CASE WHEN json_valid(t.context_provenance) "
-            "THEN t.context_provenance ELSE '{}' END,'$.assistant_message_ids') j "
-            "WHERE t.realm=? AND t.scope=(? || t.user_id) "
-            f"AND j.value IN ({placeholders})", (scope.realm, scope.channel + ':user:', *ids),
-        ).fetchall()
+        rows = self._assistant_deliveries(scope, ids)
         result = {}
         for row in rows:
             provenance = json.loads(row['context_provenance'])

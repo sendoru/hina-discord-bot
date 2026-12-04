@@ -394,6 +394,7 @@ async def collect_visual_inputs(
     message,
     *,
     context_refs: list[VisualContextRef] | tuple[VisualContextRef, ...] = (),
+    fetched_messages: dict | None = None,
     limits: VisionLimits | None = None,
     cache: VisionFetchCache | None = None,
     downloader=_download,
@@ -547,8 +548,9 @@ async def collect_visual_inputs(
 
     channel = getattr(message, "channel", None)
     fetch_message = getattr(channel, "fetch_message", None)
+    fetched_messages = fetched_messages or {}
     accepted_context_messages = 0
-    if fetch_message is not None and max_context_messages > 0:
+    if (fetch_message is not None or fetched_messages) and max_context_messages > 0:
         for ref in context_refs:
             if accepted_context_messages >= max_context_messages:
                 break
@@ -585,7 +587,11 @@ async def collect_visual_inputs(
                     accepted_context_messages += 1
                 continue
             try:
-                target = await fetch_message(int(ref.message_id))
+                target = fetched_messages.get(ref.message_id)
+                if target is None:
+                    if fetch_message is None:
+                        continue
+                    target = await fetch_message(int(ref.message_id))
             except (
                 TypeError,
                 ValueError,

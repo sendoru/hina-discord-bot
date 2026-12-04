@@ -232,6 +232,9 @@ class Store:
     def chat_history_records(self, scope: Scope, message_ids):
         return self._conversations.chat_history_records(scope, message_ids)
 
+    def assistant_delivery_origin(self, scope: Scope, delivery_id: int):
+        return self._conversations.assistant_delivery_origin(scope, delivery_id)
+
     def chat_history_reply_metadata(self, scope: Scope, message_ids):
         return self._conversations.chat_history_reply_metadata(scope, message_ids)
 

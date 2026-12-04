@@ -2,21 +2,23 @@ import io
 import wave
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, call
 
 import pytest
 
 from hina_bot.ai.audio import AudioInput, augment_audio_input
 from hina_bot.ai.providers import _gemini_content, _gemini_generate_content_parts
 from hina_bot.core.routing import Scope
+from hina_bot.core.store import Store
 from hina_bot.discord.audio import (
     AudioLimits,
     audio_context_refs,
     collect_audio_inputs,
     message_has_audio,
 )
-from hina_bot.discord.reply_context import REPLY_CONTEXT
+from hina_bot.discord.reply_context import REPLY_CONTEXT, collect_reply_context
 from hina_bot.discord.target_recent import TargetAwareRecentMessages
-from hina_bot.discord.turn_provenance import CURRENT_TURN_PROVENANCE, build_turn_provenance
+from hina_bot.discord.turn_provenance import build_turn_provenance
 
 
 def wav_bytes(seconds=1):
@@ -184,38 +186,48 @@ def test_turn_provenance_records_audio_without_bytes_and_only_marks_actual_reply
     assert unrelated["origin_sources"][0]["audio_explicit_reference"] is False
 
 
-def test_reply_to_assistant_recovers_audio_origin_but_ambient_stays_metadata_only():
+async def test_reply_to_assistant_recovers_audio_origin_but_ambient_stays_metadata_only():
+    store = Store.create(":memory:")
     scope = Scope(1, 10, 10)
     recent = TargetAwareRecentMessages()
-    first = message(10, [Attachment(wav_bytes(1))])
-    provenance = build_turn_provenance(first, "이 소리 뭐야?", [], [])
-    provenance_token = CURRENT_TURN_PROVENANCE.set(provenance)
-    reply_token = REPLY_CONTEXT.set(())
+    guild = SimpleNamespace(id=1)
+    channel = SimpleNamespace(id=10)
+    first = message(10, [Attachment(wav_bytes(1))], channel=channel)
+    first.guild = guild
+    answer = message(11, channel=channel)
+    answer.guild = guild
+    answer.author = SimpleNamespace(id=99, bot=True, display_name="hina")
+    answer.content = "어떤 소리가 들리네."
+    later = message(13, channel=channel)
+    later.guild = guild
+    later.reference = SimpleNamespace(message_id=11, channel_id=10)
+    available = {10: first, 11: answer}
+    channel.fetch_message = AsyncMock(side_effect=available.get)
+    recent.add(Scope(1, 10, 20), 12, "other", "내 음성", has_audio=True, direct_trigger=False)
+    cache = {}
     try:
-        recent.add(scope, 10, "user", "이 소리 뭐야?", direct_trigger=True, has_audio=True)
-        recent.add(
-            scope, 11, "hina", "어떤 소리가 들리네.",
-            role="assistant", author_user_id=99,
-            reply_target_user_id=10, capture_turn_provenance=True,
+        store.add(scope, 10, "이 소리 뭐야?", answer.content,
+                  context_provenance={"assistant_message_ids": ["11"]})
+        replied = await collect_reply_context(
+            later, 99, scope=scope, store=store, fetched_messages=cache,
         )
-    finally:
-        REPLY_CONTEXT.reset(reply_token)
-        CURRENT_TURN_PROVENANCE.reset(provenance_token)
+        token = REPLY_CONTEXT.set(tuple(replied))
+        try:
+            rows = recent.context(scope, later.id)
+        finally:
+            REPLY_CONTEXT.reset(token)
 
-    recent.add(Scope(1, 10, 20), 12, "other", "내 음성",
-               has_audio=True, direct_trigger=False)
-    reply_token = REPLY_CONTEXT.set(({
-        "message_id": "11", "user_id": "99", "author_user_id": "99",
-        "role": "assistant", "name": "hina", "content": "어떤 소리가 들리네.",
-        "context_kind": "replied_message", "reference_strength": "explicit_reply",
-    },))
-    try:
-        rows = recent.context(scope, 13)
         origin = next(row for row in rows if row.get("context_kind") == "reply_origin_request")
         assert origin["message_id"] == "10"
         assert origin["has_audio"] is True
-        assert [r.message_id for r in audio_context_refs(rows)] == ["10"]
+        refs = audio_context_refs(rows)
+        assert [ref.message_id for ref in refs] == ["10"]
         ambient = next(row for row in rows if row.get("message_id") == 12)
         assert ambient["has_audio"] is True
+        audio = await collect_audio_inputs(later, context_refs=refs, fetched_messages=cache)
+        assert [(item.message_id, item.context_kind) for item in audio] == [
+            ("10", "reply_origin_request"),
+        ]
+        assert channel.fetch_message.await_args_list == [call(11), call(10)]
     finally:
-        REPLY_CONTEXT.reset(reply_token)
+        store.close()
