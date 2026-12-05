@@ -124,15 +124,18 @@ def lookup_derived(row) -> bool:
     return bool(history_lookup_provenance(row) or memory_lookup_provenance(row))
 
 
-def history_lookup_provenance(row) -> dict:
-    """Read content-free history provenance from an existing turn, including after restart."""
+def turn_context_provenance(row) -> dict:
+    """Read optional provenance from retained and legacy turn rows."""
     try:
         provenance = json.loads(row['context_provenance'] or '{}')
     except (KeyError, IndexError, TypeError, ValueError):
         return {}
-    if not isinstance(provenance, dict):
-        return {}
-    history = provenance.get('history_lookup')
+    return provenance if isinstance(provenance, dict) else {}
+
+
+def history_lookup_provenance(row) -> dict:
+    """Read content-free history provenance from an existing turn, including after restart."""
+    history = turn_context_provenance(row).get('history_lookup')
     return history if isinstance(history, dict) else {}
 
 

@@ -194,6 +194,32 @@ class ConversationRepository:
                 return None
         return next(iter(matches.values()), None)
 
+    def assistant_delivery_links(self, scope: Scope, message_ids):
+        """Resolve retained deliveries to their originating turn in this channel."""
+        ids = list(dict.fromkeys(str(value) for value in message_ids))
+        if not ids:
+            return {}
+        result = {}
+        ambiguous = set()
+        for row in self._assistant_deliveries(scope, ids):
+            delivery = str(row["reply_id"])
+            origin = str(row["message_id"] or "")
+            author = str(row["user_id"] or "")
+            provenance = json.loads(row["context_provenance"])
+            if (
+                provenance.get("source_trigger_kind") == "withdrawn"
+                or not isinstance(provenance.get("assistant_message_ids"), list)
+                or not (origin.isdecimal() and delivery.isdecimal() and author.isdecimal())
+                or not 0 < int(origin) < int(delivery)
+                or not int(author)
+            ):
+                ambiguous.add(delivery)
+                continue
+            link = (origin, author)
+            if result.setdefault(delivery, link) != link:
+                ambiguous.add(delivery)
+        return {delivery: link for delivery, link in result.items() if delivery not in ambiguous}
+
     def chat_history_reply_metadata(self, scope: Scope, message_ids):
         """Recover content-free provenance for delivered history-derived assistant messages."""
         ids = list(dict.fromkeys(str(value) for value in message_ids))
@@ -258,6 +284,8 @@ class ConversationRepository:
                     "bot" if (interaction.get("speaker") or {}).get("is_bot") else trigger
                 ),
             }
+        if trigger == "implicit" and interaction.get("implicit_channel_reply"):
+            context_provenance["source_implicit_channel_reply"] = True
         encoded_provenance = (
             json.dumps(context_provenance, ensure_ascii=False, separators=(",", ":"))
             if context_provenance

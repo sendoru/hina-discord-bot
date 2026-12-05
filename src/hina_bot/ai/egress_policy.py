@@ -71,11 +71,19 @@ def filter_channel_context(
         return values
 
     current = str(current_user_id)
+    admitted = [row for row in values if allow_channel_row(row, current_user_id, policy)]
+    by_id = {str(row["message_id"]): row for row in admitted if row.get("message_id")}
     filtered = []
-    for row in values:
-        if not allow_channel_row(row, current_user_id, policy):
-            continue
+    for row in admitted:
         item = dict(row)
+        target = by_id.get(str(item.get("reply_to_message_id") or ""))
+        # A newly captured link must not disclose the ID of a blocked message or its author.
+        if target is None:
+            item.pop("reply_to_message_id", None)
+        if item.get("role") != "assistant" and (
+            target is None or _author_id(target) != str(item.get("reply_target_user_id") or "")
+        ):
+            item.pop("reply_target_user_id", None)
         reference_authors = {
             str(value)
             for value in item.get("reference_source_author_ids", ())

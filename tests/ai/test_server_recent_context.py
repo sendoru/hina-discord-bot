@@ -13,10 +13,11 @@ def test_uses_exact_recent_turns_not_already_in_channel_context():
         rows = LLM._server_recent_conversation(
             store,
             scope,
-            [{"message_id": 3, "content": "three"}],
+            [{"message_id": 3, "role": "user", "user_id": "100", "content": "three"}],
             12000,
         )
-        assert [row["user"] for row in rows] == ["one", "two"]
+        assert [row["user"] for row in rows if "user" in row] == ["one", "two"]
+        assert rows[-1]["hina"] == "reply three"
     finally:
         store.close()
 
@@ -31,12 +32,13 @@ def test_dedup_does_not_backfill_older_turns():
             store,
             scope,
             [
-                {"message_id": 105, "content": "q5"},
-                {"message_id": 106, "content": "q6"},
+                {"message_id": 105, "role": "user", "user_id": "100", "content": "q5"},
+                {"message_id": 106, "role": "user", "user_id": "100", "content": "q6"},
             ],
             16,
         )
-        assert [row["user"] for row in rows] == ["q3", "q4"]
+        assert [row["user"] for row in rows if "user" in row] == ["q3", "q4"]
+        assert [row["hina"] for row in rows] == ["a3", "a4", "a5", "a6"]
     finally:
         store.close()
 
@@ -105,5 +107,36 @@ def test_server_recent_respects_existing_store_history_turns():
             store.add(scope, 100 + i, f"q{i}", f"a{i}")
         rows = LLM._server_recent_conversation(store, scope, [], 12000)
         assert [row["user"] for row in rows] == ["q3", "q4", "q5", "q6", "q7"]
+    finally:
+        store.close()
+
+
+
+def test_dedup_uses_confirmed_delivery_ids_and_preserves_partial_or_legacy_turns():
+    scope = Scope(1, 10, 100)
+    store = Store.create(":memory:")
+    try:
+        store.add(scope, 10, "old request", "part one + part two",
+                  context_provenance={"assistant_message_ids": ["11", "12"],
+                                      "history_lookup": {"kind": "explicit_history"}})
+        request = {"message_id": "10", "role": "user", "author_user_id": "100",
+                   "content": "edited request"}
+        first = {"message_id": "11", "role": "assistant", "content": "part one"}
+        second = {"message_id": "12", "role": "assistant", "content": "part two"}
+        different = {**second, "message_id": "13"}
+
+        assert LLM._server_recent_conversation(store, scope, [request, first, second], 12000) == []
+        [question] = LLM._server_recent_conversation(store, scope, [first, second], 12000)
+        assert question["user"] == "old request"
+        assert "hina" not in question
+        [reply] = LLM._server_recent_conversation(store, scope, [request, first, different], 12000)
+        assert "user" not in reply
+        assert reply["hina"] == "part one + part two"
+        assert reply["overlapping_delivery_message_ids"] == ["11"]
+        assert reply["provenance_class"] == "reference_derived"
+        [reply] = LLM._server_recent_conversation(
+            store, scope, [request, first, {**second, "truncated": True}], 12000,
+        )
+        assert reply["hina"] == "part one + part two"
     finally:
         store.close()

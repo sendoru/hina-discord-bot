@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from hina_bot.core.config import PERSONAL_MEMORY_READ_MODES
 from hina_bot.core.memory_annotations import MemoryAnnotation
+from hina_bot.core.memory_context import turn_context_provenance
 from hina_bot.core.memory_items import (
     MemoryAccess,
     MemoryItem,
@@ -367,6 +368,8 @@ def recent_own_texts(store, scope: Scope, now: datetime) -> tuple[str, ...]:
         hours = _hours_since(turn["created_at"], now)
         if hours is None or hours * 3600 > RECENT_OWN_WINDOW.total_seconds():
             break
+        if turn_context_provenance(turn).get("source_implicit_channel_reply"):
+            continue
         content = str(turn["content"] or "").strip()
         if content:
             texts.append(content)

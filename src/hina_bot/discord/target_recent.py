@@ -12,6 +12,7 @@ CURRENT_DIRECT_TRIGGER = ContextVar("current_direct_trigger", default=False)
 CURRENT_CHANNEL_CONTEXT = ContextVar("current_channel_context", default=None)
 
 _MAX_REFERENCE_SOURCES = 2
+_RELATED_CONTEXT_MAX_CHARS = 900
 _AMBIENT_CONTEXT_MAX_CHARS = 2000
 
 
@@ -64,6 +65,8 @@ class TargetAwareRecentMessages(RecentMessages):
         author_user_id=None,
         reply_target_user_id=None,
         direct_trigger=None,
+        trigger_kind=None,
+        reply_to_message_id=None,
         has_visual=False,
         has_audio=False,
         capture_turn_provenance=False,
@@ -89,6 +92,8 @@ class TargetAwareRecentMessages(RecentMessages):
             author_user_id=author_user_id,
             reply_target_user_id=reply_target_user_id,
             direct_trigger=direct,
+            trigger_kind=trigger_kind,
+            reply_to_message_id=reply_to_message_id,
             has_visual=has_visual,
             has_audio=has_audio,
             capture_turn_provenance=capture_turn_provenance,
@@ -143,18 +148,14 @@ class TargetAwareRecentMessages(RecentMessages):
         ]
 
     @classmethod
-    def _take_active_reply_bundle(cls, bundle, budget, slots):
-        """Keep the direct target and nearest origin requests within the reply budget."""
+    def _take_with_anchors(cls, bundle, anchors, budget, slots):
+        """Share the reserved budget across causal anchors before taking other rows."""
         remaining = max(0, int(budget))
         slots = max(0, int(slots))
         if not bundle or remaining <= 0 or slots <= 0:
             return [], remaining
 
-        required_kinds = {"reply_origin_request", "replied_message"}
-        required = [
-            row for row in reversed(bundle)
-            if row.get("context_kind") in required_kinds
-        ][:slots]
+        required = [row for row in reversed(bundle) if str(row["message_id"]) in anchors][:slots]
         selected_required = []
         for index, row in enumerate(required):
             if remaining <= 0:
@@ -171,18 +172,7 @@ class TargetAwareRecentMessages(RecentMessages):
             remaining -= len(item["content"])
             selected_required.append(item)
 
-        selected_ids = {
-            str(row.get("message_id", ""))
-            for row in selected_required
-            if row.get("message_id") is not None
-        }
-        optional = [
-            row for row in bundle
-            if (
-                row.get("context_kind") not in required_kinds
-                and str(row.get("message_id", "")) not in selected_ids
-            )
-        ]
+        optional = [row for row in bundle if str(row["message_id"]) not in anchors]
         optional_selected, remaining = cls._take_recent(
             optional,
             remaining,
@@ -197,17 +187,63 @@ class TargetAwareRecentMessages(RecentMessages):
             remaining,
         )
 
-    def context(self, scope, before_id, *, excluded_ids=(), explicit_reply=False):
+    @staticmethod
+    def _classify_channel_rows(rows, active_chain, current_user_id, bot_user_id):
+        by_id = {str(row["message_id"]): row for row in (*rows, *active_chain) if row.get("message_id")}
+        answered = {
+            str(row["reply_to_message_id"]) for row in by_id.values()
+            if row.get("role") == "assistant"
+            and str(row.get("reply_target_user_id") or "") == current_user_id
+            and row.get("reply_to_message_id")
+        }
+        for row in rows:
+            role = row.get("role")
+            own = role == "user" and _author_id(row) == current_user_id
+            reply_to = row.get("reply_to_message_id")
+            target_row = by_id.get(str(reply_to))
+            if target_row and _author_id(target_row) and not row.get("reply_target_user_id"):
+                row["reply_target_user_id"] = _author_id(target_row)
+            target = str(row.get("reply_target_user_id") or "")
+            reply_to_hina = (
+                (bool(target) and target == str(bot_user_id))
+                or (bool(target_row) and target_row.get("role") == "assistant")
+            )
+
+            strength = None
+            if role == "assistant" and target == current_user_id:
+                strength = "delivered_reply"
+            elif own:
+                if reply_to_hina:
+                    strength = "discord_reply"
+                elif row.get("trigger_kind") == "explicit" or (
+                    row.get("direct_trigger") is True and not row.get("trigger_kind") and not reply_to
+                ):
+                    strength = "explicit_call"
+                elif not reply_to and str(row["message_id"]) in answered:
+                    strength = "answered_trigger"
+
+            if strength:
+                row.update(context_kind="speaker_thread", reference_strength=strength)
+                row.setdefault("provenance_class", "conversation")
+            elif own or (role in {"user", "bot"} and target == current_user_id):
+                row["context_kind"] = "speaker_related"
+                row.setdefault("provenance_class", "ambient")
+            else:
+                row["context_kind"] = "channel_ambient"
+                row.setdefault("provenance_class", "ambient")
+
+    def context(
+        self, scope, before_id, *, excluded_ids=(), explicit_reply=False, bot_user_id=None,
+    ):
         current_user_id = str(scope.user_id)
         active_chain = filter_channel_context(
             REPLY_CONTEXT.get(), scope.user_id, self.external_context_policy,
         )
-        excluded = set(excluded_ids)
+        excluded = {str(value) for value in excluded_ids}
         excluded.update(str(row["message_id"]) for row in active_chain if row.get("message_id"))
-        base = [
-            row for row in super().candidates(scope, before_id)
-            if str(row["message_id"]) not in excluded
-        ]
+        candidates = super().candidates(scope, before_id)
+        self._classify_channel_rows(candidates, active_chain, current_user_id, bot_user_id)
+        base = [row for row in candidates if str(row["message_id"]) not in excluded]
 
         sources = []
         if not explicit_reply and not active_chain:
@@ -228,31 +264,22 @@ class TargetAwareRecentMessages(RecentMessages):
                     for source in reversed(turn.get("prior_reference_sources", ()))
                 ]
         sources = filter_channel_context(sources, scope.user_id, self.external_context_policy)
-        # Flatten before budgeting/filtering; nested data must never bypass egress policy.
-        for row in base:
+        # Prefer the channel copy's text and attachment metadata when a carried source is
+        # still in the window. Keep the causal link and role of the carried reference.
+        by_id = {str(row["message_id"]): row for row in base}
+        sources = [
+            {**source, **by_id.get(str(source["message_id"]), {}),
+             "context_kind": "prior_reply_source",
+             "reference_strength": "prior_reference_material",
+             "provenance_class": "reference_material",
+             "source_turn_message_id": source["source_turn_message_id"],
+             "source_turn_user_id": current_user_id}
+            for source in sources if str(source["message_id"]) not in excluded
+        ]
+        sources_by_id = {str(row["message_id"]): row for row in sources}
+        # Flatten before returning rows. Nested text must never bypass egress policy.
+        for row in (*base, *sources):
             row.pop("prior_reference_sources", None)
-
-        # Busy public channels can produce many short side messages between two turns of the same
-        # conversation. Keep the caller's own thread as a first-class slice instead of letting
-        # unrelated ambient chatter evict it from a small recency window. Cross-user Hina replies
-        # remain available as channel context; explicit reply-target metadata keeps their tone
-        # attributable to the user and situation that caused it.
-        speaker_thread = []
-        ambient = []
-        for row in base:
-            author_id = str(row.get("author_user_id") or row.get("user_id") or "")
-            reply_target = str(row.get("reply_target_user_id") or "")
-            if author_id == current_user_id or reply_target == current_user_id:
-                item = dict(row)
-                item["context_kind"] = "speaker_thread"
-                item["reference_strength"] = "same_speaker"
-                item.setdefault("provenance_class", "conversation")
-                speaker_thread.append(item)
-            else:
-                item = dict(row)
-                item["context_kind"] = "channel_ambient"
-                item.setdefault("provenance_class", "ambient")
-                ambient.append(item)
 
         seen = set(excluded)
         extra = []
@@ -261,11 +288,17 @@ class TargetAwareRecentMessages(RecentMessages):
                 message_id = str(sampled.get("message_id", ""))
                 if message_id and message_id in seen:
                     continue
+                source = sources_by_id.get(message_id, {})
+                recent = by_id.get(message_id, {})
                 extra.append({
+                    **{key: recent[key] for key in ("reply_to_message_id", "trigger_kind")
+                       if key in recent},
+                    **{key: source[key] for key in ("source_turn_message_id", "source_turn_user_id")
+                       if key in source},
                     "message_id": message_id,
                     "user_id": str(target.get("user_id", "")),
                     "author_user_id": str(target.get("user_id", "")),
-                    "reply_target_user_id": None,
+                    "reply_target_user_id": recent.get("reply_target_user_id"),
                     "direct_trigger": sampled.get("direct_trigger"),
                     **({"has_visual": True} if sampled.get("has_visual") else {}),
                     **({"has_audio": True} if sampled.get("has_audio") else {}),
@@ -283,24 +316,17 @@ class TargetAwareRecentMessages(RecentMessages):
                 if message_id:
                     seen.add(message_id)
 
-        # A freshly sampled target row is more specific than the same message's passive recent
-        # copy. Keep one copy with target provenance and target-budget priority.
-        extra_ids = {
-            str(row.get("message_id", "")) for row in extra
-            if row.get("message_id") is not None
-        }
-        speaker_thread = [
-            row for row in speaker_thread
-            if str(row.get("message_id", "")) not in extra_ids
-        ]
-        ambient = [
-            row for row in ambient
-            if str(row.get("message_id", "")) not in extra_ids
-        ]
+        extra = filter_channel_context(extra, scope.user_id, self.external_context_policy)
+        extra_ids = {str(row["message_id"]) for row in extra if row.get("message_id")}
+        sources = [row for row in sources if str(row["message_id"]) not in extra_ids]
+        specialized_ids = extra_ids | sources_by_id.keys()
+        ordinary = [row for row in base if str(row["message_id"]) not in specialized_ids]
+        speaker_thread = [row for row in ordinary if row["context_kind"] == "speaker_thread"]
+        speaker_related = [row for row in ordinary if row["context_kind"] == "speaker_related"]
+        ambient = [row for row in ordinary if row["context_kind"] == "channel_ambient"]
 
-        # One character budget covers every source of channel context. Explicit reply context
-        # receives the strongest reservation, then same-speaker continuity, request-selected
-        # target history, and finally ambient channel chat. Unused reservations flow back.
+        # Reply anchors and direct exchanges get the strongest reservations.
+        # Keep separate room for recent surrounding discussion, including topic handoffs.
         remaining = max(0, int(self.budget))
         slots = 18
 
@@ -310,15 +336,22 @@ class TargetAwareRecentMessages(RecentMessages):
             else 0
         )
         active_reply_budget = min(remaining, active_reply_budget)
-        active_reply_selected, active_reply_unused = self._take_active_reply_bundle(
+        reply_anchors = {
+            str(row["message_id"]) for row in active_chain
+            if row.get("context_kind") in {"reply_origin_request", "replied_message"}
+        }
+        active_reply_selected, active_reply_unused = self._take_with_anchors(
             active_chain,
+            reply_anchors,
             active_reply_budget,
             min(MAX_REPLY_CHAIN_MESSAGES, slots),
         )
         remaining -= active_reply_budget - active_reply_unused
         slots -= len(active_reply_selected)
 
-        source_selected, remaining = self._take_recent(sources, remaining, min(2, slots))
+        source_budget = min(1200, remaining // 3) if speaker_thread else remaining
+        source_selected, source_unused = self._take_recent(sources, source_budget, min(2, slots))
+        remaining -= source_budget - source_unused
         slots -= len(source_selected)
 
         deep_target = any(row.get("target_retrieval_mode") == "deep" for row in extra)
@@ -327,10 +360,20 @@ class TargetAwareRecentMessages(RecentMessages):
         channel_budget = max(0, remaining - target_reserve)
         channel_slots = max(0, slots - target_slots)
 
-        thread_slots = min(8, max(4, channel_slots // 2)) if speaker_thread else 0
+        thread_slots = min(channel_slots, 8, max(4, channel_slots // 2)) if speaker_thread else 0
         thread_reserve = min(3000, channel_budget // 2) if speaker_thread else 0
-        thread_selected, thread_unused = self._take_recent(
+        turn_anchors = set()
+        if speaker_thread:
+            latest = speaker_thread[-1]
+            trigger_id = str(latest.get("reply_to_message_id") or "")
+            if latest.get("role") == "assistant" and any(
+                str(row["message_id"]) == trigger_id and row["role"] == "user"
+                for row in speaker_thread
+            ):
+                turn_anchors = {str(latest["message_id"]), trigger_id}
+        thread_selected, thread_unused = self._take_with_anchors(
             speaker_thread,
+            turn_anchors,
             thread_reserve,
             thread_slots,
         )
@@ -338,9 +381,13 @@ class TargetAwareRecentMessages(RecentMessages):
         channel_budget -= thread_used
         channel_slots -= len(thread_selected)
 
-        # Ambient channel chatter is useful for local flow, but it should not consume the
-        # entire context budget in busy channels. Cap ambient text independently while allowing
-        # any unused capacity to flow to stronger same-speaker or explicit target context.
+        related_budget = min(_RELATED_CONTEXT_MAX_CHARS, channel_budget // 3)
+        related_selected, related_unused = self._take_recent(
+            speaker_related, related_budget, min(4, max(0, channel_slots - bool(ambient))),
+        )
+        channel_budget -= related_budget - related_unused
+        channel_slots -= len(related_selected)
+
         ambient_budget = min(channel_budget, _AMBIENT_CONTEXT_MAX_CHARS)
         ambient_selected, ambient_unused = self._take_recent(
             ambient,
@@ -349,7 +396,7 @@ class TargetAwareRecentMessages(RecentMessages):
         )
         ambient_used = ambient_budget - ambient_unused
         remaining = target_reserve + (channel_budget - ambient_used)
-        slots -= len(thread_selected) + len(ambient_selected)
+        slots -= len(thread_selected) + len(related_selected) + len(ambient_selected)
 
         target_selected, target_unused = self._take_recent(
             extra,
@@ -367,20 +414,18 @@ class TargetAwareRecentMessages(RecentMessages):
             row for row in speaker_thread
             if str(row.get("message_id", "")) not in selected_thread_ids
         ]
-        older_thread.sort(key=lambda row: row.get("message_id", ""))
-        thread_backfill, remaining = self._take_recent(older_thread, remaining, slots)
+        thread_backfill, _ = self._take_recent(older_thread, remaining, slots)
 
-        selected_base = self._merge_in_source_order(
-            speaker_thread + ambient,
-            thread_selected,
-            ambient_selected,
-            thread_backfill,
+        # All these rows refer to Discord messages in the current channel. Restore snowflake
+        # order across categories while keeping the active reply chain in causal order.
+        selected = (
+            target_selected + thread_selected + thread_backfill + related_selected
+            + ambient_selected + source_selected
         )
-        selected_base.sort(key=lambda row: row.get("message_id", ""))
 
-        return (
-            target_selected
-            + selected_base
-            + source_selected
-            + active_reply_selected
-        )
+        def snowflake(row):
+            message_id = str(row.get("message_id") or "")
+            return int(message_id) if message_id.isdecimal() else 0
+
+        selected.sort(key=snowflake)
+        return selected + active_reply_selected

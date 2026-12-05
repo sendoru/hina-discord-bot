@@ -20,7 +20,7 @@ from reportlab.pdfgen.canvas import Canvas
 
 from hina_bot.core.config import GEMINI_PDF_SCOPES
 
-from .reference_context_blocks import REFERENCE_PREFIX, PDFReferenceText
+from .reference_context_blocks import REFERENCE_PREFIX, REFERENCE_SECTION_NAMES, PDFReferenceText
 
 _LOCK = Lock()
 
@@ -345,8 +345,7 @@ def reference_label(part):
         return "reference"
     header = source.partition("\n")[0]
     # Fixed labels only: never export arbitrary content as a telemetry key.
-    for label in ("화자·상호작용", "직접 답장 문맥", "기억·설정", "대화 문맥",
-                  "세계관·참고 지식", "커스텀 이모지"):
+    for label in REFERENCE_SECTION_NAMES:
         if header == f"{REFERENCE_PREFIX} · {label}):":
             return label
     return "reference"

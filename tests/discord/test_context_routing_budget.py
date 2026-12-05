@@ -51,13 +51,13 @@ class ContextBudgetTests(unittest.TestCase):
         speaker = Scope(1, 10, 200)
         other = Scope(1, 10, 300)
 
-        recent.add(speaker, 1, "B", "히나야 메이드복 입은 거 보고 싶어")
+        recent.add(speaker, 1, "B", "히나야 메이드복 입은 거 보고 싶어", direct_trigger=True)
         recent.add(
             speaker, 2, "히나", "그런 옷을 입어 달라는 건 좀 곤란해.", role="assistant",
             author_user_id=99, reply_target_user_id=200,
             capture_turn_provenance=True,
         )
-        recent.add(speaker, 3, "B", "장난 아닌데")
+        recent.add(speaker, 3, "B", "장난 아닌데", reply_to_message_id=2)
         recent.add(
             speaker, 4, "히나", "그래도 지금은 싫어.", role="assistant",
             author_user_id=99, reply_target_user_id=200,
@@ -82,7 +82,7 @@ class ContextBudgetTests(unittest.TestCase):
         speaker = Scope(1, 10, 200)
         other = Scope(1, 10, 300)
 
-        recent.add(speaker, 100, "B", "S" * 2500)
+        recent.add(speaker, 100, "B", "S" * 2500, direct_trigger=True)
         for message_id in range(101, 107):
             recent.add(other, message_id, "다른 사람", "A" * 1000)
 
@@ -102,6 +102,26 @@ class ContextBudgetTests(unittest.TestCase):
         self.assertLessEqual(ambient_chars, 2000)
         self.assertGreater(ambient_chars, 0)
         self.assertLessEqual(sum(len(row["content"]) for row in rows), 6000)
+
+    def test_long_hina_reply_does_not_crowd_out_its_own_trigger(self):
+        recent = TargetAwareRecentMessages(limit=40, budget=6000, store=self.store)
+        speaker = Scope(1, 10, 200)
+        other = Scope(1, 10, 300)
+        recent.add(speaker, 99, "B", "히나야 아까 행사 얘기", direct_trigger=True)
+        recent.add(
+            speaker, 100, "히나", "A" * 3000, role="assistant",
+            author_user_id=99, reply_target_user_id=200, reply_to_message_id=99,
+        )
+        for message_id in range(101, 112):
+            recent.add(other, message_id, "다른 사람", "A" * 1000)
+        for message_id in range(112, 122):
+            recent.add(speaker, message_id, "B", "B" * 1000, reply_target_user_id=300)
+
+        rows = recent.context(speaker, 999)
+        assert [row["message_id"] for row in rows if row["context_kind"] == "speaker_thread"] == [99, 100]
+        assert any(row["context_kind"] == "channel_ambient" for row in rows)
+        assert any(row["context_kind"] == "speaker_related" for row in rows)
+        assert sum(len(row["content"]) for row in rows) <= 6000
 
     def test_cross_user_assistant_tone_remains_attributed_in_busy_context(self):
         recent = TargetAwareRecentMessages(limit=40, budget=6000, store=self.store)
@@ -135,8 +155,8 @@ class ContextBudgetTests(unittest.TestCase):
     def test_all_channel_context_sources_share_one_budget(self):
         recent = TargetAwareRecentMessages(limit=30, budget=100, store=self.store)
         scope = Scope(1, 10, 200)
-        recent.add(scope, 1, "B", "현재 채널 문맥 A" * 8)
-        recent.add(scope, 2, "B", "현재 채널 문맥 B" * 8)
+        recent.add(scope, 1, "B", "현재 채널 문맥 A" * 8, direct_trigger=True)
+        recent.add(scope, 2, "B", "현재 채널 문맥 B" * 8, direct_trigger=True)
 
         reply_token = REPLY_CONTEXT.set(({
             "message_id": "90",

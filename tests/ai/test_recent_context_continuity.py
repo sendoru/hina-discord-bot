@@ -79,11 +79,13 @@ def test_server_exact_recent_tail_deduplicates_live_channel_rows():
         recent = RequestAssembler._server_recent_conversation(
             store,
             scope,
-            [{"message_id": "2", "content": "둘째 질문"}],
+            [{"message_id": "2", "role": "user", "user_id": "100", "content": "둘째 질문"}],
             12000,
         )
 
-        assert [row["message_id"] for row in recent] == ["1"]
+        assert [row["message_id"] for row in recent] == ["1", "2"]
+        assert "user" not in recent[-1]
+        assert recent[-1]["hina"] == "둘째 답변"
     finally:
         store.close()
 
@@ -204,9 +206,12 @@ def test_server_personal_recent_does_not_backfill_old_session_when_deduplicated(
             store.add(scope, message_id, f"user-{message_id}", f"hina-{message_id}")
         _mark_ages(store, now, {1: 8, 2: 7, 3: 2, 4: 1})
         selected = RequestAssembler._server_recent_conversation(
-            store, scope, [{"message_id": "4"}], 12000, gap_minutes=240, now=now
+            store, scope, [{"message_id": "4", "role": "user", "user_id": "100"}],
+            12000, gap_minutes=240, now=now,
         )
-        assert [r["message_id"] for r in selected] == ["3"]
+        assert [r["message_id"] for r in selected] == ["3", "4"]
+        assert "user" not in selected[-1]
+        assert selected[-1]["hina"] == "hina-4"
         assert len(store.history(scope)) == 4
     finally:
         store.close()

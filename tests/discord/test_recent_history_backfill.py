@@ -212,6 +212,7 @@ class RecentHydrationParityTests(unittest.IsolatedAsyncioTestCase):
             author_user_id=100,
             reply_target_user_id=None,
             direct_trigger=True,
+            trigger_kind="explicit",
         )
         live.add(
             Scope(1, 10, 300),

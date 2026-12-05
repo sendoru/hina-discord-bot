@@ -89,7 +89,7 @@ async def test_forward_only_previous_message_is_available_to_followup_in_full_mo
     assert store.chat_log_enabled(scope)
     assert len(rows) == 1
     assert rows[0]["message_id"] == 71
-    assert rows[0]["context_kind"] == "speaker_thread"
+    assert rows[0]["context_kind"] == "speaker_related"
     assert rows[0]["direct_trigger"] is False
     assert FORWARD_TEXT in rows[0]["content"]
     assert len(filter_channel_context(rows, scope.user_id, "full")) == 1
@@ -127,7 +127,7 @@ async def test_forward_only_message_hydrates_after_restart(client):
 
     rows = bot.recent.context(scope, current.id)
     assert len(rows) == 1
-    assert rows[0]["context_kind"] == "speaker_thread"
+    assert rows[0]["context_kind"] == "speaker_related"
     assert FORWARD_TEXT in rows[0]["content"]
 
 
