@@ -701,6 +701,7 @@ async def test_image_only_invocation_distinguishes_loaded_and_unavailable_image(
         id=1, content="어떤 음악이야?", author=NS(id=99, bot=True, display_name="히나"),
         channel=channel, attachments=[], stickers=[],
     )
+    channel.fetch_message = AsyncMock(return_value=replied)
     message = NS(
         id=2,
         content="" if reply_ping else "히나야",

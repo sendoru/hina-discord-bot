@@ -140,6 +140,7 @@ class ContextBudgetTests(unittest.TestCase):
 
         reply_token = REPLY_CONTEXT.set(({
             "message_id": "90",
+            "context_kind": "replied_message",
             "user_id": "300",
             "name": "답장 대상",
             "content": "명시적으로 답장한 메시지" * 6,

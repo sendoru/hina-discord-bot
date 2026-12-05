@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import sqlite3
 from contextvars import ContextVar
 
 import discord
@@ -10,9 +12,11 @@ from .vision import message_has_visual
 log = logging.getLogger("hina")
 
 REPLY_CONTEXT = ContextVar("reply_context", default=())
+MAX_REPLY_CHAIN_MESSAGES = 6
+_REPLY_LOOKUP_TIMEOUT = 3
 
 
-def _row(target, bot_id: int) -> dict | None:
+def _row(target, bot_id: int, current_author_id: int | None) -> dict | None:
     content = message_context_text(target).strip()
     author = getattr(target, "author", None)
     user_id = getattr(author, "id", None)
@@ -21,7 +25,7 @@ def _row(target, bot_id: int) -> dict | None:
     if (not content and not has_visual and not has_audio) or author is None or user_id is None:
         return None
 
-    own_bot = user_id == bot_id
+    own_bot = user_id == bot_id and getattr(target, "webhook_id", None) is None
     other_bot = bool(getattr(author, "bot", False)) or getattr(target, "webhook_id", None) is not None
     role = "assistant" if own_bot else ("bot" if other_bot else "user")
     created_at = getattr(target, "created_at", None)
@@ -39,8 +43,34 @@ def _row(target, bot_id: int) -> dict | None:
         "role": role,
         "context_kind": "replied_message",
         "reference_strength": "explicit_reply",
+        "provenance_class": (
+            "conversation" if own_bot or user_id == current_author_id else "reference_material"
+        ),
         "at": created_at.isoformat() if created_at is not None else "",
     }
+
+
+def _same_channel_reference(reference, channel_id, guild_id):
+    return (
+        getattr(reference, "type", discord.MessageReferenceType.default)
+        == discord.MessageReferenceType.default
+        and getattr(reference, "channel_id", None) == channel_id
+        and getattr(reference, "guild_id", None) in (None, guild_id)
+    )
+
+
+def _mark_reference_derived(rows):
+    references = []
+    for row in rows:
+        if row["provenance_class"] == "reference_material":
+            references.append(row)
+        elif row["role"] == "assistant" and references:
+            sources = references[-2:]
+            row.update(
+                provenance_class="reference_derived",
+                reference_source_ids=[source["message_id"] for source in sources],
+                reference_source_author_ids=[source["author_user_id"] for source in sources],
+            )
 
 
 async def collect_reply_context(
@@ -48,60 +78,132 @@ async def collect_reply_context(
     bot_id: int,
     *,
     allowed_author_id: int | set[int] | tuple[int, ...] | None = None,
+    store=None,
+    scope=None,
+    fetched_messages: dict | None = None,
+    excluded_ids: set[str] | None = None,
 ) -> list[dict]:
-    """Return the message explicitly replied to by the current invocation, if readable.
-
-    This is request-scoped context rather than passive chat-log capture. In particular, a reply
-    remains available even when `/chatlog capture direct` would normally omit the replied-to
-    message from the rolling channel buffer.  A strict egress policy may additionally restrict the
-    replied-to author to the current caller before the message is admitted at all.
-    """
+    """Follow the current reply backwards through live messages in the same Discord channel."""
     reference = getattr(message, "reference", None)
     if reference is None:
         return []
 
-    channel = getattr(message, "channel", None)
-    current_channel_id = getattr(channel, "id", None)
-    reference_channel_id = getattr(reference, "channel_id", None)
-    if (
-        current_channel_id is not None
-        and reference_channel_id is not None
-        and current_channel_id != reference_channel_id
+    channel = message.channel
+    channel_id = channel.id
+    guild = getattr(message, "guild", None)
+    guild_id = getattr(guild, "id", None)
+    if not _same_channel_reference(reference, channel_id, guild_id):
+        return []
+    author = getattr(message, "author", None)
+    author_id = getattr(author, "id", None)
+    if scope is not None and (guild_id, channel_id, author_id) != (
+        scope.guild_id, scope.channel_id, scope.user_id,
     ):
         return []
-
-    target = getattr(reference, "resolved", None)
-    if target is not None and getattr(target, "author", None) is None:
-        target = None
-
-    if target is None:
-        message_id = getattr(reference, "message_id", None)
-        fetch_message = getattr(channel, "fetch_message", None)
-        if message_id is None or fetch_message is None:
-            return []
-        try:
-            target = await fetch_message(message_id)
-        except (discord.Forbidden, discord.NotFound, discord.HTTPException) as exc:
-            log.warning("Reply context lookup failed (%s)", type(exc).__name__)
+    permissions_for = getattr(channel, "permissions_for", None)
+    if guild_id is not None and callable(permissions_for):
+        permissions = permissions_for(author)
+        if not (permissions.view_channel and permissions.read_message_history):
+            message_id = getattr(reference, "message_id", None)
+            if excluded_ids is not None and message_id is not None:
+                excluded_ids.add(str(message_id))
             return []
 
-    target_channel = getattr(target, "channel", None)
-    target_channel_id = getattr(target_channel, "id", current_channel_id)
-    if (
-        current_channel_id is not None
-        and target_channel_id is not None
-        and current_channel_id != target_channel_id
-    ):
-        return []
-    if allowed_author_id is not None:
-        author_id = getattr(getattr(target, "author", None), "id", None)
-        allowed_ids = (
-            {allowed_author_id}
-            if isinstance(allowed_author_id, int)
-            else set(allowed_author_id)
-        )
-        if author_id not in allowed_ids:
-            return []
+    if scope is None:
+        store = None
 
-    row = _row(target, bot_id)
-    return [row] if row is not None else []
+    allowed_ids = {allowed_author_id} if isinstance(allowed_author_id, int) else allowed_author_id
+    fetch = getattr(channel, "fetch_message", None)
+    seen = {message.id}
+    rows = []
+    target = message
+    source_turn_id = None
+    try:
+        cutoff = store.latest_conversation_reset_cutoff() if store is not None else 0
+    except sqlite3.Error as exc:
+        log.warning("Reply chain reset lookup failed (%s)", type(exc).__name__)
+        store = None
+        cutoff = 0
+
+    try:
+        async with asyncio.timeout(_REPLY_LOOKUP_TIMEOUT):
+            for depth in range(MAX_REPLY_CHAIN_MESSAGES if store is not None else 1):
+                origin_author = None
+                reference = getattr(target, "reference", None)
+                if reference is not None:
+                    if not _same_channel_reference(reference, channel_id, guild_id):
+                        break
+                    message_id = getattr(reference, "message_id", None)
+                elif rows[-1]["role"] == "assistant":
+                    origin = store.assistant_delivery_origin(scope, target.id)
+                    if origin is None:
+                        break
+                    message_id, origin_author, deliveries = origin
+                    if excluded_ids is not None:
+                        excluded_ids.update(deliveries)
+                else:
+                    break
+
+                if (
+                    type(message_id) is not int
+                    or not 0 < message_id < target.id
+                    or message_id in seen
+                ):
+                    break
+                seen.add(message_id)
+                if excluded_ids is not None:
+                    excluded_ids.add(str(message_id))
+                # An explicitly selected pre-reset message remains a direct reply.
+                # The reset cutoff still terminates automatic traversal past it.
+                if depth and message_id <= cutoff:
+                    break
+
+                target = (
+                    await fetch(message_id) if callable(fetch)
+                    else getattr(reference, "resolved", None)
+                )
+                target_author = getattr(getattr(target, "author", None), "id", None)
+                if (
+                    getattr(target, "id", None) != message_id
+                    or getattr(getattr(target, "channel", None), "id", None) != channel_id
+                    or getattr(getattr(target, "guild", guild), "id", None) != guild_id
+                    or (origin_author is not None and target_author != origin_author)
+                    or (allowed_ids is not None and target_author not in allowed_ids)
+                    or (scope is not None and guild_id is None and target_author not in {
+                        author_id, bot_id,
+                    })
+                ):
+                    break
+                row = _row(target, bot_id, author_id)
+                if row is None:
+                    break
+                if depth:
+                    if origin_author is not None:
+                        row.update(
+                            context_kind="reply_origin_request",
+                            reference_strength="prior_user_request",
+                            provenance_class="conversation",
+                        )
+                    else:
+                        row.update(
+                            context_kind="reply_origin_source",
+                            reference_strength="prior_explicit_reply",
+                            audio_explicit_reference=bool(row.get("has_audio")),
+                        )
+                    if source_turn_id is not None:
+                        row["source_turn_message_id"] = source_turn_id
+                if origin_author is not None:
+                    rows[-1]["reply_target_user_id"] = str(origin_author)
+                if row["role"] == "assistant":
+                    source_turn_id = row["message_id"]
+                rows.append(row)
+                if fetched_messages is not None:
+                    fetched_messages[row["message_id"]] = target
+                if message_id <= cutoff:
+                    break
+    except (discord.HTTPException, sqlite3.Error, TimeoutError) as exc:
+        log.warning("Reply context lookup failed (%s)", type(exc).__name__)
+
+    rows.reverse()
+    _mark_reference_derived(rows)
+    return rows

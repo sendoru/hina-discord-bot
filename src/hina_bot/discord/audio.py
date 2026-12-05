@@ -195,7 +195,7 @@ def _audio_duration(data: bytes, mime: str) -> float | None:
     return None
 
 
-async def collect_audio_inputs(message, *, context_refs=(), limits=None):
+async def collect_audio_inputs(message, *, context_refs=(), fetched_messages=None, limits=None):
     """Return only budgeted, authorized-by-selection current/reply/recent media."""
     limits = limits or AudioLimits()
     if limits.attachments <= 0:
@@ -249,14 +249,19 @@ async def collect_audio_inputs(message, *, context_refs=(), limits=None):
 
     await collect(message, "current_message", "current_message")
     fetch = getattr(getattr(message, "channel", None), "fetch_message", None)
-    if callable(fetch):
+    fetched_messages = fetched_messages or {}
+    if callable(fetch) or fetched_messages:
         for ref in context_refs:
             if len(result) >= limits.attachments:
                 break
             if ref.message_id in seen:
                 continue
             try:
-                target = await asyncio.wait_for(fetch(int(ref.message_id)), timeout=10)
+                target = fetched_messages.get(ref.message_id)
+                if target is None:
+                    if not callable(fetch):
+                        continue
+                    target = await asyncio.wait_for(fetch(int(ref.message_id)), timeout=10)
             except (discord.HTTPException, ValueError, TimeoutError, TypeError) as exc:
                 log.warning("Audio context lookup failed (%s)", type(exc).__name__)
                 continue

@@ -133,10 +133,12 @@ async def test_forward_only_message_hydrates_after_restart(client):
 
 @pytest.mark.asyncio
 async def test_explicit_reply_to_forward_uses_snapshot_instead_of_empty_content():
-    original = forwarded_message()
+    original = forwarded_message(message_id=71)
     reference = NS(id=10)
     original.channel = reference
     reply = NS(
+        id=72,
+        guild=original.guild,
         channel=reference,
         reference=NS(channel_id=10, message_id=71, resolved=original),
     )
