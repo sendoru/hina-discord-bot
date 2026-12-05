@@ -49,6 +49,9 @@ async def test_bot_interactions_only_filters_provider_payload_even_if_broad_cont
     store.set_note(scope.realm, "SERVER-NOTE")
     store.set_note(scope.user_note, "MY-NOTE")
     store.add(scope, 1, "my-old-direct", "hina-old-reply")
+    store.add(scope, 10, "OLDER-COPY-OF-REQUEST", "OLDER-COPY-OF-REPLY",
+              context_provenance={"assistant_message_ids": ["13"]})
+    store.add(scope, 11, "OWN-STORED-REQUEST", "OWN-STORED-REPLY")
 
     channel_context = [
         {
@@ -74,18 +77,22 @@ async def test_bot_interactions_only_filters_provider_payload_even_if_broad_cont
             "author_user_id": "200",
             "direct_trigger": True,
             "content": "OTHER-DIRECT",
+            "reply_to_message_id": "11",
+            "reply_target_user_id": "100",
         },
         {
             "message_id": "13",
             "role": "assistant",
             "reply_target_user_id": "100",
             "content": "HINA-TO-ME",
+            "reply_to_message_id": "10",
         },
         {
             "message_id": "14",
             "role": "assistant",
             "reply_target_user_id": "200",
             "content": "HINA-TO-OTHER",
+            "reply_to_message_id": "16",
         },
         {
             "message_id": "15",
@@ -139,6 +146,16 @@ async def test_bot_interactions_only_filters_provider_payload_even_if_broad_cont
         assert "MY-NOTE" in serialized
         assert "MY-PUBLIC-MEMORY" in serialized
         assert "TARGET-HISTORY" in serialized
+        rows = {row["message_id"]: row for row in reference["channel_recent_messages"]}
+        assert "reply_to_message_id" not in rows["12"]
+        assert "reply_target_user_id" not in rows["12"]
+        assert rows["13"]["reply_to_message_id"] == "10"
+        assert "reply_to_message_id" not in rows["14"]
+        assert rows["13"]["reply_target_user_id"] == "100"
+        assert "OLDER-COPY-OF-REQUEST" not in serialized
+        assert "OLDER-COPY-OF-REPLY" not in serialized
+        assert "OWN-STORED-REQUEST" in serialized
+        assert "OWN-STORED-REPLY" in serialized
         assert TARGET_HISTORY_POLICY.strip() in payload["instructions"]
         # The admin-written server note is not member conversation (#449 decision 17).
         assert "SERVER-NOTE" in serialized
@@ -166,7 +183,7 @@ async def test_bot_interactions_only_filters_provider_payload_even_if_broad_cont
         assert provenance["egress"]["provider_boundary"]["channel_blocked"] == 0
         assert provenance["egress"]["provider_boundary"]["public_blocked"] == 0
         assert {row["message_id"] for row in provenance["sources"] if row.get("message_id")} == {
-            "1", "10", "12", "13", "14", "15",
+            "1", "10", "11", "12", "13", "14", "15",
         }
         assert not any("content" in row for row in provenance["sources"])
 

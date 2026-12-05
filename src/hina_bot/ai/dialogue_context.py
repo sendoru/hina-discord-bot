@@ -14,18 +14,20 @@ def _historical_exchange(row: dict, current_user_id: str) -> dict:
         if key not in {"user", "hina"}
     }
     result["context_kind"] = "historical_exchange"
-    result["user_message"] = {
-        "role": "user",
-        **({"author_user_id": current_user_id} if current_user_id else {}),
-        "content": row["user"],
-    }
-    result["assistant_reply"] = {
-        "role": "assistant",
-        **({"reply_target_user_id": current_user_id} if current_user_id else {}),
-        "content": row["hina"],
-        **({"provenance_class": row["provenance_class"]}
-           if row.get("provenance_class") == "reference_derived" else {}),
-    }
+    if "user" in row:
+        result["user_message"] = {
+            "role": "user",
+            **({"author_user_id": current_user_id} if current_user_id else {}),
+            "content": row["user"],
+        }
+    if "hina" in row:
+        result["assistant_reply"] = {
+            "role": "assistant",
+            **({"reply_target_user_id": current_user_id} if current_user_id else {}),
+            "content": row["hina"],
+            **({"provenance_class": row["provenance_class"]}
+               if row.get("provenance_class") == "reference_derived" else {}),
+        }
     return result
 
 
@@ -81,7 +83,7 @@ def project_historical_context(context: dict) -> dict:
     if isinstance(recent, list):
         projected["personal_recent_conversation"] = [
             _historical_exchange(row, current)
-            if isinstance(row, dict) and "user" in row and "hina" in row
+            if isinstance(row, dict) and ("user" in row or "hina" in row)
             else row
             for row in recent
         ]

@@ -5,6 +5,8 @@ from contextvars import ContextVar
 
 import discord
 
+from hina_bot.core.routing import trigger_text
+
 from .audio import message_has_audio
 from .forward_context import message_context_text
 from .vision import message_has_visual
@@ -57,6 +59,34 @@ def _same_channel_reference(reference, channel_id, guild_id):
         and getattr(reference, "channel_id", None) == channel_id
         and getattr(reference, "guild_id", None) in (None, guild_id)
     )
+
+
+def message_trigger_kind(message, bot_id, prefixes, *, triggered):
+    if not triggered:
+        return None
+    explicit = bool(getattr(message.author, "bot", False)) or (
+        trigger_text(message, bot_id, prefixes=prefixes) is not None
+    )
+    return "explicit" if explicit else "implicit"
+
+
+def recent_reply_metadata(message, channel_id, guild_id):
+    """Read Discord reply metadata without fetching or guessing an addressee."""
+    reference = getattr(message, "reference", None)
+    if reference is None or not _same_channel_reference(reference, channel_id, guild_id):
+        return {}
+    message_id = getattr(reference, "message_id", None)
+    if type(message_id) is not int or not 0 < message_id < message.id:
+        return {}
+    target = getattr(reference, "resolved", None) or getattr(reference, "cached_message", None)
+    target_id = None
+    if (
+        getattr(target, "id", None) == message_id
+        and getattr(getattr(target, "channel", None), "id", None) == channel_id
+        and getattr(getattr(target, "guild", None), "id", None) == guild_id
+    ):
+        target_id = getattr(getattr(target, "author", None), "id", None)
+    return {"reply_to_message_id": message_id, "reply_target_user_id": target_id}
 
 
 def _mark_reference_derived(rows):
@@ -192,8 +222,9 @@ async def collect_reply_context(
                         )
                     if source_turn_id is not None:
                         row["source_turn_message_id"] = source_turn_id
-                if origin_author is not None:
-                    rows[-1]["reply_target_user_id"] = str(origin_author)
+                if depth:
+                    rows[-1]["reply_to_message_id"] = str(message_id)
+                    rows[-1]["reply_target_user_id"] = str(target_author)
                 if row["role"] == "assistant":
                     source_turn_id = row["message_id"]
                 rows.append(row)

@@ -193,7 +193,8 @@ _CHANNEL_CONTEXT_PRIORITY = {
     "prior_reply_source": 1,
     "speaker_thread": 2,
     "target_user_history": 3,
-    "channel_ambient": 4,
+    "speaker_related": 4,
+    "channel_ambient": 5,
 }
 
 

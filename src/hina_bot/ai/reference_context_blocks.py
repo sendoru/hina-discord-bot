@@ -16,17 +16,16 @@ _GROUP_FIELDS = (
         "server_note", "user_note",
     })),
     ("직접 답장 문맥", frozenset({"active_reply_chain"})),
-    ("대화 문맥", frozenset({
-        "channel_recent_messages",
-        "personal_recent_conversation", "conversation_history",
-        "public_server_context",
+    ("현재 채널의 최근 발화", frozenset({"channel_recent_messages"})),
+    ("저장된 대화 이력", frozenset({
+        "personal_recent_conversation", "conversation_history", "public_server_context",
     })),
     ("세계관·참고 지식", frozenset({
         "lore_reference",
     })),
     ("커스텀 이모지", frozenset({"available_custom_emojis"})),
 )
-_GROUP_NAMES = tuple(label for label, _ in _GROUP_FIELDS)
+REFERENCE_SECTION_NAMES = tuple(label for label, _ in _GROUP_FIELDS)
 
 
 class PDFReferenceText(dict):
@@ -35,7 +34,7 @@ class PDFReferenceText(dict):
 
 def reference_context_blocks(context: dict) -> list[dict]:
     """Serialize each key exactly once, without dropping future context fields."""
-    sections = {name: {} for name in _GROUP_NAMES}
+    sections = {name: {} for name in REFERENCE_SECTION_NAMES}
     for key, value in context.items():
         group = next(
             (label for label, fields in _GROUP_FIELDS if key in fields),

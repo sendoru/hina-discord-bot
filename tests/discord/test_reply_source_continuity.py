@@ -169,10 +169,10 @@ def test_selected_speaker_thread_keeps_visual_ref_past_ambient_message_window():
     refs = visual_context_refs(rows)
 
     assert source["context_kind"] == "speaker_thread"
-    assert source["reference_strength"] == "same_speaker"
+    assert source["reference_strength"] == "explicit_call"
     assert source["has_visual"] is True
     assert [(ref.message_id, ref.context_kind, ref.reference_strength) for ref in refs] == [
-        ("10", "speaker_thread", "same_speaker")
+        ("10", "speaker_thread", "explicit_call")
     ]
 
 
@@ -751,3 +751,95 @@ async def test_visual_source_uses_the_verified_discord_message(conversation):
     ]
     assert conversation.channel.fetch_message.await_count == 3
     attachment.read.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_always_reply_distinguishes_implicit_delivery_from_replies_to_people(conversation):
+    scope = conversation.scope(100)
+    other_scope = conversation.scope(200)
+    async def history(**_kwargs):
+        for row in ():
+            yield row
+
+    conversation.channel.history = history
+    conversation.channel.send = AsyncMock(
+        side_effect=[NS(id=20 + i, created_at=None) for i in range(4)],
+    )
+    conversation.channel.typing = nullcontext
+    llm = NS(answer=AsyncMock(return_value="응, 그랬구나."), close=AsyncMock())
+    bot = HinaClient(
+        Settings(discord_token="test", openai_api_key="test", cooldown=0,
+                 external_context_policy="full", always_reply_channel_ids=frozenset({10})),
+        store=conversation.store, llm=llm,
+    )
+    bot._connection.user = NS(id=99, display_name="히나")
+    bot.emoji_registry.catalog = AsyncMock(return_value=[])
+
+    try:
+        own = conversation.message(10, scope.user_id, "오늘 공연 다녀왔어")
+        peer = conversation.message(11, other_scope.user_id, "요즘 내 자전거가 고장났어")
+        side_reply = conversation.message(12, scope.user_id, "브레이크 확인해 봐", reply=peer)
+        handoff = conversation.message(13, other_scope.user_id, "공연 어땠어?", reply=own)
+        for message in (own, peer, side_reply, handoff):
+            await bot.on_message(message)
+
+        rows = {row["message_id"]: row for row in bot.recent.context(scope, 30)}
+        assert llm.answer.await_count == 4
+        assert rows[10]["reference_strength"] == "answered_trigger"
+        assert rows[20]["reply_to_message_id"] == "10"
+        assert rows[12]["direct_trigger"] is True
+        assert rows[12]["context_kind"] == "speaker_related"
+        assert rows[12]["reply_target_user_id"] == "200"
+        assert rows[13]["context_kind"] == "speaker_related"
+        assert rows[13]["reply_target_user_id"] == "100"
+        assert rows[21]["context_kind"] == "channel_ambient"
+        assert rows[21]["reply_target_user_id"] == "200"
+    finally:
+        await bot.close()
+
+
+def test_prior_reply_source_is_serialized_once_at_its_original_channel_position():
+    recent = TargetAwareRecentMessages()
+    scope = Scope(1, 10, 100)
+    recent.add(Scope(1, 10, 200), 1, "다른 사용자", "수정한 최신 원문", has_visual=True)
+    seed(recent, scope)
+
+    rows = recent.context(scope, 10)
+
+    assert [int(row["message_id"]) for row in rows] == [1, 2, 3]
+    assert len(sources(rows)) == 1
+    assert rows[0]["content"] == "수정한 최신 원문"
+    assert rows[0]["source_turn_message_id"] == "3"
+    assert rows[0]["author_user_id"] == "200"
+    assert rows[0]["has_visual"] is True
+
+
+@pytest.mark.asyncio
+async def test_retained_delivery_recovers_hydrated_addressee_without_guessing(conversation):
+    request = conversation.message(10, 100, "질문")
+    delivery = conversation.message(11, 99, "확인된 대답")
+    unknown = conversation.message(12, 99, "연결 없는 대답")
+    conversation.deliver(request, delivery)
+    async def history(**_kwargs):
+        for row in (unknown, delivery, request):
+            yield row
+
+    conversation.channel.history = history
+    current = conversation.message(13, 100, "다음")
+    bot = HinaClient(
+        Settings(discord_token="test", openai_api_key="test", always_reply_channel_ids=frozenset({10})),
+        store=conversation.store, llm=NS(close=AsyncMock()),
+    )
+    bot._connection.user = NS(id=99, display_name="히나")
+    try:
+        scope = conversation.scope(100)
+        await bot.hydrate_recent_history(current, scope)
+        rows = bot.recent.context(scope, current.id)
+        assert [row["context_kind"] for row in rows] == [
+            "speaker_thread", "speaker_thread", "channel_ambient",
+        ]
+        assert rows[1]["reply_to_message_id"] == "10"
+        assert rows[1]["reply_target_user_id"] == "100"
+        assert rows[2]["reply_target_user_id"] is None
+    finally:
+        await bot.close()

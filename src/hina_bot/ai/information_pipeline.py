@@ -305,14 +305,6 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
             if use_memory
             else ([], [])
         )
-        server_recent = (
-            self._server_recent_conversation(
-                store, scope, channel_rows, self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
-            )
-            if use_memory
-            else []
-        )
         cross_channel_memory = use_memory and not current_channel_only
         structured_memory = personal_memory_fields(
             store,
@@ -330,7 +322,6 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
             ),
             "user_note": store.note(scope.user_note) if use_memory else "",
             **structured_memory,
-            "personal_recent_conversation": server_recent,
             "public_server_context": (
                 self.authorized_context(scope, public_context or [])
                 if cross_channel_memory
@@ -345,13 +336,18 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
             self.settings.external_context_policy,
         )
         channel_rows = list(context.get("channel_recent_messages", ()) or ())
+        if use_memory:
+            context["personal_recent_conversation"] = self._server_recent_conversation(
+                store, scope, channel_rows, self.settings.history_max_chars,
+                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+            )
         ambient_rows = [
             row for row in channel_rows
-            if row.get("context_kind") == "channel_ambient"
+            if row.get("context_kind") in {"channel_ambient", "speaker_related"}
         ]
         context["channel_recent_messages"] = [
             row for row in channel_rows
-            if row.get("context_kind") != "channel_ambient"
+            if row.get("context_kind") not in {"channel_ambient", "speaker_related"}
         ]
         return _text_size(context), _text_size(ambient_rows)
 
