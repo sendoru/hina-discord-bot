@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import sqlite3
 import time
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
@@ -12,7 +13,7 @@ from hina_bot.ai.audio import (
     CURRENT_AUDIO_UNAVAILABLE,
     OPENROUTER_AUDIO_FORMATS,
 )
-from hina_bot.ai.egress_policy import strict_policy
+from hina_bot.ai.egress_policy import filter_channel_context, strict_policy
 from hina_bot.ai.local_tools import CURRENT_LOCAL_TOOLS, LocalToolRegistry
 from hina_bot.ai.vision import CURRENT_VISUAL_INPUTS
 from hina_bot.core.config import Settings
@@ -38,7 +39,12 @@ from .interaction_context import build_interaction_context
 from .member_directory import channel_member_tool_registry
 from .member_relationship import register_member_relationship
 from .memory_recall_tool import register_memory_recall_tool
-from .reply_context import REPLY_CONTEXT, collect_reply_context
+from .reply_context import (
+    REPLY_CONTEXT,
+    collect_reply_context,
+    message_trigger_kind,
+    recent_reply_metadata,
+)
 from .server_memory import server_reader
 from .slash_commands import install_slash_commands
 from .target_context import TARGET_CONTEXT, collect
@@ -96,6 +102,8 @@ class HinaClient(BaseHinaClient):
         super().__init__(settings, store=store, llm=llm)
         self.recent = TargetAwareRecentMessages(
             budget=settings.channel_context_chars,
+            related_max_chars=settings.channel_related_context_max_chars,
+            related_max_messages=settings.channel_related_context_max_messages,
             ttl=settings.recent_context_window_minutes * 60,
             store=self.store,
             external_context_policy=settings.external_context_policy,
@@ -121,7 +129,12 @@ class HinaClient(BaseHinaClient):
                     str(row.get("message_id")) == str(getattr(after, "id", ""))
                     and str(row.get("author_user_id")) == str(author.id)
                 ):
-                    row["content"] = message_context_text(after)[:4000]
+                    content = message_context_text(after)
+                    row["content"] = content[:4000]
+                    if len(content) > 4000:
+                        row["truncated"] = True
+                    else:
+                        row.pop("truncated", None)
                     row["has_visual"] = message_has_visual(after)
                     row["has_audio"] = message_has_audio(after)
                     break
@@ -196,9 +209,13 @@ class HinaClient(BaseHinaClient):
                 oldest_first=False,
             ):
                 historical.append(old)
-            derived_replies = self.store.chat_history_reply_metadata(
-                scope, [old.id for old in historical if old.author.id == self.user.id],
-            )
+            deliveries = [old.id for old in historical if old.author.id == self.user.id]
+            derived_replies = self.store.chat_history_reply_metadata(scope, deliveries)
+            try:
+                delivery_links = self.store.assistant_delivery_links(scope, deliveries)
+            except sqlite3.Error as exc:
+                log.warning("Recent delivery lookup failed (%s)", type(exc).__name__)
+                delivery_links = {}
             for old in historical:
                 if cutoff_id and old.id <= cutoff_id:
                     continue
@@ -229,6 +246,10 @@ class HinaClient(BaseHinaClient):
                     old.author.id,
                     scope.public_at_capture,
                 )
+                reply_metadata = recent_reply_metadata(old, scope.channel_id, scope.guild_id)
+                link = delivery_links.get(str(old.id)) if own_bot else None
+                if link and not reply_metadata:
+                    reply_metadata = {"reply_to_message_id": link[0], "reply_target_user_id": link[1]}
                 self.recent.add(
                     historical_scope,
                     old.id,
@@ -237,8 +258,13 @@ class HinaClient(BaseHinaClient):
                     role="assistant" if own_bot else ("bot" if other_bot else "user"),
                     unix_time=old.created_at.timestamp(),
                     author_user_id=old.author.id,
-                    reply_target_user_id=None,
                     direct_trigger=None if own_bot else historical_text is not None,
+                    trigger_kind=message_trigger_kind(
+                        old, self.user.id, self.settings.call_prefixes,
+                        triggered=historical_text is not None,
+                    ),
+                    **reply_metadata,
+                    source_implicit_channel_reply=bool(link and link[2]),
                     has_visual=has_visual,
                     has_audio=has_audio,
                     capture_turn_provenance=False,
@@ -315,6 +341,7 @@ class HinaClient(BaseHinaClient):
                     message.author.display_name,
                     message_context_text(message),
                     role="bot",
+                    **recent_reply_metadata(message, scope.channel_id, scope.guild_id),
                     has_visual=message_has_visual(message),
                     has_audio=message_has_audio(message),
                 )
@@ -465,6 +492,7 @@ class HinaClient(BaseHinaClient):
                 selected_context = self.recent.context(
                     scope, message.id, excluded_ids=reply_exclusions,
                     explicit_reply=getattr(message, "reference", None) is not None,
+                    bot_user_id=self.user.id,
                 )
                 channel_context_select_ms = round(
                     (time.perf_counter() - channel_context_select_started) * 1000
@@ -474,7 +502,10 @@ class HinaClient(BaseHinaClient):
                 TARGET_CONTEXT.reset(target_selection_token)
 
         visual_ref_select_started = time.perf_counter()
-        visual_refs = rank_visual_context_refs(selected_context)
+        media_context = filter_channel_context(
+            selected_context, scope.user_id, self.settings.external_context_policy,
+        )
+        visual_refs = rank_visual_context_refs(media_context)
         visual_ref_select_ms = round(
             (time.perf_counter() - visual_ref_select_started) * 1000
         )
@@ -494,7 +525,7 @@ class HinaClient(BaseHinaClient):
         )
         visual_fetch_ms = round((time.perf_counter() - visual_fetch_started) * 1000)
         audio_fetch_started = time.perf_counter()
-        audio_refs = audio_context_refs(selected_context if use_channel_context else replied)
+        audio_refs = audio_context_refs(media_context if use_channel_context else replied)
         unavailable_audio = bool(
             text is not None and self.settings.audio_input_enabled
             and self.settings.provider not in {"gemini", "openrouter"}
@@ -551,26 +582,24 @@ class HinaClient(BaseHinaClient):
         # The routing decision is not the same as the message's addressee. An accepted
         # bot message is always explicitly invoked; for humans, compare against routing
         # with auto-reply disabled to distinguish a call from passive channel chatter.
-        trigger_kind = None
-        if text is not None:
-            explicit_call = bool(getattr(message.author, "bot", False)) or (
-                trigger_text(
-                    message,
-                    self.user.id,
-                    prefixes=self.settings.call_prefixes,
-                ) is not None
-            )
-            trigger_kind = "explicit" if explicit_call else "implicit"
-
-        interaction_token = CURRENT_INTERACTION_CONTEXT.set(
-            build_interaction_context(
-                message,
-                self.user.id,
-                replied,
-                include_mention_names=not strict_egress,
-                trigger_kind=trigger_kind,
-            )
+        trigger_kind = message_trigger_kind(
+            message, self.user.id, self.settings.call_prefixes, triggered=text is not None,
         )
+
+        interaction = build_interaction_context(
+            message,
+            self.user.id,
+            replied,
+            include_mention_names=not strict_egress,
+            trigger_kind=trigger_kind,
+        )
+        if trigger_kind == "implicit" and recent_reply_metadata(
+            message, scope.channel_id, scope.guild_id,
+        ):
+            interaction["implicit_channel_reply"] = not (
+                interaction.get("reply_target") or {}
+            ).get("is_self", False)
+        interaction_token = CURRENT_INTERACTION_CONTEXT.set(interaction)
         target_token = TARGET_CONTEXT.set(tuple(sampled))
         reply_token = REPLY_CONTEXT.set(tuple(replied))
         channel_context_token = CURRENT_CHANNEL_CONTEXT.set(tuple(selected_context))

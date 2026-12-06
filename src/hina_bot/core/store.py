@@ -235,6 +235,9 @@ class Store:
     def assistant_delivery_origin(self, scope: Scope, delivery_id: int):
         return self._conversations.assistant_delivery_origin(scope, delivery_id)
 
+    def assistant_delivery_links(self, scope: Scope, message_ids):
+        return self._conversations.assistant_delivery_links(scope, message_ids)
+
     def chat_history_reply_metadata(self, scope: Scope, message_ids):
         return self._conversations.chat_history_reply_metadata(scope, message_ids)
 

@@ -8,7 +8,9 @@ from hina_bot.ai.contextual_routing import (
     is_followup,
     needs_context_grounding,
 )
+from hina_bot.ai.retrieval_decisions import decision_query
 from hina_bot.ai.routing_plan import RoutingPlan, build_routing_plan
+from hina_bot.ai.structured_memory_context import recent_own_texts
 from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
 
@@ -246,5 +248,32 @@ def test_zero_gap_allows_old_history_as_routing_fallback():
         plan = build_routing_plan(store, scope, "왜?", [], session_gap_minutes=0)
         assert plan.anchor_source == "conversation_history"
         assert plan.prior_user_request == "며칠 전 얘기"
+    finally:
+        store.close()
+
+
+
+def test_followup_uses_direct_exchange_instead_of_same_authors_channel_reply():
+    scope = Scope(1, 10, 100)
+    store = Store.create(":memory:")
+    try:
+        store.add(scope, 10, "공연 추천해 줘", "이 공연 어때?")
+        store.add(scope, 12, "브레이크 확인해 봐", "맞아",
+                  context_provenance={"source_implicit_channel_reply": True})
+        direct = {"message_id": "10", "author_user_id": "100", "role": "user",
+                  "context_kind": "speaker_thread", "content": "공연 추천해 줘"}
+        related = {"message_id": "12", "author_user_id": "100", "role": "user",
+                   "context_kind": "speaker_related", "content": "브레이크 확인해 봐"}
+        rows = [direct, related]
+        plan = build_routing_plan(store, scope, "그건 왜?", rows, classifier_context_policy="full")
+        assert plan.anchor == "공연 추천해 줘"
+        assert plan.prior_user_request == "공연 추천해 줘"
+        assert [item.text for item in plan.classifier_context] == ["공연 추천해 줘"]
+        plan = build_routing_plan(store, scope, "그건 왜?", [related], classifier_context_policy="full")
+        assert plan.anchor == "공연 추천해 줘"
+        own = recent_own_texts(store, scope, datetime.now(UTC))
+        assert own == ("공연 추천해 줘",)
+        query = decision_query("그건 왜?", rows, user_id=100, policy="full", recent_own=own)
+        assert query["recent_own"] == ["공연 추천해 줘"]
     finally:
         store.close()

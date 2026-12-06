@@ -16,6 +16,7 @@ from hina_bot.core.memory_context import (
     CURRENT_EGRESS_DECISION,
     CURRENT_MEMORY_SELECTION,
     history_lookup_provenance,
+    turn_context_provenance,
 )
 from hina_bot.core.memory_selection import selection_provenance
 from hina_bot.core.server_memory_selection import CURRENT_SERVER_READER
@@ -339,10 +340,17 @@ class RequestAssembler(BaseLLM):
         """Keep a bounded exact tail independent of long-term summary advancement."""
         if scope.guild_id is None:
             return []
-        seen_ids = {
-            str(row.get("message_id", ""))
-            for row in channel_context
-            if row.get("message_id") is not None
+        current_user = str(scope.user_id)
+        requests = {
+            str(row["message_id"]) for row in channel_context
+            if row.get("message_id") and row.get("role") == "user"
+            and str(row.get("author_user_id") or row.get("user_id") or "") == current_user
+            and not row.get("truncated")
+        }
+        deliveries = {
+            str(row["message_id"]): row for row in channel_context
+            if row.get("message_id") and row.get("role") == "assistant"
+            and str(row.get("reply_target_user_id") or current_user) == current_user
         }
 
         # Bound the stored tail before deduplicating against live channel context. Otherwise each
@@ -354,16 +362,33 @@ class RequestAssembler(BaseLLM):
 
         selected = []
         for turn in candidates:
-            if str(turn["message_id"]) in seen_ids:
+            message_id = str(turn["message_id"])
+            provenance = turn_context_provenance(turn)
+            raw_ids = provenance.get("assistant_message_ids", [])
+            delivery_ids = {
+                str(value) for value in raw_ids
+                if type(value) in (int, str) and str(value).isascii() and str(value).isdecimal()
+            } if isinstance(raw_ids, list) else set()
+            visible = delivery_ids & deliveries.keys()
+            reply_covered = bool(delivery_ids) and len(delivery_ids) == len(raw_ids) and all(
+                delivery in visible and not deliveries[delivery].get("truncated")
+                for delivery in delivery_ids
+            )
+            request_covered = message_id in requests
+            if request_covered and reply_covered:
                 continue
-            selected.append({
-                "message_id": str(turn["message_id"]),
-                "at": _context_timestamp(turn["created_at"]),
-                "user": turn["content"],
-                "hina": turn["reply"],
-                **({"provenance_class": "reference_derived"}
-                   if history_lookup_provenance(turn) else {}),
-            })
+            row = {"message_id": message_id, "at": _context_timestamp(turn["created_at"])}
+            if not request_covered:
+                row["user"] = turn["content"]
+            if not reply_covered:
+                row["hina"] = turn["reply"]
+                if visible:
+                    # One stored reply can span several real Discord messages. A selected
+                    # fragment alone cannot replace the whole reply.
+                    row["overlapping_delivery_message_ids"] = sorted(visible, key=int)
+                if history_lookup_provenance(turn):
+                    row["provenance_class"] = "reference_derived"
+            selected.append(row)
         return selected
 
     async def answer(
@@ -418,14 +443,6 @@ class RequestAssembler(BaseLLM):
             if use_memory
             else ([], [])
         )
-        server_recent = (
-            self._server_recent_conversation(
-                store, scope, channel_context, self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
-            )
-            if use_memory
-            else []
-        )
 
         runtime = build_runtime_context(self.settings)
         references = list(information_plan.references)
@@ -466,7 +483,7 @@ class RequestAssembler(BaseLLM):
                 )
             )
             if not reads:
-                history, history_message_ids, server_recent = [], [], []
+                history, history_message_ids = [], []
                 use_memory = cross_channel_memory = structured_cross_space_memory = False
         else:
             personal_memory = personal_memory_fields(store, scope, **memory_kwargs)
@@ -487,7 +504,6 @@ class RequestAssembler(BaseLLM):
             ),
             "user_note": store.note(scope.user_note) if use_memory else "",
             **structured_memory,
-            "personal_recent_conversation": server_recent,
             "public_server_context": (
                 self.authorized_context(scope, public_context or [])
                 if cross_channel_memory
@@ -528,15 +544,25 @@ class RequestAssembler(BaseLLM):
             "public_allowed": provider_public_allowed,
             "public_blocked": provider_public_input - provider_public_allowed,
         }
-        channel_rows = list(context.get("channel_recent_messages", ()))
-        context["active_reply_chain"] = [
-            row for row in channel_rows
-            if row.get("context_kind") in REPLY_CHAIN_KINDS
+        channel_rows = context.get("channel_recent_messages", ())
+        active_reply = [
+            row for row in channel_rows if row.get("context_kind") in REPLY_CHAIN_KINDS
         ]
-        context["channel_recent_messages"] = [
+        active_ids = {str(row["message_id"]) for row in active_reply if row.get("message_id")}
+        recent = [
             row for row in channel_rows
             if row.get("context_kind") not in REPLY_CHAIN_KINDS
+            and str(row.get("message_id") or "") not in active_ids
         ]
+        context["active_reply_chain"] = active_reply
+        context["channel_recent_messages"] = recent
+        context["personal_recent_conversation"] = (
+            self._server_recent_conversation(
+                store, scope, [*recent, *active_reply], self.settings.history_max_chars,
+                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+            )
+            if use_memory else []
+        )
         # Egress-only projection: keep metadata and Discord source records unchanged.
         context = normalized_message_context(context)
         # Give older conversations an explicit age so past time-bound situations are not

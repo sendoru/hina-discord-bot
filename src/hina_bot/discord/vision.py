@@ -352,7 +352,8 @@ _VISUAL_CONTEXT_RANK = {
     "prior_reply_source": 2,
     "speaker_thread": 3,
     "target_user_history": 4,
-    "channel_ambient": 5,
+    "speaker_related": 5,
+    "channel_ambient": 6,
 }
 
 
@@ -361,7 +362,7 @@ def rank_visual_context_refs(rows) -> list[VisualContextRef]:
     refs = visual_context_refs(rows)
 
     def key(ref: VisualContextRef):
-        rank = _VISUAL_CONTEXT_RANK.get(ref.context_kind, 6)
+        rank = _VISUAL_CONTEXT_RANK.get(ref.context_kind, 7)
         try:
             recency = -int(ref.message_id)
         except (TypeError, ValueError):

@@ -38,6 +38,7 @@ from .emoji_commands import EmojiRegistry
 from .forward_context import message_context_text, message_turn_text
 from .message_split import prepare_discord_answer
 from .output_safety import neutralize_mentions
+from .reply_context import message_trigger_kind, recent_reply_metadata
 from .target_recent import CURRENT_CHANNEL_CONTEXT
 from .vision import memory_visuals_for_turn, message_has_visual
 
@@ -612,8 +613,12 @@ class HinaClient(discord.Client):
                     role="assistant" if own_bot else "user",
                     unix_time=old.created_at.timestamp(),
                     author_user_id=old.author.id,
-                    reply_target_user_id=None,
                     direct_trigger=None if own_bot else historical_text is not None,
+                    trigger_kind=message_trigger_kind(
+                        old, self.user.id, self.settings.call_prefixes,
+                        triggered=historical_text is not None,
+                    ),
+                    **recent_reply_metadata(old, scope.channel_id, scope.guild_id),
                     has_visual=has_visual,
                     has_audio=has_audio,
                 )
@@ -714,8 +719,11 @@ class HinaClient(discord.Client):
                 role="bot" if bot_author else "user",
                 unix_time=created_at.timestamp() if created_at is not None else None,
                 author_user_id=message.author.id,
-                reply_target_user_id=None,
                 direct_trigger=text is not None,
+                trigger_kind=message_trigger_kind(
+                    message, self.user.id, self.settings.call_prefixes, triggered=text is not None,
+                ),
+                **recent_reply_metadata(message, scope.channel_id, scope.guild_id),
                 has_visual=message_has_visual(message),
                 has_audio=message_has_audio(message),
             )
@@ -1063,16 +1071,18 @@ class HinaClient(discord.Client):
                                     allowed_mentions=USER_ONLY_ALLOWED_MENTIONS,
                                 )
                                 self.store.track_server_delivery(scope, message.id, sent.id)
-                                delivery_ids = [str(sent.id)]
+                                deliveries = [(sent, parts[0])]
                                 for part in parts[1:]:
                                     extra_sent = await message.channel.send(
                                         part,
                                         allowed_mentions=USER_ONLY_ALLOWED_MENTIONS,
                                     )
                                     self.store.track_server_delivery(scope, message.id, extra_sent.id)
-                                    delivery_ids.append(str(extra_sent.id))
+                                    deliveries.append((extra_sent, part))
                                 provenance = dict(CURRENT_CONTEXT_PROVENANCE.get() or {})
-                                provenance['assistant_message_ids'] = delivery_ids
+                                provenance['assistant_message_ids'] = [
+                                    str(delivery.id) for delivery, _ in deliveries
+                                ]
                                 CURRENT_CONTEXT_PROVENANCE.set(provenance)
                                 reply_delivered = True
                                 timings["delivery_ms"] = round(
@@ -1094,23 +1104,29 @@ class HinaClient(discord.Client):
                                         "display_name",
                                         "assistant",
                                     )[:100]
-                                    sent_at = getattr(sent, "created_at", None)
-                                    self.recent.add(
-                                        scope,
-                                        sent.id,
-                                        assistant_name,
-                                        answer,
-                                        role="assistant",
-                                        unix_time=(
-                                            sent_at.timestamp()
-                                            if sent_at is not None
-                                            else None
-                                        ),
-                                        author_user_id=self.user.id,
-                                        reply_target_user_id=scope.user_id,
-                                        direct_trigger=None,
-                                        capture_turn_provenance=True,
-                                    )
+                                    for delivery, part in deliveries:
+                                        sent_at = getattr(delivery, "created_at", None)
+                                        self.recent.add(
+                                            scope,
+                                            delivery.id,
+                                            assistant_name,
+                                            part,
+                                            role="assistant",
+                                            unix_time=(
+                                                sent_at.timestamp()
+                                                if sent_at is not None
+                                                else None
+                                            ),
+                                            author_user_id=self.user.id,
+                                            reply_target_user_id=scope.user_id,
+                                            reply_to_message_id=message.id,
+                                            source_implicit_channel_reply=bool(
+                                                (CURRENT_INTERACTION_CONTEXT.get() or {}).get(
+                                                    "implicit_channel_reply"
+                                                )
+                                            ),
+                                            capture_turn_provenance=True,
+                                        )
 
                     # Reacquire the channel lock before committing the completed turn. Later turns
                     # may already be generating from their own arrival-time context snapshots.

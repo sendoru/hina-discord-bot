@@ -104,6 +104,8 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "model_routing_smart_threshold": "채팅 routing score가 이 값 이상일 때 smart tier를 선택합니다.",
     "memory_routing_smart_threshold": "장기 기억 routing score가 이 값 이상일 때 smart tier를 선택합니다.",
     "channel_context_chars": "최근 서버 채널 문맥에서 외부 모델 요청에 사용할 본문 문자 수 상한입니다. 0이면 전달하지 않습니다.",
+    "channel_related_context_max_chars": "현재 화자가 참여한 주변 대화(speaker_related)의 본문 문자 수 상한입니다. 0이면 자동 포함하지 않습니다. 전체 채널 예산과 주변 발화 배분 한도도 적용됩니다.",
+    "channel_related_context_max_messages": "현재 화자가 참여한 주변 대화(speaker_related)의 메시지 수 상한입니다. 0이면 자동 포함하지 않습니다. 전체 18개 슬롯 및 답장·직접 대화 우선순위는 유지됩니다.",
     "recent_context_window_minutes": "최근 서버 채널 문맥 및 본인의 다른 공개 채널 대화를 자동 참고할 시간 범위(분)입니다. 변경하면 기존 채널 버퍼를 비우고 Discord 히스토리를 다시 수집하며, 다른 공개 채널의 최근 대화는 다음 요청부터 새 범위로 읽습니다. 메시지 수·문자 예산 및 privacy/reset 경계는 유지됩니다.",
     "conversation_session_gap_minutes": "본인과 히나의 완료된 과거 대화를 응답에 자동 포함할 때 인접 턴 사이 허용하는 최대 공백(분)입니다. 기본 240분, 양수 15~1440분이면 현재 시각 기준 24시간 절대 상한도 적용됩니다. 0이면 공백 제한과 24시간 상한을 모두 해제하지만 기존 턴 수·문자 예산과 privacy/reset 경계는 유지됩니다. 서버/DM 및 이전 발화 routing에 공통 적용하며, 명시적 답장·검색·장기기억 저장에는 적용하지 않습니다. 실행 중 변경 즉시 다음 요청부터 적용됩니다.",
     "context_input_mode": "모델에 채팅 문맥을 전달하는 형식입니다. legacy는 기존 JSON 참고자료, structured는 현재 상호작용·Reply 체인을 현재 발화에 배치, structured_with_replay는 여기에 Gemini DM의 안전한 완료 턴을 합성 user_input/model_output 이력으로 전달합니다(실험용).",
@@ -333,6 +335,14 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
     ),
     "channel_context_chars": _runtime_spec(
         "channel_context_chars", "CHANNEL_CONTEXT_CHARS", "int", minimum=0, maximum=12000
+    ),
+    "channel_related_context_max_chars": _runtime_spec(
+        "channel_related_context_max_chars", "CHANNEL_RELATED_CONTEXT_MAX_CHARS", "int",
+        minimum=0, maximum=12000,
+    ),
+    "channel_related_context_max_messages": _runtime_spec(
+        "channel_related_context_max_messages", "CHANNEL_RELATED_CONTEXT_MAX_MESSAGES", "int",
+        minimum=0, maximum=18,
     ),
     "recent_context_window_minutes": _runtime_spec(
         "recent_context_window_minutes", "RECENT_CONTEXT_WINDOW_MINUTES", "int", minimum=15, maximum=180

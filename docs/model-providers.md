@@ -87,7 +87,7 @@ ROUTING_CLASSIFIER_MODE=off
 - `context_load`: 실제 외부 모델 요청에 허용되는 memory/history, 개인 recent, same-speaker thread,
   reply/reference chain, 명시적 target history 등 직접 문맥의 문자량입니다. 1000자까지는 0이고,
   이후 제곱근 곡선으로 증가해 4500자에서 `1.0`, 15000자에서 최대 `2.0`에 도달합니다.
-- `ambient_context_load`: `context_kind=channel_ambient`인 주변 채널 잡담의 문자량입니다.
+- `ambient_context_load`: `context_kind=channel_ambient` 또는 `speaker_related`인 주변 채널 대화의 문자량입니다.
   같은 1000~15000자 제곱근 곡선을 쓰되 최대 `0.5`로 제한합니다. 따라서 기본 threshold `2.0`에서는
   unrelated ambient chatter만으로 smart tier를 선택할 수 없습니다.
 - `evidence_load`: 실제 lore/reference 본문량을 500자까지 0으로 두고, 이후 제곱근 곡선으로

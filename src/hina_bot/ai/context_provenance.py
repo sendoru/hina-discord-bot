@@ -41,6 +41,8 @@ def _message_source(row: dict, *, source_type: str, current_user_id: int | str) 
         "author_name",
         "name",
         "reply_target_user_id",
+        "reply_to_message_id",
+        "trigger_kind",
         "provenance_class",
         "reference_strength",
         "source_turn_message_id",

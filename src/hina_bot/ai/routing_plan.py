@@ -96,8 +96,7 @@ def _cross_speaker_bot_interactions(
 
     General channel chatter is deliberately excluded even under the ``full`` egress policy.  A user
     row must have direct-trigger provenance; assistant rows must identify an external reply target.
-    Pairing keeps the classifier from seeing a bare answer when the matching bot-directed question is
-    still present in the context window.
+    Exact reply links group the matching question and answer when both are in the window.
     """
     current = str(current_user_id)
     pending: list[tuple[int, str, dict]] = []
@@ -109,21 +108,27 @@ def _cross_speaker_bot_interactions(
         role = str(row.get("role") or "")
         if role == "user":
             author = str(row.get("author_user_id") or row.get("user_id") or "")
-            if author == current or row.get("direct_trigger") is not True:
+            if (
+                not author or author == current or row.get("direct_trigger") is not True
+                or row.get("trigger_kind") == "implicit"
+            ):
                 continue
             pending.append((position, author, row))
             continue
-        if role != "assistant":
+        if role != "assistant" or row.get("source_implicit_channel_reply"):
             continue
 
         target = str(row.get("reply_target_user_id") or "")
         if not target or target == current:
             continue
         matched = None
-        for pending_index in range(len(pending) - 1, -1, -1):
-            if pending[pending_index][1] == target:
-                matched = pending.pop(pending_index)
-                break
+        reply_to = str(row.get("reply_to_message_id") or "")
+        if reply_to:
+            for pending_index in range(len(pending) - 1, -1, -1):
+                _, author, request = pending[pending_index]
+                if author == target and str(request.get("message_id") or "") == reply_to:
+                    matched = pending.pop(pending_index)
+                    break
         exchange: list[tuple[int, dict]] = []
         if matched is not None:
             exchange.append((matched[0], matched[2]))

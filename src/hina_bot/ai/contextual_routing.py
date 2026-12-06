@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 
 from hina_bot.core.conversation_session import active_session_turns
+from hina_bot.core.memory_context import turn_context_provenance
 
 from .rp_output_policy import FACTUAL_CHALLENGE_QUERY
 
@@ -109,7 +110,9 @@ def find_anchor(
 
     speaker = str(scope.user_id)
     for row in reversed(rows):
-        if row.get("role") != "user" or row.get("context_kind") == "target_user_history":
+        if row.get("role") != "user" or row.get("context_kind") in {
+            "target_user_history", "speaker_related", "channel_ambient", "prior_reply_source",
+        }:
             continue
         author = row.get("author_user_id") or row.get("user_id")
         if str(author or "") == speaker:
@@ -123,12 +126,13 @@ def find_anchor(
         turns = active_session_turns(
             store.history(scope), gap_minutes=session_gap_minutes
         )
-        if turns:
-            value = str(turns[-1]["content"]).strip()
-            if value:
-                return RoutingAnchor(
-                    value[:800], "conversation_history", "user", speaker
-                )
+        for turn in reversed(turns):
+            if not turn_context_provenance(turn).get("source_implicit_channel_reply"):
+                value = str(turn["content"]).strip()
+                if value:
+                    return RoutingAnchor(
+                        value[:800], "conversation_history", "user", speaker
+                    )
     return RoutingAnchor()
 
 
@@ -143,7 +147,9 @@ def find_prior_user_request(
     """Return the caller's latest request independently from an explicit topic anchor."""
     speaker = str(scope.user_id)
     for row in reversed(rows):
-        if row.get("role") != "user" or row.get("context_kind") == "target_user_history":
+        if row.get("role") != "user" or row.get("context_kind") in {
+            "target_user_history", "speaker_related", "channel_ambient", "prior_reply_source",
+        }:
             continue
         author = row.get("author_user_id") or row.get("user_id")
         if str(author or "") != speaker:
@@ -156,8 +162,9 @@ def find_prior_user_request(
         turns = active_session_turns(
             store.history(scope), gap_minutes=session_gap_minutes
         )
-        if turns:
-            return str(turns[-1]["content"]).strip()[:800]
+        for turn in reversed(turns):
+            if not turn_context_provenance(turn).get("source_implicit_channel_reply"):
+                return str(turn["content"]).strip()[:800]
     return ""
 
 

@@ -35,6 +35,10 @@ def apply_runtime_setting_side_effects(client, key: str) -> None:
         client.recent.clear_all()
     elif key == "channel_context_chars":
         client.recent.budget = client.settings.channel_context_chars
+    elif key == "channel_related_context_max_chars":
+        client.recent.related_max_chars = client.settings.channel_related_context_max_chars
+    elif key == "channel_related_context_max_messages":
+        client.recent.related_max_messages = client.settings.channel_related_context_max_messages
     elif key in {"external_context_policy", "always_reply_channel_ids"}:
         # Direct-trigger provenance changes when either the privacy policy or implicit guild
         # trigger set changes. Do not let rows classified under the old policy survive.

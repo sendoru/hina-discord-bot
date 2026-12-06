@@ -2,7 +2,18 @@
 
 The `CONTEXT_INPUT_MODE` runtime setting controls only provider-facing conversation
 serialization. History collection, #482 TTL, #504 session filtering, reply provenance,
-privacy egress, memory selection and reset boundaries are unchanged.
+privacy egress, memory selection and reset boundaries apply before serialization.
+
+Channel messages keep their original order in one stream with per-message author, reply and
+context-kind metadata. The explicit reply chain is ordered by its links. Stored recent exchanges
+from this channel, stored DM history and other authorized public-channel history appear under a
+separate history label. Text and PDF transport use the same reference sections, including fallback.
+
+For recent server history, a selected live request replaces its persisted copy by message ID.
+A stored reply is covered only when all its recorded Discord deliveries appear in full. If a reply
+chain or the context budget admits only some parts, the stored reply can supply the missing text.
+It identifies any selected parts that overlap. Older rows without delivery IDs can retain overlap
+because their delivery identities are unknown.
 
 | Mode | Provider input | Status |
 | --- | --- | --- |

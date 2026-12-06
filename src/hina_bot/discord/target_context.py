@@ -120,12 +120,15 @@ async def collect(
                     or len(found[uid]) >= limits["messages"]
                     or sizes[uid] >= limits["chars"]):
                 continue
-            text_value = text_value[:limits["chars"] - sizes[uid]]
+            remaining = limits["chars"] - sizes[uid]
+            truncated = len(text_value) > remaining
+            text_value = text_value[:remaining]
             sizes[uid] += len(text_value)
             found[uid].append({
                 "message_id": str(getattr(old, "id", "")),
                 "at": old.created_at.isoformat() if getattr(old, "created_at", None) else "",
                 "content": text_value,
+                **({"truncated": True} if truncated else {}),
                 "direct_trigger": direct_trigger,
                 **({"has_visual": True} if has_visual else {}),
             })
