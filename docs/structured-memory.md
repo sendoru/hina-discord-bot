@@ -454,7 +454,16 @@ Sixteen new eligible turns trigger extraction after delivery. The stale sweep al
 processes two or more turns when the oldest is at least eight hours old. Public
 and private capture are processed separately. A proposal must quote original
 turn text and pass source, author and consent checks again before storage.
-An empty extraction is normal.
+Extraction looks for lasting community value in shared events, schedules, customs
+and Hina's concrete community commitments. General Q&A, character claims and
+personal forms of address are skipped. An empty extraction is normal.
+
+Corroboration counts distinct authors of user-role evidence, including across
+confirmations. A Hina reply can support an event or commitment with no member
+subjects and can establish observed trust when the representative quote comes
+from its cited span. New low-importance one-off items from a single user are
+skipped. Important single-source items, confirmations of existing items and
+correction or conflict review can still proceed.
 
 `SERVER_MEMORY_READ=off` disables server selection, member profiles and server
 recall. Extraction, withdrawal, personal memory and administrator notes continue.
@@ -470,7 +479,7 @@ including those citing a delivered reply. The bot must receive the deletion even
 Guild managers can use `/server-memory show` and `remove`. The operator dashboard
 links to server memory from Structured Memory and supports retraction and deletion.
 
-The existing live evaluation CLI accepts `--target server` to run the six
+The live evaluation CLI accepts `--target server` to run the
 guild extraction fixtures through the production parser and an isolated
 in-memory database. It requires the selected provider's credentials:
 `hina-memory-extraction-eval --target server --provider gemini --model MODEL`.
