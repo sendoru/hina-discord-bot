@@ -455,7 +455,6 @@ class Settings:
     conversation_session_gap_minutes: int = 240
     gemini_pdf_scope: str = "all"
     gemini_pdf_transport: str = "text"
-    gemini_dm_history_replay: bool = False
     special_dm_user_id: int | None = None
     bot_admin_ids: frozenset[int] = frozenset()
     lore_path: str = ""
@@ -748,9 +747,6 @@ class Settings:
         # The environment migration boundary has already parsed these values.
         pdf_scope = migrated_env.get("GEMINI_PDF_SCOPE", "all")
         pdf_mode = migrated_env.get("GEMINI_PDF_TRANSPORT", "text")
-        gemini_dm_history_replay = os.getenv("GEMINI_DM_HISTORY_REPLAY", "off").strip().lower()
-        if gemini_dm_history_replay not in {"on", "off"}:
-            raise ValueError("GEMINI_DM_HISTORY_REPLAY must be on or off")
         personal_memory_cross_scope = os.getenv("PERSONAL_MEMORY_CROSS_SCOPE", "on").strip().lower()
         if personal_memory_cross_scope not in {"on", "off"}:
             raise ValueError("PERSONAL_MEMORY_CROSS_SCOPE must be on or off")
@@ -871,7 +867,6 @@ class Settings:
             channel_related_context_max_messages=int(os.getenv("CHANNEL_RELATED_CONTEXT_MAX_MESSAGES", "4")),
             recent_context_window_minutes=int(os.getenv("RECENT_CONTEXT_WINDOW_MINUTES", "60")),
             conversation_session_gap_minutes=int(os.getenv("CONVERSATION_SESSION_GAP_MINUTES", "240")),
-            gemini_dm_history_replay=gemini_dm_history_replay == "on",
             gemini_pdf_transport=pdf_mode,
             gemini_pdf_scope=pdf_scope,
             history_turns=int(os.getenv("HISTORY_TURNS", "12")),

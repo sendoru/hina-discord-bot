@@ -107,7 +107,6 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "channel_related_context_max_messages": "현재 화자가 참여한 주변 대화(speaker_related)의 메시지 수 상한입니다. 0이면 자동 포함하지 않습니다. 전체 18개 슬롯 및 답장·직접 대화 우선순위는 유지됩니다.",
     "recent_context_window_minutes": "최근 서버 채널 문맥 및 본인의 다른 공개 채널 대화를 자동 참고할 시간 범위(분)입니다. 변경하면 기존 채널 버퍼를 비우고 Discord 히스토리를 다시 수집하며, 다른 공개 채널의 최근 대화는 다음 요청부터 새 범위로 읽습니다. 메시지 수·문자 예산 및 privacy/reset 경계는 유지됩니다.",
     "conversation_session_gap_minutes": "본인과 히나의 완료된 과거 대화를 응답에 자동 포함할 때 인접 턴 사이 허용하는 최대 공백(분)입니다. 기본 240분, 양수 15~1440분이면 현재 시각 기준 24시간 절대 상한도 적용됩니다. 0이면 공백 제한과 24시간 상한을 모두 해제하지만 기존 턴 수·문자 예산과 privacy/reset 경계는 유지됩니다. 서버/DM 및 이전 발화 routing에 공통 적용하며, 명시적 답장·검색·장기기억 저장에는 적용하지 않습니다. 실행 중 변경 즉시 다음 요청부터 적용됩니다.",
-    "gemini_dm_history_replay": "Gemini DM에서 안전한 완료 턴을 합성 user_input/model_output 이력으로 전달하는 실험용 옵션입니다. 현재 발화와 화자 정보의 결합은 항상 적용되며 다른 공급자와 서버에서는 이 옵션이 동작하지 않습니다.",
     "history_max_chars": "DM 및 서버에서 본인과 히나의 최근 직접 대화를 외부 모델에 전달할 때 적용하는 본문 문자 수 상한입니다. 사용자 발화와 히나 답변을 합산하며, 기존 HISTORY_TURNS 및 세션 경계도 적용됩니다.",
     "cooldown": "같은 사용자의 연속 호출을 제한하는 cooldown 시간(초)입니다.",
     "summary_every": "기존 text summary를 갱신하기 전에 필요한 새 대화 턴 수입니다. HISTORY_TURNS 이하여야 합니다.",
@@ -348,9 +347,6 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
     ),
     "conversation_session_gap_minutes": _runtime_spec(
         "conversation_session_gap_minutes", "CONVERSATION_SESSION_GAP_MINUTES", "int", minimum=0, maximum=1440
-    ),
-    "gemini_dm_history_replay": _runtime_spec(
-        "gemini_dm_history_replay", "GEMINI_DM_HISTORY_REPLAY", "bool",
     ),
     "history_max_chars": _runtime_spec(
         "history_max_chars", "HISTORY_MAX_CHARS", "int", minimum=0, maximum=120000

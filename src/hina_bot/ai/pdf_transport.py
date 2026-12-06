@@ -727,7 +727,7 @@ async def consolidate_references(parts, *, native_only=False, encoder=None, dead
 async def prepare_answer_references(messages, *, native_only=False, instruction_parts=(), encoder=None):
     """Prepare one request-local PDF before code-tool registration.
 
-    Preserve replay role steps and their native direct-reply position. References
+    Preserve message order and native current-turn parts. PDF-eligible references
     are collected in input order; the shared document is emitted at the first
     selected reference part. Explicit instruction markers are invisible on fallback.
     """
@@ -744,7 +744,6 @@ async def prepare_answer_references(messages, *, native_only=False, instruction_
                       and message.get("role") == "user" and isinstance(message.get("content"), list)), None)
         if first is not None:
             first["content"] = [*instruction_parts, *first["content"]]
-    replay = any(isinstance(message, dict) and message.get("role") == "assistant" for message in projected)
     slots = []
     for message in projected:
         if not isinstance(message, dict) or message.get("role") != "user":
@@ -755,12 +754,7 @@ async def prepare_answer_references(messages, *, native_only=False, instruction_
         for index, part in enumerate(content):
             if not isinstance(part, PDFReferenceText) or isinstance(part, PreparedPDFReference):
                 continue
-            if replay and reference_label(part) == "직접 답장 문맥":
-                obs = original_observation(part, "native_replay_position")
-                obs["eligible"] = False
-                content[index] = PreparedPDFReference(part, None, obs)
-            else:
-                slots.append((content, index, part))
+            slots.append((content, index, part))
     prepared = await consolidate_references(
         [part for _, _, part in slots], native_only=native_only, encoder=encoder,
     )

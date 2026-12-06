@@ -671,9 +671,6 @@ class RequestAssembler(BaseLLM):
         messages = build_context_input(
             context,
             visible_content,
-            replay_dm_history=self.settings.gemini_dm_history_replay,
-            provider=self.settings.provider,
-            is_dm=scope.guild_id is None,
             current_media=tuple(
                 kind for kind, entries in (
                     ("image", CURRENT_VISUAL_INPUTS.get()),
