@@ -136,7 +136,7 @@ async def test_bot_interactions_only_filters_provider_payload_even_if_broad_cont
             channel_context=channel_context,
         )
         payload = calls[-1]
-        reference = read_reference_context(payload["input"][0]["content"])
+        reference = read_reference_context([*payload["input"][0]["content"], *payload["input"][-1]["content"]])
 
         serialized = json.dumps(reference, ensure_ascii=False)
         assert "MY-DIRECT" in serialized
@@ -166,7 +166,7 @@ async def test_bot_interactions_only_filters_provider_payload_even_if_broad_cont
             "OTHER-PUBLIC-MEMORY",
         ):
             assert blocked not in serialized
-        assert payload["input"][-1]["content"] == "히나야 지금 뭐해?"
+        assert payload["input"][-1]["content"][-1]["text"] == "히나야 지금 뭐해?"
 
         provenance = CURRENT_CONTEXT_PROVENANCE.get()
         assert provenance is not None

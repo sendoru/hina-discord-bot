@@ -19,11 +19,11 @@ from hina_bot.ai.pdf_transport import (
 )
 from hina_bot.ai.vision import VisualInput, _augment_input, _with_hina_visual_reference
 
-MODES = ["legacy", "structured", "structured_with_replay"]
+REPLAY_OPTIONS = [False, True]
 SCENARIOS = ["call", "reply_text", "reply_embed", "attachment", "reply_gif", "normal"]
 
 
-def make_input(mode, provider, scenario):
+def make_input(replay, provider, scenario):
     reply = scenario in {"reply_text", "reply_embed", "reply_gif"}
     current = scenario == "attachment"
     context = {
@@ -39,7 +39,7 @@ def make_input(mode, provider, scenario):
     }
     content = "actual user text" if scenario == "normal" else ""
     messages = build_context_input(
-        context, content, mode=mode, provider=provider, current_media=("image",) if current else (),
+        context, content, replay_dm_history=replay, provider=provider, current_media=("image",) if current else (),
     )
     visual = None
     if current:
@@ -92,11 +92,11 @@ def native_texts(messages):
     ]
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("replay", REPLAY_OPTIONS)
 @pytest.mark.parametrize("provider", ["gemini", "openai", "openrouter"])
 @pytest.mark.parametrize("scenario", SCENARIOS)
-def test_common_input_preserves_textless_turn_and_media_sources(mode, provider, scenario):
-    messages, visual = make_input(mode, provider, scenario)
+def test_common_input_preserves_textless_turn_and_media_sources(replay, provider, scenario):
+    messages, visual = make_input(replay, provider, scenario)
     messages = add_media(messages, visual)
     texts = native_texts(messages)
     assert_turn(texts, scenario)
@@ -110,11 +110,11 @@ def test_common_input_preserves_textless_turn_and_media_sources(mode, provider, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("replay", REPLAY_OPTIONS)
 @pytest.mark.parametrize("api", ["interactions", "generate_content"])
 @pytest.mark.parametrize("transport", ["text", "pdf", "fallback"])
-async def test_gemini_textless_embed_wire(monkeypatch, mode, api, transport):
-    messages, visual = make_input(mode, "gemini", "reply_embed")
+async def test_gemini_textless_embed_wire(monkeypatch, replay, api, transport):
+    messages, visual = make_input(replay, "gemini", "reply_embed")
     async def encode(source):
         obs = text_reference_observation(source, "")
         if transport == "fallback":
@@ -155,9 +155,9 @@ async def test_gemini_textless_embed_wire(monkeypatch, mode, api, transport):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["openai", "openrouter"])
-@pytest.mark.parametrize("mode", MODES)
-async def test_responses_wire_preserves_textless_embed(provider, mode):
-    messages, visual = make_input(mode, provider, "reply_embed")
+@pytest.mark.parametrize("replay", REPLAY_OPTIONS)
+async def test_responses_wire_preserves_textless_embed(provider, replay):
+    messages, visual = make_input(replay, provider, "reply_embed")
     messages = add_media(messages, visual)
     bodies = []
     def capture(request):

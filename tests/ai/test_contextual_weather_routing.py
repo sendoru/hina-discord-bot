@@ -49,7 +49,7 @@ async def test_weather_followup_uses_prior_location_but_keeps_visible_message():
         assert payload["tool_choice"] == "auto"
         assert any(tool.get("type") == "web_search" for tool in payload["tools"])
         assert any(tool.get("type") == "code_interpreter" for tool in payload["tools"])
-        assert payload["input"][-1]["content"] == "그럼 모레는?"
+        assert payload["input"][-1]["content"][-1]["text"] == "그럼 모레는?"
     finally:
         await llm.close()
         store.close()

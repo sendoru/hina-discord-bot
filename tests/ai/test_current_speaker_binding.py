@@ -86,12 +86,12 @@ async def test_current_speaker_is_explicitly_bound_to_visible_user_turn():
         )
 
         payload = calls[-1]
-        reference = read_reference_context(payload["input"][0]["content"])
+        reference = read_reference_context([*payload["input"][0]["content"], *payload["input"][-1]["content"]])
 
         assert reference["current_speaker"] == {
             "user_id": "222",
             "name": "titn",
-            "relation": "author_of_following_user_message",
+            "relation": "author_of_current_user_message",
         }
         other, other_reply, current, current_reply = reference["channel_recent_messages"]
         assert [row["relation_to_current_speaker"] for row in reference["channel_recent_messages"]] == [
@@ -112,7 +112,10 @@ async def test_current_speaker_is_explicitly_bound_to_visible_user_turn():
         assert DIALOGUE_CONTEXT_POLICY.strip() in payload["instructions"]
         assert "is_current_speaker" in DIALOGUE_CONTEXT_POLICY
         assert "reply_target_is_current_speaker" in DIALOGUE_CONTEXT_POLICY
-        assert payload["input"][1] == {"role": "user", "content": "안녕"}
+        assert payload["input"][-1]["role"] == "user"
+        assert payload["input"][-1]["content"][-1]["text"] == "안녕"
+        assert "current_speaker" not in read_reference_context(payload["input"][0]["content"])
+        assert read_reference_context(payload["input"][-1]["content"])["current_speaker"] == reference["current_speaker"]
         assert "speaker_name" not in reference
         assert "speaker_id" not in reference
     finally:
@@ -161,7 +164,7 @@ async def test_active_reply_chain_is_structured_separately_from_ambient_context(
             channel_context=[ambient, *chain],
         )
         payload = calls[-1]
-        reference = read_reference_context(payload["input"][0]["content"])
+        reference = read_reference_context([*payload["input"][0]["content"], *payload["input"][-1]["content"]])
 
         assert [row["message_id"] for row in reference["active_reply_chain"]] == [
             "1", "2", "3"
@@ -215,7 +218,7 @@ async def test_other_users_taunt_cannot_become_current_speakers_personal_continu
         )
 
         payload = calls[-1]
-        reference = read_reference_context(payload["input"][0]["content"])
+        reference = read_reference_context([*payload["input"][0]["content"], *payload["input"][-1]["content"]])
         taunt, reply = reference["channel_recent_messages"]
 
         assert taunt["is_current_speaker"] is False
@@ -291,7 +294,7 @@ async def test_current_interaction_metadata_reaches_existing_answer_request(
             "<@200>야, <@99> 좀 쓰다듬어줘",
         )
         payload = calls[-1]
-        reference = read_reference_context(payload["input"][0]["content"])
+        reference = read_reference_context([*payload["input"][0]["content"], *payload["input"][-1]["content"]])
 
         assert reference["current_interaction"] == interaction
         assert DIALOGUE_CONTEXT_POLICY.strip() in payload["instructions"]
@@ -299,7 +302,7 @@ async def test_current_interaction_metadata_reaches_existing_answer_request(
         assert "mentions[].user_id" in DIALOGUE_CONTEXT_POLICY
         assert "reply_target" in DIALOGUE_CONTEXT_POLICY
         assert "trigger_kind" in DIALOGUE_CONTEXT_POLICY
-        assert payload["input"][1]["content"] == "<@200>야, <@99> 좀 쓰다듬어줘"
+        assert payload["input"][-1]["content"][-1]["text"] == "<@200>야, <@99> 좀 쓰다듬어줘"
     finally:
         CURRENT_INTERACTION_CONTEXT.reset(token)
         await llm.close()
@@ -348,7 +351,7 @@ async def test_verified_current_user_mention_can_be_reused_when_explicitly_reque
     try:
         await llm.answer(store, scope, "사용자", "<@200> 불러줘")
         payload = calls[-1]
-        reference = read_reference_context(payload["input"][0]["content"])
+        reference = read_reference_context([*payload["input"][0]["content"], *payload["input"][-1]["content"]])
 
         assert reference["current_interaction"]["mentions"][0]["user_id"] == "200"
         assert DIALOGUE_CONTEXT_POLICY.strip() in payload["instructions"]
@@ -398,7 +401,7 @@ async def test_plain_explicit_reply_is_always_split_into_active_reply_chain():
             channel_context=channel_context,
         )
         payload = calls[-1]
-        reference = read_reference_context(payload["input"][0]["content"])
+        reference = read_reference_context([*payload["input"][0]["content"], *payload["input"][-1]["content"]])
 
         assert [row["message_id"] for row in reference["active_reply_chain"]] == ["10"]
         assert [row["message_id"] for row in reference["channel_recent_messages"]] == ["11"]
@@ -447,8 +450,8 @@ async def test_answer_model_sees_emoji_aliases_but_source_rows_keep_raw_ids():
         payload = calls[-1]
         provider_input = json.dumps(payload["input"], ensure_ascii=False)
         assert "1495269226938630315" not in provider_input
-        assert payload["input"][1]["content"] == "히나야 이거 :18:"
-        reference = read_reference_context(payload["input"][0]["content"])
+        assert payload["input"][-1]["content"][-1]["text"] == "히나야 이거 :18:"
+        reference = read_reference_context([*payload["input"][0]["content"], *payload["input"][-1]["content"]])
         assert reference["active_reply_chain"][0]["content"] == "도장 어때 :18:"
         assert reference["channel_recent_messages"][0]["content"] == "다른 메시지 :18:"
         assert reference["active_reply_chain"][0]["message_id"] == "101"

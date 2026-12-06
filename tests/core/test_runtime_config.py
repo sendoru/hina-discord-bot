@@ -1469,3 +1469,23 @@ def test_related_context_caps_runtime_overrides(monkeypatch, tmp_path):
                 with pytest.raises(ValueError):
                     runtime.set_text(name, invalid)
             assert runtime.reset(name) == default
+
+
+def test_retired_context_mode_cannot_override_current_turn_binding(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "token")
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.setenv("CONTEXT_INPUT_MODE", "legacy")
+    monkeypatch.delenv("GEMINI_DM_HISTORY_REPLAY", raising=False)
+    base = Settings.load()
+    assert base.gemini_dm_history_replay is False
+    with closing(Store.create(":memory:")) as store:
+        store.settings.set_runtime_value("context_input_mode", '"legacy"')
+        runtime = RuntimeSettings(base, store)
+        assert runtime.gemini_dm_history_replay is False
+        assert "context_input_mode" not in RUNTIME_SETTING_SPECS
+        assert runtime.set_text("GEMINI_DM_HISTORY_REPLAY", "on") is True
+        store.settings.migrate_memory_read_mode()
+        assert "context_input_mode" not in store.settings.runtime_values()
+        assert runtime.gemini_dm_history_replay is True
+        assert runtime.reset("GEMINI_DM_HISTORY_REPLAY") is False
