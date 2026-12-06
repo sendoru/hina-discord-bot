@@ -1120,6 +1120,11 @@ class HinaClient(discord.Client):
                                             author_user_id=self.user.id,
                                             reply_target_user_id=scope.user_id,
                                             reply_to_message_id=message.id,
+                                            source_implicit_channel_reply=bool(
+                                                (CURRENT_INTERACTION_CONTEXT.get() or {}).get(
+                                                    "implicit_channel_reply"
+                                                )
+                                            ),
                                             capture_turn_provenance=True,
                                         )
 

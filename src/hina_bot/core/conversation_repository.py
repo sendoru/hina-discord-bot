@@ -215,7 +215,7 @@ class ConversationRepository:
             ):
                 ambiguous.add(delivery)
                 continue
-            link = (origin, author)
+            link = (origin, author, bool(provenance.get("source_implicit_channel_reply")))
             if result.setdefault(delivery, link) != link:
                 ambiguous.add(delivery)
         return {delivery: link for delivery, link in result.items() if delivery not in ambiguous}

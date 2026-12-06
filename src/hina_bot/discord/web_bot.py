@@ -102,6 +102,8 @@ class HinaClient(BaseHinaClient):
         super().__init__(settings, store=store, llm=llm)
         self.recent = TargetAwareRecentMessages(
             budget=settings.channel_context_chars,
+            related_max_chars=settings.channel_related_context_max_chars,
+            related_max_messages=settings.channel_related_context_max_messages,
             ttl=settings.recent_context_window_minutes * 60,
             store=self.store,
             external_context_policy=settings.external_context_policy,
@@ -262,6 +264,7 @@ class HinaClient(BaseHinaClient):
                         triggered=historical_text is not None,
                     ),
                     **reply_metadata,
+                    source_implicit_channel_reply=bool(link and link[2]),
                     has_visual=has_visual,
                     has_audio=has_audio,
                     capture_turn_provenance=False,

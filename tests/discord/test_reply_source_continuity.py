@@ -790,10 +790,14 @@ async def test_always_reply_distinguishes_implicit_delivery_from_replies_to_peop
         assert rows[12]["direct_trigger"] is True
         assert rows[12]["context_kind"] == "speaker_related"
         assert rows[12]["reply_target_user_id"] == "200"
+        assert rows[22]["context_kind"] == "speaker_related"
+        assert rows[22]["source_implicit_channel_reply"] is True
         assert rows[13]["context_kind"] == "speaker_related"
         assert rows[13]["reply_target_user_id"] == "100"
         assert rows[21]["context_kind"] == "channel_ambient"
         assert rows[21]["reply_target_user_id"] == "200"
+        assert rows[23]["context_kind"] == "channel_ambient"
+        assert rows[23]["source_implicit_channel_reply"] is True
     finally:
         await bot.close()
 

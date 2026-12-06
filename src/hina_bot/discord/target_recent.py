@@ -12,7 +12,6 @@ CURRENT_DIRECT_TRIGGER = ContextVar("current_direct_trigger", default=False)
 CURRENT_CHANNEL_CONTEXT = ContextVar("current_channel_context", default=None)
 
 _MAX_REFERENCE_SOURCES = 2
-_RELATED_CONTEXT_MAX_CHARS = 900
 _AMBIENT_CONTEXT_MAX_CHARS = 2000
 
 
@@ -48,8 +47,13 @@ def _reference_sources(provenance: dict, current_user_id: int | str) -> list[dic
 
 
 class TargetAwareRecentMessages(RecentMessages):
-    def __init__(self, *args, store=None, external_context_policy="full", **kwargs):
+    def __init__(
+        self, *args, store=None, external_context_policy="full",
+        related_max_chars=900, related_max_messages=4, **kwargs,
+    ):
         super().__init__(*args, **kwargs)
+        self.related_max_chars = related_max_chars
+        self.related_max_messages = related_max_messages
         self.store = store
         self.external_context_policy = external_context_policy
 
@@ -67,6 +71,7 @@ class TargetAwareRecentMessages(RecentMessages):
         direct_trigger=None,
         trigger_kind=None,
         reply_to_message_id=None,
+        source_implicit_channel_reply=False,
         has_visual=False,
         has_audio=False,
         capture_turn_provenance=False,
@@ -94,6 +99,7 @@ class TargetAwareRecentMessages(RecentMessages):
             direct_trigger=direct,
             trigger_kind=trigger_kind,
             reply_to_message_id=reply_to_message_id,
+            source_implicit_channel_reply=source_implicit_channel_reply,
             has_visual=has_visual,
             has_audio=has_audio,
             capture_turn_provenance=capture_turn_provenance,
@@ -190,6 +196,22 @@ class TargetAwareRecentMessages(RecentMessages):
     @staticmethod
     def _classify_channel_rows(rows, active_chain, current_user_id, bot_user_id):
         by_id = {str(row["message_id"]): row for row in (*rows, *active_chain) if row.get("message_id")}
+
+        def implicit_side_reply(row):
+            if row.get("source_implicit_channel_reply"):
+                return True
+            origin = by_id.get(str(row.get("reply_to_message_id") or ""))
+            if not origin or origin.get("trigger_kind") == "explicit":
+                return False
+            origin_reply = origin.get("reply_to_message_id")
+            if not origin_reply:
+                return False
+            target = by_id.get(str(origin_reply))
+            return not (
+                (bot_user_id is not None and str(origin.get("reply_target_user_id") or "") == str(bot_user_id))
+                or (target and target.get("role") == "assistant")
+            )
+
         answered = {
             str(row["reply_to_message_id"]) for row in by_id.values()
             if row.get("role") == "assistant"
@@ -209,8 +231,11 @@ class TargetAwareRecentMessages(RecentMessages):
                 or (bool(target_row) and target_row.get("role") == "assistant")
             )
 
+            side_response = role == "assistant" and implicit_side_reply(row)
+            if side_response:
+                row["source_implicit_channel_reply"] = True
             strength = None
-            if role == "assistant" and target == current_user_id:
+            if role == "assistant" and target == current_user_id and not side_response:
                 strength = "delivered_reply"
             elif own:
                 if reply_to_hina:
@@ -225,7 +250,7 @@ class TargetAwareRecentMessages(RecentMessages):
             if strength:
                 row.update(context_kind="speaker_thread", reference_strength=strength)
                 row.setdefault("provenance_class", "conversation")
-            elif own or (role in {"user", "bot"} and target == current_user_id):
+            elif own or (role in {"user", "bot", "assistant"} and target == current_user_id):
                 row["context_kind"] = "speaker_related"
                 row.setdefault("provenance_class", "ambient")
             else:
@@ -250,6 +275,7 @@ class TargetAwareRecentMessages(RecentMessages):
             turn = next((
                 row for row in reversed(base)
                 if row.get("role") == "assistant"
+                and row.get("context_kind") == "speaker_thread"
                 and str(row.get("reply_target_user_id")) == current_user_id
             ), None)
             if turn is not None:
@@ -308,6 +334,8 @@ class TargetAwareRecentMessages(RecentMessages):
                     ),
                     "name": str(target.get("name", ""))[:100],
                     "content": str(sampled.get("content", ""))[:2400],
+                    **({"truncated": True} if sampled.get("truncated")
+                       or len(str(sampled.get("content", ""))) > 2400 else {}),
                     "role": "user",
                     "context_kind": "target_user_history",
                     "provenance_class": "reference_material",
@@ -381,9 +409,10 @@ class TargetAwareRecentMessages(RecentMessages):
         channel_budget -= thread_used
         channel_slots -= len(thread_selected)
 
-        related_budget = min(_RELATED_CONTEXT_MAX_CHARS, channel_budget // 3)
+        related_budget = min(self.related_max_chars, channel_budget // 3)
         related_selected, related_unused = self._take_recent(
-            speaker_related, related_budget, min(4, max(0, channel_slots - bool(ambient))),
+            speaker_related, related_budget,
+            min(self.related_max_messages, max(0, channel_slots - bool(ambient))),
         )
         channel_budget -= related_budget - related_unused
         channel_slots -= len(related_selected)

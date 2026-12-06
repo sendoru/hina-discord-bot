@@ -24,10 +24,17 @@ and text for each delivered part. Each part links back to the request and the re
 An explicit reply chain keeps its causal order and strongest budget reservation. Within the regular
 channel stream, `speaker_thread` gets priority for the current author's explicit call, Discord reply
 to Hina, or request with a confirmed delivery and no Discord reply. A Hina response with a confirmed current
-recipient also qualifies. A current author's reply to another participant stays `speaker_related`
-when auto-reply responds to it. `speaker_related` also covers a participant replying to the current
+recipient also qualifies unless it is an implicit response to a reply addressed elsewhere. Such a
+request and its automatic Hina response both stay `speaker_related`; retained provenance preserves
+this distinction after restart. `speaker_related` also covers a participant replying to the current
 author. Ambient chat keeps a smaller reservation so that other participants can carry a topic
 forward. The selected channel messages are restored to Discord order before serialization.
+
+`CHANNEL_RELATED_CONTEXT_MAX_CHARS` (default 900, range 0–12000) and
+`CHANNEL_RELATED_CONTEXT_MAX_MESSAGES` (default 4, range 0–18) are runtime caps for
+`speaker_related`. Either zero disables automatic selection of that slice, not explicit reply
+chains. The existing one-third remaining character allocation and shared 18-message/channel
+budget still apply; increasing a cap does not reserve additional space.
 
 ## Restart and missing evidence
 

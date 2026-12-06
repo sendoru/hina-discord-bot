@@ -345,6 +345,7 @@ class RequestAssembler(BaseLLM):
             str(row["message_id"]) for row in channel_context
             if row.get("message_id") and row.get("role") == "user"
             and str(row.get("author_user_id") or row.get("user_id") or "") == current_user
+            and not row.get("truncated")
         }
         deliveries = {
             str(row["message_id"]): row for row in channel_context

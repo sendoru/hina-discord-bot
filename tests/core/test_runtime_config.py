@@ -129,6 +129,8 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
     assert settings.output_repair_model == "auto"
     assert settings.output_repair_timeout_seconds == pytest.approx(3.0)
     assert settings.channel_context_chars == 6000
+    assert settings.channel_related_context_max_chars == 900
+    assert settings.channel_related_context_max_messages == 4
     assert settings.recent_context_window_minutes == 60
     assert settings.conversation_session_gap_minutes == 240
     assert settings.history_max_chars == 12000

@@ -450,6 +450,8 @@ class Settings:
     usage_log_path: str = "data/logs/usage.jsonl"
     event_log_path: str = "data/logs/events.jsonl"
     channel_context_chars: int = 6000
+    channel_related_context_max_chars: int = 900
+    channel_related_context_max_messages: int = 4
     recent_context_window_minutes: int = 60
     conversation_session_gap_minutes: int = 240
     gemini_pdf_scope: str = "all"
@@ -870,6 +872,8 @@ class Settings:
                 os.getenv("STRUCTURED_MEMORY_SWEEP_INTERVAL_SECONDS", str(60 * 60))
             ),
             channel_context_chars=int(os.getenv("CHANNEL_CONTEXT_CHARS", "6000")),
+            channel_related_context_max_chars=int(os.getenv("CHANNEL_RELATED_CONTEXT_MAX_CHARS", "900")),
+            channel_related_context_max_messages=int(os.getenv("CHANNEL_RELATED_CONTEXT_MAX_MESSAGES", "4")),
             recent_context_window_minutes=int(os.getenv("RECENT_CONTEXT_WINDOW_MINUTES", "60")),
             conversation_session_gap_minutes=int(os.getenv("CONVERSATION_SESSION_GAP_MINUTES", "240")),
             context_input_mode=context_input_mode,
@@ -929,6 +933,8 @@ class Settings:
                 and 0.1 <= s.memory_routing_smart_threshold <= 10.0
                 and 0 <= s.history_max_chars <= 120000
                 and 0 <= s.channel_context_chars <= 12000
+                and 0 <= s.channel_related_context_max_chars <= 12000
+                and 0 <= s.channel_related_context_max_messages <= 18
                 and 15 <= s.recent_context_window_minutes <= 180
                 and (s.conversation_session_gap_minutes == 0
                      or 15 <= s.conversation_session_gap_minutes <= 1440)

@@ -115,7 +115,7 @@ def _cross_speaker_bot_interactions(
                 continue
             pending.append((position, author, row))
             continue
-        if role != "assistant":
+        if role != "assistant" or row.get("source_implicit_channel_reply"):
             continue
 
         target = str(row.get("reply_target_user_id") or "")

@@ -138,5 +138,10 @@ def test_dedup_uses_confirmed_delivery_ids_and_preserves_partial_or_legacy_turns
             store, scope, [request, first, {**second, "truncated": True}], 12000,
         )
         assert reply["hina"] == "part one + part two"
+        [question] = LLM._server_recent_conversation(
+            store, scope, [{**request, "content": "old", "truncated": True}, first, second], 12000,
+        )
+        assert question["user"] == "old request"
+        assert "hina" not in question
     finally:
         store.close()
