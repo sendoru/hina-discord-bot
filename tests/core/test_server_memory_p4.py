@@ -279,6 +279,44 @@ def test_low_importance_single_user_one_off_is_not_automatically_saved(store, ti
     assert store.db.execute("SELECT COUNT(*) FROM server_memory_sources").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("time_scope", ["past", "episodic"])
+@pytest.mark.parametrize(("question", "reply"), [
+    ("백준 문제 풀이 알려줘", "비트셋 DP C++17 코드로 풀 수 있어."),
+    ("방금 코드 확실해?", "문제 원문을 확인하지 않아 정답은 보장 못 해."),
+])
+def test_low_importance_completed_hina_event_is_not_automatically_saved(
+    store, time_scope, question, reply,
+):
+    source(store, content=question, reply=reply)
+    with pytest.raises(ValueError, match="Low-importance completed Hina event"):
+        store.add_server_memory(
+            1, content=reply, evidence=reply,
+            sources=[ServerSourceRef("1001", "hina", reply)],
+            time_scope=time_scope, importance=1,
+        )
+    assert not visible(store)
+    assert store.db.execute("SELECT COUNT(*) FROM server_memory_sources").fetchone()[0] == 0
+
+
+def test_meaningful_hina_event_accepts_low_importance_confirmation(store):
+    reply = "서버 합평회를 마치고 공동 작업 결과를 발표했어."
+    source(store, reply=reply)
+    fields = {
+        "content": "히나가 서버 합평회 공동 작업 결과를 발표함",
+        "evidence": reply,
+        "time_scope": "episodic",
+    }
+    item = store.add_server_memory(
+        1, sources=[ServerSourceRef("1001", "hina")], importance=2, **fields,
+    )
+    source(store, message=1002, reply=reply)
+    assert store.add_server_memory(
+        1, sources=[ServerSourceRef("1002", "hina")], importance=1, **fields,
+    ) == item
+    assert visible(store)[0]["trust"] == "observed"
+    assert visible(store)[0]["confirmations"] == 2
+
+
 def test_meaningful_single_source_event_accepts_low_importance_confirmation(store):
     source(store, content="어제 다 같이 처음으로 레이드를 깼어요")
     fields = {
@@ -456,6 +494,10 @@ def test_low_importance_dispute_is_hidden_pending_operator_review(store, relatio
      "planned", "user", 2, "2026-11-07"),
     ("hina_character_claim_ignored", "히나는 선도부장", "게헨나 선도부장이야",
      "ongoing", "hina", 3, None),
+    ("hina_algorithm_answer_ignored", "히나가 비트셋 DP 풀이를 제시함", "비트셋 DP",
+     "episodic", "hina", 1, None),
+    ("hina_answer_caveat_ignored", "히나가 정답을 보장하지 못한다고 밝힘", "정답도 보장 못 해",
+     "episodic", "hina", 1, None),
     ("hina_community_action_observed", "서버 퀴즈 공동 우승 발표", "파랑 팀과 초록 팀이 공동 우승이야",
      "episodic", "hina", 2, None),
 ])

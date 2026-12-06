@@ -231,6 +231,13 @@ class ServerMemoryRepository:
                     and time_scope not in {"ongoing", "recurring"}
                 ):
                     raise ValueError("Low-importance one-off memory has only one user contributor")
+                if (
+                    relation is None
+                    and importance == 1
+                    and trust == "observed"
+                    and time_scope in {"past", "episodic"}
+                ):
+                    raise ValueError("Low-importance completed Hina event cannot be stored automatically")
                 cursor = self.db.execute(
                     """INSERT INTO server_memory_items(
                         guild_id,space_key,origin_channel_id,content,subject_user_ids,

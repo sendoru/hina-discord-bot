@@ -461,9 +461,11 @@ personal forms of address are skipped. An empty extraction is normal.
 Corroboration counts distinct authors of user-role evidence, including across
 confirmations. A Hina reply can support an event or commitment with no member
 subjects and can establish observed trust when the representative quote comes
-from its cited span. New low-importance one-off items from a single user are
-skipped. Important single-source items, confirmations of existing items and
-correction or conflict review can still proceed.
+from its cited span. New low-importance one-off items from a single user and
+low-importance completed Hina events (past or episodic) are skipped.
+Important single-source items, planned or recurring Hina commitments,
+confirmations of existing items and correction or conflict review can still
+proceed.
 
 `SERVER_MEMORY_READ=off` disables server selection, member profiles and server
 recall. Extraction, withdrawal, personal memory and administrator notes continue.
