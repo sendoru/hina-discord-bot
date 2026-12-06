@@ -1445,3 +1445,27 @@ def test_local_tool_budget_env_and_runtime(monkeypatch, tmp_path, env, attr, max
         monkeypatch.setenv(env, invalid)
         with pytest.raises(ValueError, match=env):
             Settings.load()
+
+
+def test_related_context_caps_runtime_overrides(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "token")
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.setenv("CHANNEL_RELATED_CONTEXT_MAX_CHARS", "1800")
+    monkeypatch.setenv("CHANNEL_RELATED_CONTEXT_MAX_MESSAGES", "8")
+    base = Settings.load()
+    assert base.channel_related_context_max_chars == 1800
+    assert base.channel_related_context_max_messages == 8
+    with closing(Store.create(":memory:")) as store:
+        runtime = RuntimeSettings(base, store)
+        for name, default, maximum in (
+            ("channel_related_context_max_chars", 1800, 12000),
+            ("channel_related_context_max_messages", 8, 18),
+        ):
+            assert runtime.set_text(name, "0") == 0
+            assert getattr(runtime, name) == 0
+            assert runtime.set_text(name, str(maximum)) == maximum
+            for invalid in ("-1", str(maximum + 1), "1.5"):
+                with pytest.raises(ValueError):
+                    runtime.set_text(name, invalid)
+            assert runtime.reset(name) == default

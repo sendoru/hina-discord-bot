@@ -323,3 +323,41 @@ class HydrationTests(unittest.IsolatedAsyncioTestCase):
             ["최근 사용자 발언", "누구에게 했는지 모르는 히나 답변"],
         )
         self.assertEqual([row["role"] for row in raw_rows], ["user", "assistant"])
+
+
+def test_related_context_caps_are_independent_and_preserve_explicit_context():
+    recent = TargetAwareRecentMessages(
+        limit=40, budget=6000, related_max_chars=1200, related_max_messages=6,
+    )
+    scope = Scope(1, 10, 100)
+    recent.add(scope, 1, "A", "direct", trigger_kind="explicit", direct_trigger=True)
+    for message_id in range(2, 12):
+        recent.add(scope, message_id, "A", "x" * 200)
+    rows = recent.context(scope, 99)
+    related = [row for row in rows if row["context_kind"] == "speaker_related"]
+    assert len(related) == 6
+    assert sum(len(row["content"]) for row in related) == 1200
+    assert len(rows) <= 18
+    assert sum(len(row["content"]) for row in rows) <= 6000
+
+    recent.related_max_chars = 0
+    assert [row["content"] for row in recent.context(scope, 99)] == ["direct"]
+    recent.related_max_chars = 1200
+    recent.related_max_messages = 0
+    assert [row["content"] for row in recent.context(scope, 99)] == ["direct"]
+
+
+def test_implicit_side_delivery_remains_related_when_origin_is_outside_buffer():
+    recent = TargetAwareRecentMessages()
+    scope = Scope(1, 10, 100)
+    recent.add(
+        scope, 10, "Hina", "side response", role="assistant",
+        author_user_id=99, reply_target_user_id=100, reply_to_message_id=5,
+        source_implicit_channel_reply=True,
+    )
+    recent.add(
+        scope, 11, "Hina", "direct response", role="assistant",
+        author_user_id=99, reply_target_user_id=100, reply_to_message_id=6,
+    )
+    rows = recent.context(scope, 99, bot_user_id=99)
+    assert [row["context_kind"] for row in rows] == ["speaker_related", "speaker_thread"]

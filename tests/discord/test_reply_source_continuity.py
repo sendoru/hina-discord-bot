@@ -847,3 +847,37 @@ async def test_retained_delivery_recovers_hydrated_addressee_without_guessing(co
         assert rows[2]["reply_target_user_id"] is None
     finally:
         await bot.close()
+
+
+@pytest.mark.asyncio
+async def test_hydration_preserves_implicit_side_delivery_without_origin(conversation):
+    request = conversation.message(10, 100, "다른 사람에게 한 답장")
+    delivery = conversation.message(11, 99, "자동 응답")
+    scope = conversation.scope(100)
+    conversation.store.add(
+        scope, request.id, "old request", "old answer",
+        context_provenance={
+            "assistant_message_ids": [str(delivery.id)],
+            "source_trigger_kind": "implicit",
+            "source_implicit_channel_reply": True,
+        },
+    )
+
+    async def history(**_kwargs):
+        yield delivery
+
+    conversation.channel.history = history
+    current = conversation.message(13, 100, "다음")
+    bot = HinaClient(
+        Settings(discord_token="test", openai_api_key="test"),
+        store=conversation.store, llm=NS(close=AsyncMock()),
+    )
+    bot._connection.user = NS(id=99, display_name="히나")
+    try:
+        await bot.hydrate_recent_history(current, scope)
+        [row] = bot.recent.context(scope, current.id, bot_user_id=99)
+        assert row["context_kind"] == "speaker_related"
+        assert row["source_implicit_channel_reply"] is True
+        assert row["reply_to_message_id"] == "10"
+    finally:
+        await bot.close()

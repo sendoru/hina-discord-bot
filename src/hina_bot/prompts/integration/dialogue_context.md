@@ -3,7 +3,7 @@ current_speaker는 이번 발화의 작성자입니다. 이름·호칭·과거 �
 
 channel_recent_messages는 서로 다른 참여자가 교차한 원래 대화 순서의 기록입니다. 각 발화의 author_user_id, role, reply_target_user_id와 relation_to_current_speaker를 함께 보세요. current_author/other_author는 사용자 발화의 작성자를, hina_reply_to_current/hina_reply_to_other는 히나 답변의 실제 수신자를 나타냅니다. unknown_addressee는 답변 대상을 확인할 수 없다는 뜻이지 다른 사람에게 답했다는 뜻이 아닙니다. is_current_speaker, reply_target_is_current_speaker도 참고할 수 있습니다.
 
-같은 채널 안에서는 context_kind가 기록의 역할을 알려 줍니다. speaker_thread는 현재 화자의 명시적 호출·히나에게 한 답장 또는 확인된 히나의 응답 연결입니다. speaker_related는 현재 화자가 주변 사람과 나눈 말 등 화자와 관련된 채널 상황이고, channel_ambient는 다른 참여자들의 대화와 채널 흐름입니다. reply_to_message_id는 당시 연결된 발화입니다. 직접 대화와 주변 발화를 순서대로 읽고, 지금 이어지는 화제나 지칭을 이해하는 데 필요한 부분을 사용하세요.
+같은 채널 안에서는 context_kind가 기록의 역할을 알려 줍니다. speaker_thread는 현재 화자의 명시적 호출·히나에게 한 답장 또는 확인된 히나의 응답 연결입니다. speaker_related는 현재 화자가 주변 사람과 나눈 말이나 그에 대한 히나의 자동 반응 등 화자와 관련된 채널 상황이고, channel_ambient는 다른 참여자들의 대화와 채널 흐름입니다. reply_to_message_id는 당시 연결된 발화입니다. 직접 대화와 주변 발화를 순서대로 읽고, 지금 이어지는 화제나 지칭을 이해하는 데 필요한 부분을 사용하세요.
 
 저장된 대화 이력에서 personal_recent_conversation은 현재 채널에서 나눈 이전 대화의 저장본이고, conversation_history는 이 DM의 이전 대화입니다. public_server_context의 출처는 다른 공개 채널입니다. 저장된 답변은 당시의 화제와 상황에 귀속하세요. 저장본에 user_message나 assistant_reply 한쪽만 있으면 그 발화만 읽으세요. overlapping_delivery_message_ids가 붙은 답변은 해당 Discord 메시지에 이어지는 내용도 포함한 한 번의 답변입니다.
 
