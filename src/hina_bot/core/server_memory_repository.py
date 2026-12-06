@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from .memory_selection import mentions_memory_content
 from .routing import Scope
 
+_HINA_EVENT_SCOPES = {"past", "planned", "episodic", "recurring"}
+
 
 @dataclass(frozen=True)
 class ServerSourceRef:
@@ -121,8 +123,7 @@ class ServerMemoryRepository:
     ) -> int:
         """Validate model-proposed memory against original completed, writable turns.
 
-        For now there is no admin-approval writer, so a model cannot create a
-        directive or assign itself admin trust.
+        Admin trust and directives require independently verified admin evidence.
         """
         guild_id = int(guild_id)
         if guild_id <= 0 or self.db.in_transaction:
@@ -169,15 +170,19 @@ class ServerMemoryRepository:
                 evidence in text for _, _, _, text in verified
             ):
                 raise ValueError("Evidence does not match its cited original turn")
-            authors = {str(row["user_id"]) for row, _, _, _ in verified}
-            self_disclosures = {str(row["user_id"]) for ref, (row, _, _, _) in zip(refs, verified, strict=True)
-                                if ref.role == "user"}
-            if not set(subjects).issubset(self_disclosures):
+            user_authors = {
+                str(row["user_id"])
+                for ref, (row, _, _, _) in zip(refs, verified, strict=True)
+                if ref.role == "user"
+            }
+            if not set(subjects).issubset(user_authors):
                 raise ValueError("Every named subject must have personally contributed")
-            observed = any(
-                ref.role == "hina" and evidence in text
-                for ref, (_, _, _, text) in zip(refs, verified, strict=True)
-            )
+            hina_refs = [ref for ref in refs if ref.role == "hina"]
+            if hina_refs and (subjects or time_scope not in _HINA_EVENT_SCOPES):
+                raise ValueError("Hina sources require a community event or commitment")
+            observed = any(evidence in (ref.evidence or evidence) for ref in hina_refs)
+            if not user_authors and not observed:
+                raise ValueError("A Hina-only proposal must cite its representative evidence from Hina")
             space_key = "guild" if public else f"channel:{origin_channel_id}"
             now = max(str(row["created_at"]) for row, _, _, _ in verified)
             admin_evidence = any(ref.role == "user" and str(row["user_id"]) in verified_admin_ids
@@ -186,9 +191,9 @@ class ServerMemoryRepository:
                 raise ValueError("Only verified admins may create server directives")
             if admin_evidence:
                 trust = "admin"
-            elif observed and not subjects:
+            elif observed:
                 trust = "observed"
-            elif len(authors) > 1:
+            elif len(user_authors) > 1:
                 trust = "corroborated"
             else:
                 trust = "single"
@@ -210,13 +215,29 @@ class ServerMemoryRepository:
                     AND content=? AND status='retracted'""", (str(guild_id), space_key, content)).fetchone():
                 raise ValueError("Community memory was withdrawn")
             row = self.db.execute(
-                """SELECT id,trust,usage_mode FROM server_memory_items
+                """SELECT id,trust,usage_mode,time_scope FROM server_memory_items
                    WHERE guild_id=? AND space_key=? AND content=?
                      AND subject_user_ids=? AND status='active'
                    ORDER BY id LIMIT 1""",
                 (str(guild_id), space_key, content, subjects_json),
             ).fetchone()
+            if row is not None and hina_refs and row["time_scope"] not in _HINA_EVENT_SCOPES:
+                raise ValueError("Hina sources require a community event or commitment")
             if row is None:
+                if (
+                    relation is None
+                    and importance == 1
+                    and trust == "single"
+                    and time_scope not in {"ongoing", "recurring"}
+                ):
+                    raise ValueError("Low-importance one-off memory has only one user contributor")
+                if (
+                    relation is None
+                    and importance == 1
+                    and trust == "observed"
+                    and time_scope in {"past", "episodic"}
+                ):
+                    raise ValueError("Low-importance completed Hina event cannot be stored automatically")
                 cursor = self.db.execute(
                     """INSERT INTO server_memory_items(
                         guild_id,space_key,origin_channel_id,content,subject_user_ids,
@@ -247,12 +268,14 @@ class ServerMemoryRepository:
                     ),
                 ).rowcount
             if row is not None and added_sources:
-                all_sources = self.sources(item_id)
-                author_count = len({x["author_user_id"] for x in all_sources})
+                user_author_count = len({
+                    source["author_user_id"] for source in self.sources(item_id)
+                    if source["role"] == "user"
+                })
                 aggregate_trust = (
                     "admin" if "admin" in (row["trust"], trust) else
                     "observed" if row["trust"] == "observed" or trust == "observed"
-                    else "corroborated" if author_count > 1 else "single"
+                    else "corroborated" if user_author_count > 1 else "single"
                 )
                 aggregate_mode = (
                     "directive" if "directive" in (row["usage_mode"], usage_mode) else
