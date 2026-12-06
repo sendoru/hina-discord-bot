@@ -1,4 +1,4 @@
-"""Provider-facing conversation input modes (#506).
+"""Provider-facing conversation input with mandatory current-turn binding.
 
 Selection, egress privacy and history/session cutoffs are applied before this layer.
 Synthetic DM replay is not an original Gemini Interaction transcript.
@@ -10,8 +10,7 @@ import json
 from .dialogue_context import project_dialogue_context
 from .reference_context_blocks import reference_context_blocks
 
-_CURRENT_FIELDS = ("current_speaker", "current_interaction", "active_reply_chain")
-_MODES = frozenset({"legacy", "structured", "structured_with_replay"})
+_CURRENT_FIELDS = ("current_speaker", "current_interaction", "active_reply_chain", "space")
 EMPTY_CURRENT_TURN_PREFIX = "현재 Discord 발화(JSON · 앱 생성 표기, content만 사용자 본문):"
 EMPTY_CURRENT_TURN_POLICY = (
     "[본문 없는 현재 발화]\n"
@@ -95,23 +94,14 @@ def build_context_input(
     context: dict,
     current_content: str,
     *,
-    mode: str = "legacy",
+    replay_dm_history: bool = False,
     provider: str = "gemini",
     is_dm: bool = False,
     current_media: tuple[str, ...] = (),
 ) -> list[dict]:
     """Serialize already-authorized context; never retrieve or select new rows."""
-    if mode not in _MODES:
-        raise ValueError(f"Unsupported context input mode: {mode}")
-
     projected = project_dialogue_context(context)
     current_text = _current_turn_text(projected, current_content, current_media)
-    if mode == "legacy":
-        return [
-            {"role": "user", "content": reference_context_blocks(projected)},
-            {"role": "user", "content": current_text},
-        ]
-
     background = dict(projected)
     current = {
         key: background.pop(key)
@@ -122,13 +112,14 @@ def build_context_input(
     # Only Gemini DM explicitly opts into text-only synthetic role steps.
     replay = (
         _replay_suffix(background)
-        if mode == "structured_with_replay" and provider == "gemini" and is_dm
+        if replay_dm_history and provider == "gemini" and is_dm
         else []
     )
 
-    # Preserve the existing untrusted-reference boundary. Only the position of
-    # the trusted Discord interaction metadata and direct reply chain changes.
-    current_parts = reference_context_blocks(current)
+    # Keep current-turn metadata and direct reply references native, adjacent to the
+    # actual utterance. PDF consolidation must not move these into the background.
+    # The reference envelope remains explicitly untrusted.
+    current_parts = [dict(part) for part in reference_context_blocks(current)]
     current_parts.append({"type": "input_text", "text": current_text})
     return [
         {"role": "user", "content": reference_context_blocks(background)},

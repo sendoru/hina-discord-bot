@@ -252,8 +252,6 @@ ROUTING_CLASSIFIER_MODES = frozenset({"off", "shadow", "active"})
 DECISION_MODES = frozenset({"decision"})
 RAG_MODES = frozenset({"off", "full", "tool"}) | DECISION_MODES
 PERSONAL_MEMORY_READ_MODES = frozenset({"full"}) | DECISION_MODES
-# Provider-facing conversation transport only; independent from memory read policy.
-CONTEXT_INPUT_MODES = frozenset({"legacy", "structured", "structured_with_replay"})
 
 
 def parse_call_prefixes(value: str) -> tuple[str, ...]:
@@ -340,6 +338,7 @@ def migrate_legacy_env_values(values, *, warn: bool = False) -> dict[str, str]:
     if old_model and not result.get("LLM_MODEL", "").strip():
         result["LLM_MODEL"] = old_model
     result.pop("MEMORY_SESSION_FOLLOWUP", None)
+    result.pop("CONTEXT_INPUT_MODE", None)
     for key, canonical in (
         ("RAG_MODE", canonical_rag_mode),
         ("PERSONAL_MEMORY_READ_MODE", canonical_memory_read_mode),
@@ -357,7 +356,7 @@ def migrate_legacy_env_values(values, *, warn: bool = False) -> dict[str, str]:
         result["GEMINI_PDF_SCOPE"] = parse_pdf_scope(result["GEMINI_PDF_SCOPE"].strip() or "all")
     if warn and any(values.get(key) != result.get(key) for key in (
         "OPENAI_MODEL", "MEMORY_SESSION_FOLLOWUP", "RAG_MODE", "PERSONAL_MEMORY_READ_MODE",
-        "GEMINI_PDF_TRANSPORT", "GEMINI_PDF_SCOPE",
+        "GEMINI_PDF_TRANSPORT", "GEMINI_PDF_SCOPE", "CONTEXT_INPUT_MODE",
     )):
         logging.getLogger("hina").warning(
             "Retired configuration migrated on read; update the environment or run hina-env-normalize"
@@ -456,7 +455,7 @@ class Settings:
     conversation_session_gap_minutes: int = 240
     gemini_pdf_scope: str = "all"
     gemini_pdf_transport: str = "text"
-    context_input_mode: str = "legacy"
+    gemini_dm_history_replay: bool = False
     special_dm_user_id: int | None = None
     bot_admin_ids: frozenset[int] = frozenset()
     lore_path: str = ""
@@ -749,13 +748,9 @@ class Settings:
         # The environment migration boundary has already parsed these values.
         pdf_scope = migrated_env.get("GEMINI_PDF_SCOPE", "all")
         pdf_mode = migrated_env.get("GEMINI_PDF_TRANSPORT", "text")
-        context_input_mode = (
-            os.getenv("CONTEXT_INPUT_MODE", "legacy").strip().lower() or "legacy"
-        )
-        if context_input_mode not in CONTEXT_INPUT_MODES:
-            raise ValueError(
-                "CONTEXT_INPUT_MODE는 legacy, structured, structured_with_replay 중 하나여야 합니다."
-            )
+        gemini_dm_history_replay = os.getenv("GEMINI_DM_HISTORY_REPLAY", "off").strip().lower()
+        if gemini_dm_history_replay not in {"on", "off"}:
+            raise ValueError("GEMINI_DM_HISTORY_REPLAY must be on or off")
         personal_memory_cross_scope = os.getenv("PERSONAL_MEMORY_CROSS_SCOPE", "on").strip().lower()
         if personal_memory_cross_scope not in {"on", "off"}:
             raise ValueError("PERSONAL_MEMORY_CROSS_SCOPE must be on or off")
@@ -876,7 +871,7 @@ class Settings:
             channel_related_context_max_messages=int(os.getenv("CHANNEL_RELATED_CONTEXT_MAX_MESSAGES", "4")),
             recent_context_window_minutes=int(os.getenv("RECENT_CONTEXT_WINDOW_MINUTES", "60")),
             conversation_session_gap_minutes=int(os.getenv("CONVERSATION_SESSION_GAP_MINUTES", "240")),
-            context_input_mode=context_input_mode,
+            gemini_dm_history_replay=gemini_dm_history_replay == "on",
             gemini_pdf_transport=pdf_mode,
             gemini_pdf_scope=pdf_scope,
             history_turns=int(os.getenv("HISTORY_TURNS", "12")),
