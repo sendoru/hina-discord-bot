@@ -69,7 +69,7 @@ def _read_runtime_db(db_path: Path) -> tuple[dict[str, str], dict[str, str]]:
             if attr == "openrouter_provider_preferences":
                 legacy = str(row["value"])
                 continue
-            if attr == "memory_session_followup":
+            if attr in {"memory_session_followup", "context_input_mode"}:
                 continue
             if (
                 table == "runtime_config_startup"

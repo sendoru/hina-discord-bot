@@ -147,9 +147,12 @@ async def test_channel_order_and_historical_roles_survive_pdf_and_native_fallbac
         for line in page.extract_text().splitlines()
     )
     assert extracted == expected.replace("\n", "")
-    assert prepared[-1]["content"] == current
+    assert prepared[-1]["content"][-1]["text"] == current
+    assert read_reference_context(prepared[-1]["content"])["current_speaker"] == context["current_speaker"]
+    assert read_reference_context(prepared[-1]["content"])["active_reply_chain"][0]["message_id"] == "7"
 
     fallback, has_pdf = await prepare_answer_references(original, native_only=True)
     assert not has_pdf
     assert read_reference_context(fallback[0]["content"]) == reconstructed
-    assert _gemini_input(fallback)[-1]["content"] == [{"type": "text", "text": current}]
+    assert _gemini_input(fallback)[-1]["content"][-1] == {"type": "text", "text": current}
+    assert read_reference_context(fallback[-1]["content"]) == read_reference_context(original[-1]["content"])

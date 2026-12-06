@@ -631,13 +631,12 @@ def gemini_request_reference(body):
     return reference, texts, documents
 
 
-@pytest.mark.parametrize("mode", ["legacy", "structured"])
 @pytest.mark.parametrize("transport", ["text", "pdf"])
 @pytest.mark.parametrize("policy, chatlog", [
     ("full", "on"), ("bot_interactions_only", "on"), ("full", "off"),
 ])
 async def test_discord_reply_chain_reaches_gemini_wire_once(
-    conversation, monkeypatch, tmp_path, mode, transport, policy, chatlog,
+    conversation, monkeypatch, tmp_path, transport, policy, chatlog,
 ):
     calls = []
 
@@ -660,7 +659,7 @@ async def test_discord_reply_chain_reaches_gemini_wire_once(
     settings = Settings(
         discord_token="fixture", openai_api_key="fixture", gemini_api_key="fixture",
         provider="gemini", model="gemini-2.5-flash", cooldown=0, rag_mode="off",
-        external_context_policy=policy, context_input_mode=mode,
+        external_context_policy=policy,
         gemini_pdf_transport=transport, chat_web_search=False,
         web_search_backend="off", url_context_backend="off", server_memory_read="off",
         usage_log_path=str(tmp_path / "usage.jsonl"), event_log_path=str(tmp_path / "events.jsonl"),

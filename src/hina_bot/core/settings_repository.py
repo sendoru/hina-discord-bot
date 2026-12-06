@@ -122,7 +122,9 @@ class SettingsRepository:
         old_modes = ('"legacy"', '"tiered"', '"tiered_shadow"', '"shadow"', '"decision_shadow"')
         with self.db:
             for table in ("runtime_config", "runtime_config_startup"):
-                self.db.execute(f"DELETE FROM {table} WHERE key='memory_session_followup'")
+                self.db.execute(
+                    f"DELETE FROM {table} WHERE key IN ('memory_session_followup', 'context_input_mode')"
+                )
                 self.db.execute(
                     f"UPDATE {table} SET value=? WHERE key='personal_memory_read_mode' "
                     "AND trim(value) IN (?, ?, ?, ?, ?)",

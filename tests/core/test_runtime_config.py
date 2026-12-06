@@ -1469,3 +1469,20 @@ def test_related_context_caps_runtime_overrides(monkeypatch, tmp_path):
                 with pytest.raises(ValueError):
                     runtime.set_text(name, invalid)
             assert runtime.reset(name) == default
+
+
+@pytest.mark.parametrize("mode", ["legacy", "structured", "structured_with_replay"])
+def test_retired_context_mode_cannot_override_current_turn_binding(monkeypatch, tmp_path, mode):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "token")
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.setenv("CONTEXT_INPUT_MODE", mode)
+    base = Settings.load()
+    assert not hasattr(base, "context_input_mode")
+    with closing(Store.create(":memory:")) as store:
+        store.settings.set_runtime_value("context_input_mode", json.dumps(mode))
+        runtime = RuntimeSettings(base, store)
+        assert "context_input_mode" not in RUNTIME_SETTING_SPECS
+        assert not hasattr(runtime, "context_input_mode")
+        store.settings.migrate_memory_read_mode()
+        assert "context_input_mode" not in store.settings.runtime_values()

@@ -493,7 +493,7 @@ class RequestAssembler(BaseLLM):
             "current_speaker": {
                 "user_id": str(scope.user_id),
                 "name": name[:100],
-                "relation": "author_of_following_user_message",
+                "relation": "author_of_current_user_message",
             },
             "current_interaction": interaction,
             "space": "server" if scope.guild_id is not None else "DM",
@@ -671,9 +671,6 @@ class RequestAssembler(BaseLLM):
         messages = build_context_input(
             context,
             visible_content,
-            mode=getattr(self.settings, "context_input_mode", "legacy"),
-            provider=self.settings.provider,
-            is_dm=scope.guild_id is None,
             current_media=tuple(
                 kind for kind, entries in (
                     ("image", CURRENT_VISUAL_INPUTS.get()),

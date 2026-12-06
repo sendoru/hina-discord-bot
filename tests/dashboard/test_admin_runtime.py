@@ -235,6 +235,7 @@ def test_runtime_dashboard_edits_overrides_inline(tmp_path):
     assert 'id="runtime-channel_context_chars"' in response.text
     assert 'id="runtime-channel_related_context_max_chars"' in response.text
     assert 'id="runtime-channel_related_context_max_messages"' in response.text
+    assert 'id="runtime-context_input_mode"' not in response.text
     assert 'id="runtime-recent_context_window_minutes"' in response.text
     assert 'id="runtime-conversation_session_gap_minutes"' in response.text
     assert 'aria-label="Override value for CONVERSATION_SESSION_GAP_MINUTES"' in response.text

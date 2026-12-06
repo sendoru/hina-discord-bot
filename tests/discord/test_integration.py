@@ -75,7 +75,7 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(historical["user_message"]["author_user_id"], "100")
         self.assertEqual(historical["assistant_reply"]["reply_target_user_id"], "100")
         self.assertTrue(historical["at"].endswith("Z"))
-        self.assertEqual(payload[-1]["content"], "current-question")
+        self.assertEqual(payload[-1]["content"][-1]["text"], "current-question")
         self.assertEqual(len(self.store.history(scope)), 2)
 
     async def test_special_relationship_is_id_and_dm_scoped_even_without_memory(self):
