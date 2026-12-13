@@ -372,9 +372,19 @@ DISCLOSURE_DDL = tuple(
     for event in ("INSERT", "UPDATE OF disclosure")
 )
 
+# Store v5: bounded, source-scoped chronology, independent of raw retention.
+INTERACTION_CHRONOLOGY_DDL = (
+    """CREATE TABLE IF NOT EXISTS interaction_chronology (
+            scope TEXT PRIMARY KEY, realm TEXT NOT NULL, user_id TEXT NOT NULL,
+            first_message_id INTEGER NOT NULL, last_message_id INTEGER NOT NULL,
+            first_delivery_ids TEXT NOT NULL, last_delivery_ids TEXT NOT NULL,
+            CHECK(first_message_id <= last_message_id)
+        )""",
+)
+
 # Current DDL for fresh creation: v1 plus every later version's additions.
 DDL = {
-    "store": V1_DDL["store"] + MEMORY_ANNOTATION_DDL + SERVER_MEMORY_DDL + DISCLOSURE_DDL,
+    "store": V1_DDL["store"] + MEMORY_ANNOTATION_DDL + SERVER_MEMORY_DDL + DISCLOSURE_DDL + INTERACTION_CHRONOLOGY_DDL,
     "settings": V1_DDL["settings"],
     "admin": V1_DDL["admin"],
 }
@@ -450,4 +460,9 @@ V3_STORE_SIGNATURES = {
 V4_STORE_SIGNATURES = {
     "5972014b98902d4450e3f59f7a755efea07eac85cb154c90d2bb4b1786a0bce2",
     "6ff0943c5f717556aef1646338c35e0b4dfd10db4593edfab7cb8845bd8875eb",
+}
+
+V5_STORE_SIGNATURES = {
+    "07505cf73921f6d9ebd16aa90e793eb4190e7edec1d52e7a6799972fff0c0d0b",
+    "cae23ba90b6236074d5358eae800fe55cf1cdb6d28acfe7164e19a9ac59f984e",
 }

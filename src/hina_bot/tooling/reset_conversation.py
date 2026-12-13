@@ -30,6 +30,7 @@ from .maintenance_db import (
 
 RAW_TABLES = ("turns", "shared_calls", "failed_turns", "shared_summaries")
 PRESERVED_TABLES = (
+    "interaction_chronology",
     "memory_items", "memory_item_edit_history", "memory_item_annotations",
     "memory_reconciliation_proposals", "memory_extraction_cursors",
     "memory_extraction_batches", "memory_modes", "chat_log_modes", "notes",
