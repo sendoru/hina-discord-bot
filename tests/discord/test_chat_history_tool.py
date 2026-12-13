@@ -101,6 +101,7 @@ def test_history_tool_description_covers_conversation_resumption_and_opt_out():
     assert set(CHAT_HISTORY_TOOL.parameters['properties']) == {
         'query', 'include_before_reset', 'before_message_id', 'cursor',
         'start_at', 'end_at', 'author_user_ids', 'channel_ids',
+        'interaction_order', 'interaction_scope', 'interaction_limit',
     }
 
 
@@ -703,3 +704,86 @@ async def test_time_and_author_filters_are_cursor_bound(runtime):
     assert len(first['messages'] + page['messages']) == 20
     with pytest.raises(LocalToolError, match='invalid_cursor'):
         await lookup({'cursor': first['next_cursor'], 'author_user_ids': ['100']})
+
+
+@pytest.mark.asyncio
+async def test_interaction_mode_jumps_to_earliest_archive_and_verifies_discord(runtime):
+    runtime.store.record_completed_turn(
+        runtime.scope, 30, "old stored text", "old stored reply",
+        context_provenance={"assistant_message_ids": ["31"]},
+    )
+    with runtime.store.db:
+        _archive_debug_rows(runtime.store.db, 1)
+        runtime.store.db.execute("DELETE FROM turns")
+    runtime.store.record_completed_turn(runtime.scope, 200, "new stored text", "reply")
+    reset_cutoff(runtime, 100)
+    originals = {
+        30: old(30, "히나야 first actual message"),
+        31: old(31, "actual reply", author_id=99, bot=True),
+        200: old(200, "히나야 new message"),
+    }
+    runtime.channel.fetch_message = AsyncMock(side_effect=lambda mid: originals[mid])
+    result = await runtime.lookup()({
+        "interaction_order": "oldest_first", "include_before_reset": True, "interaction_limit": 1,
+    })
+    assert result["status"] == "partial"
+    assert result["messages"][0]["reply_verified"] is True
+    assert [row["content"] for row in result["messages"]] == ["히나야 first actual message", "actual reply"]
+    assert result["range"]["contains_before_reset"]
+    assert runtime.calls == []
+    assert CURRENT_CONTEXT_PROVENANCE.get()["history_lookup"]["message_ids"] == ["30", "31"]
+
+
+@pytest.mark.asyncio
+async def test_interaction_mode_skips_unauthenticated_and_does_not_invent_reply(runtime):
+    runtime.store.record_completed_turn(runtime.scope, 10, "old", "unverified answer")
+    runtime.store.record_completed_turn(runtime.scope, 20, "old", "unverified answer")
+    runtime.store.record_completed_turn(Scope(1, 10, 200), 5, "another owner", "reply")
+    runtime.channel.fetch_message = AsyncMock(side_effect=lambda mid: {
+        10: old(10, "히나야 wrong author", author_id=200),
+        20: old(20, "히나야 real question"),
+    }[mid])
+    runtime.messages.append(old(21, "unrelated", author_id=99, bot=True))
+    result = await runtime.lookup()({"interaction_order": "oldest_first"})
+    assert [row["message_id"] for row in result["messages"]] == ["20"]
+    assert result["messages"][0]["reply_verified"] is False
+    assert result["stop_reason"] == "verification_incomplete"
+
+
+@pytest.mark.asyncio
+async def test_interaction_mode_discovery_only_exposes_verified_public_channels(runtime):
+    other = MagicMock(spec=discord.TextChannel)
+    other.id = 20
+    other.guild = runtime.message.guild
+    other.permissions_for.return_value = NS(view_channel=True, read_message_history=True)
+    runtime.message.guild.default_role = NS(id=1)
+    runtime.message.guild.get_channel = lambda cid: other if cid == 20 else None
+    runtime.store.record_completed_turn(Scope(1, 20, 100, True), 10, "public", "reply")
+    runtime.store.record_completed_turn(Scope(1, 30, 100, False), 5, "private", "reply")
+    msg = old(10, "히나야 public question")
+    msg.channel = NS(id=20)
+    other.fetch_message = AsyncMock(return_value=msg)
+    async def empty(**kwargs):
+        if False:
+            yield kwargs
+    other.history.side_effect = empty
+    result = await runtime.lookup()({"interaction_order": "oldest_first", "interaction_scope": "accessible"})
+    assert [row["channel_id"] for row in result["messages"]] == ["20"]
+    other.fetch_message.assert_awaited_once_with(10)
+    other.permissions_for.return_value = NS(view_channel=False, read_message_history=False)
+    result = await runtime.lookup()({"interaction_order": "oldest_first", "interaction_scope": "accessible"})
+    assert result["messages"] == []
+    other.fetch_message.assert_awaited_once_with(10)
+
+
+@pytest.mark.asyncio
+async def test_interaction_mode_obeys_reset_and_memory_gate(runtime):
+    runtime.store.record_completed_turn(runtime.scope, 10, "old", "reply")
+    reset_cutoff(runtime, 100)
+    runtime.channel.fetch_message = AsyncMock()
+    result = await runtime.lookup()({"interaction_order": "oldest_first"})
+    assert result["messages"] == []
+    runtime.channel.fetch_message.assert_not_awaited()
+    runtime.store.set_memory_mode_override(runtime.scope.channel, "off")
+    with pytest.raises(LocalToolError, match="permission_denied"):
+        await runtime.lookup()({"interaction_order": "oldest_first", "include_before_reset": True})

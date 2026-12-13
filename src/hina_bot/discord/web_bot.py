@@ -639,7 +639,7 @@ class HinaClient(BaseHinaClient):
         if message.guild and not message.author.bot:
             register_member_relationship(registry, self, message, scope, confirmed_ids)
         register_chat_history_tool(
-            registry, message, self.user.id, self.store, self.settings, events=self.events,
+            registry, message, self.user.id, self.store, self.settings, events=self.events, client=self,
         )
         reader = server_reader(self, message, scope) if message.guild and not message.author.bot else None
         reader_token = CURRENT_SERVER_READER.set(reader)

@@ -7,6 +7,7 @@ inference is performed by this path.
 
 from hina_bot.core.db_ddl import (
     DISCLOSURE_DDL,
+    INTERACTION_CHRONOLOGY_DDL,
     LEDGER_DDL,
     MEMORY_ANNOTATION_DDL,
     SERVER_MEMORY_DDL,
@@ -27,6 +28,7 @@ from hina_bot.core.db_schema import (
     schema_versions,
     validate_schema,
 )
+from hina_bot.core.interaction_chronology import observe_completed
 
 from .maintenance_backup import database_signature
 
@@ -56,11 +58,22 @@ def retire_reference_gated(db):
         db.execute(statement)
 
 
+def add_interaction_chronology(db):
+    """Backfill admitted live completed turns; never resurrect debug-only records."""
+    for statement in INTERACTION_CHRONOLOGY_DDL:
+        db.execute(statement)
+    for scope, realm, user_id, message_id, provenance in db.execute(
+        "SELECT scope,realm,user_id,message_id,context_provenance FROM turns"
+    ):
+        observe_completed(db, scope, realm, user_id, message_id, provenance)
+
+
 # Explicit (component, next_version, function) steps.
 UPGRADES = (
     ("store", 2, add_memory_item_annotations),
     ("store", 3, add_server_memory),
     ("store", 4, retire_reference_gated),
+    ("store", 5, add_interaction_chronology),
 )
 
 

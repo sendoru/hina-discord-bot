@@ -147,3 +147,12 @@ archive 선별, 페이지 경계, 출력·호출 예산, Gemini 답변의 on-dem
 `tests/ai/test_history_lookup_provenance.py`는 재시작 후 표지 유지 및 기억 추출 분리를 검증합니다.
 기존 Gemini Interactions function output/replay, hydration, target history와 reply continuity
 회귀 테스트도 함께 유지합니다. 실제 Discord/유료 모델을 호출하는 live 검증은 포함하지 않습니다.
+
+## 사용자–히나 상호작용 탐색 (#684)
+
+`interaction_order=oldest_first|latest_first`는 채널 메시지 순회 대신 현재 화자의 완료 대화 후보를 날짜순으로 찾습니다. `interaction_scope=current` (기본) 또는 `accessible`, `interaction_limit=1..5` (기본 3), 기존 `start_at/end_at/include_before_reset`를 조합할 수 있습니다. reset 이전 조회는 기본 false이며, 최초 만남 질문에는 true를 권장합니다. 일반 query/author/channel/cursor/before_message_id는 이 모드와 함께 쓸 수 없습니다. 기존 일반 조회는 변경하지 않습니다.
+
+- 후보는 live turns, 완료된 debug archive 및 현재 scope의 chronology 양 끝 ID에서 찾습니다. archive는 사용자 발화·응답을 공개하는 저장소가 아니라 실제 Discord 메시지의 위치를 찾는 내부 인덱스입니다. 이전 forget/purge가 남긴 archive도 자동 문맥이나 기억에 부활시키지 않습니다. 명시적 과거 조회에서는 현재 Discord에 독립적으로 존재하고 접근이 허용되는 원문만 반환합니다.
+- 현재 채널/DM의 권한과 memory/chatlog read gate를 적용합니다. 다른 채널은 캡처 당시 공개였던 완료 턴만 후보로 삼으며, 현재도 공개인 텍스트 채널과 요청자/봇의 열람 권한을 확인합니다. 서버에서는 현재 서버만, DM에서는 PUBLIC_SERVER_MEMORY_IN_DM 및 guild allowlist를 따르는 서버 공개 채널만 허용합니다. 다른 DM, 다른 서버의 비공개 채널, 자동 발견한 스레드는 제외합니다. membership/cache 부재 및 권한 실패는 차단합니다.
+- 현재 화자의 실제 Discord 메시지와 직접 호출 근거를 검증합니다. 알려진 전달 ID 또는 명시적 Discord reply 연결이 확인된 히나 원문만 반환합니다. 구형 기록의 ID가 없으면 제한된 직후 구간에서 명시적인 답장 연결만 찾습니다. 유사한 문구·시간상 인접성만으로 답변을 연결하지 않습니다. 확인되지 않은 답변은 reply_verified=false입니다.
+- 기존 요청당 3회/600개 검사/문자/시간 예산을 공유합니다. 호출당 최대 24개 후보, 최대 12개 메시지, 최대 5개 상호작용을 반환합니다. 별도 무제한 검색이나 전체 채널 순회는 하지 않습니다. 반환 status는 항상 partial이며, 후보가 없거나 모두 접근 불가해도 처음 만났다는 뜻이 아닙니다. chronology를 자동 변경하거나 원문을 기억으로 복제하지 않습니다.
