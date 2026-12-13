@@ -115,6 +115,39 @@ def _relation_to_current_speaker(row: dict, current_user_id: str) -> str:
     return "other_bot" if role == "bot" else "unknown_author"
 
 
+def _reply_target_names(context: dict) -> tuple[dict, dict]:
+    """Index names from admitted rows only; never infer identity from text or order."""
+    names_by_author: dict[str, set[str]] = {}
+    names_by_message: dict[tuple[str, str], set[str]] = {}
+    speaker = context.get("current_speaker") or {}
+    sources = [speaker]
+    for section in ("channel_recent_messages", "active_reply_chain"):
+        rows = context.get(section)
+        if isinstance(rows, list):
+            sources.extend(row for row in rows if isinstance(row, dict))
+    for row in sources:
+        author = str(row.get("author_user_id") or row.get("user_id") or "")
+        name = row.get("name")
+        if not author or not isinstance(name, str) or not name.strip():
+            continue
+        name = name[:100]
+        names_by_author.setdefault(author, set()).add(name)
+        message_id = str(row.get("message_id") or "")
+        if message_id:
+            names_by_message.setdefault((message_id, author), set()).add(name)
+    return names_by_author, names_by_message
+
+
+def _reply_target_name(row: dict, names_by_author: dict, names_by_message: dict) -> str | None:
+    target = str(row.get("reply_target_user_id") or "")
+    if row.get("role") != "assistant" or not target:
+        return None
+    exact = names_by_message.get((str(row.get("reply_to_message_id") or ""), target))
+    names = exact if exact is not None else names_by_author.get(target, set())
+    # If an author changed names and the original message is absent, keep just the ID.
+    return next(iter(names)) if len(names) == 1 else None
+
+
 def project_dialogue_context(context: dict) -> dict:
     """Preserve channel interleaving and enrich messages with grounded addressees.
 
@@ -126,9 +159,21 @@ def project_dialogue_context(context: dict) -> dict:
     current = str((context.get("current_speaker") or {}).get("user_id") or "")
     rows = context.get("channel_recent_messages")
     if isinstance(rows, list):
-        projected["channel_recent_messages"] = [
-            {**row, "relation_to_current_speaker": _relation_to_current_speaker(row, current)}
-            if isinstance(row, dict) else row
-            for row in rows
-        ]
+        names_by_author, names_by_message = _reply_target_names(context)
+        enriched = []
+        for row in rows:
+            if not isinstance(row, dict):
+                enriched.append(row)
+                continue
+            item = {
+                **row,
+                "relation_to_current_speaker": _relation_to_current_speaker(row, current),
+            }
+            target_name = _reply_target_name(row, names_by_author, names_by_message)
+            if target_name is not None:
+                item["reply_target_name"] = target_name
+            else:
+                item.pop("reply_target_name", None)
+            enriched.append(item)
+        projected["channel_recent_messages"] = enriched
     return projected
