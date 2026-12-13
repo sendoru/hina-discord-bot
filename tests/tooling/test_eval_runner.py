@@ -479,6 +479,11 @@ def test_production_quality_cases_are_sanitized_and_cover_live_failure_shapes():
         "production_unverified_relationship_not_denied",
         "production_previous_relationship_denial_can_be_corrected",
         "production_new_visual_not_prior_assistant_identity_guess",
+        "production_other_speaker_situation_not_inherited",
+        "production_other_speaker_joke_not_personal_history",
+        "production_assistant_guess_not_user_confirmation",
+        "production_shared_topic_across_speakers_preserved",
+        "production_explicit_other_speaker_reference_preserved",
     }
     suite_ids = {
         line.strip()
