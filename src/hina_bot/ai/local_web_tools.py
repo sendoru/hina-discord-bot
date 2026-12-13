@@ -244,7 +244,8 @@ def attach_local_web_tools(
 
     if search:
         registry.register(LocalToolSpec(
-            "search_web", "Search public web for current facts. Never include private data or secrets.",
+            "search_web", "Search public web to verify current or historical facts, including fiction lore. "
+            "Never include private data or secrets.",
             {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"],
              "additionalProperties": False},
         ), search_handler, unavailable_error=unavailable_error)
