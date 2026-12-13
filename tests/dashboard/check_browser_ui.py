@@ -199,10 +199,19 @@ def review(base_url: str, root: Path, long_id: str, browser_path: str | None):
             page.locator(".trace-identifier > summary").click()
             assert page.locator(".trace-identifier .message").inner_text() == long_id
             page.goto(base_url + "/memory?origin_scope_type=dm")
-            page.locator('a[href^="/server-memory"]').click()
-            assert page.locator(".sidebar-nav a[aria-current=location]").get_attribute("href") == "/memory"
+            page.locator('main a[href^="/server-memory?"]').click()
+            assert page.locator(".sidebar-nav a[aria-current=page]").get_attribute("href") == "/server-memory"
             assert page.locator("a.back").get_attribute("href") == "/memory?origin_scope_type=dm"
+            page.locator(".sidebar-nav a[href='/memory']").click()
+            page.locator(".sidebar-nav a[href='/server-memory']").click()
+            assert page.url.endswith("/server-memory")
             page.set_viewport_size({"width": 390, "height": 1000})
+            page.locator(".mobile-nav summary").click()
+            assert page.locator(".mobile-nav-panel a[aria-current=page]").get_attribute("href") == "/server-memory"
+            page.locator(".mobile-nav-panel a[href='/memory']").click()
+            page.locator(".mobile-nav summary").click()
+            page.locator(".mobile-nav-panel a[href='/server-memory']").click()
+            assert page.url.endswith("/server-memory")
             page.goto(base_url + "/usage?period=custom&start=2026-09-20&end=2026-09-25")
             assert page.locator(".cards").bounding_box()["y"] < 1000
             assert page.locator(".usage-chart-scroll").first.bounding_box()["y"] <= 1300
