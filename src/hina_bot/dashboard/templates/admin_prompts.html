@@ -86,7 +86,7 @@
   <details class="prompt-row" data-prompt-row="instruction:{{ row.id }}" data-kind="instruction" data-enabled="{{ 'true' if row.enabled else 'false' }}">
     {{ row_head(row, "instruction", row.text) }}
     <div class="prompt-read">
-      <pre data-prompt-content>{{ row.text }}</pre>
+      <pre data-prompt-content data-copy-disabled>{{ row.text }}</pre>
       <button type="button" class="secondary" data-prompt-copy>Copy text</button>
     </div>
     <details class="prompt-edit"><summary>Edit / manage</summary>
@@ -133,7 +133,7 @@
       <p class="muted"><code>world_fact</code>는 사실, <code>interpretation</code>은 확정되지 않은 해석입니다. 관련 발화에서 검색되며 항상 주입되지는 않습니다.</p>
     </div>
   </div>
-  <p class="muted" data-prompt-budget="knowledge">world_fact {{ data.knowledge_counts.world_fact }}/{{ data.limits.knowledge }} · interpretation {{ data.knowledge_counts.interpretation }}/{{ data.limits.knowledge }} · 본문 {{ data.limits.content_chars }}자 · keywords/subjects 각각 {{ data.limits.values }}개, 개당 {{ data.limits.value_chars }}자</p>
+  <p class="muted" data-prompt-budget="knowledge">world_fact {{ data.knowledge_counts.world_fact }}/{{ data.limits.knowledge }} · interpretation {{ data.knowledge_counts.interpretation }}/{{ data.limits.knowledge }} · 본문 {{ data.limits.content_chars }}자 · keywords/subjects 각각 {{ data.limits["values"] }}개, 개당 {{ data.limits.value_chars }}자</p>
   <details class="admin-disclosure" data-prompt-add="knowledge">
     <summary>Add knowledge{% if not dashboard_write_enabled %} · read-only{% endif %}</summary>
   <form method="post" action="/admin/prompts/knowledge" class="panel prompt-editor-card prompt-add-card">
@@ -179,7 +179,7 @@
   <details class="prompt-row" data-prompt-row="{{ row.kind }}:{{ row.id }}" data-kind="{{ row.kind }}" data-enabled="{{ 'true' if row.enabled else 'false' }}">
     {{ row_head(row, row.kind, row.content) }}
     <div class="prompt-read">
-      <pre data-prompt-content>{{ row.content }}</pre>
+      <pre data-prompt-content data-copy-disabled>{{ row.content }}</pre>
       <p>Awareness: {{ row.awareness }} · Timeline: {{ row.timeline }}</p>
       <p>Keywords: {{ row.keywords_list | join(', ') }}<br>Subjects: {{ row.subjects_list | join(', ') }}</p>
       <button type="button" class="secondary" data-prompt-copy>Copy text</button>
