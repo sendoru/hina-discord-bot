@@ -44,9 +44,19 @@ def source(tmp_path):
                 "back_scenario_group_id": [91],
             }
         ],
+        "EventContentScenarioExcel": [
+            {"id": 200, "event_content_id": 20, "scenario_group_id": [92]}
+        ],
+        "AcademyFavorScheduleExcel": [
+            {"id": 300, "character_id": 30, "scenario_sript_group_id": 93}
+        ],
         "ScenarioScriptExcel_0": [
-            arisu_row(90, "#place;교실\n3;학생;01;테스트;둘\n#3;unknown;raw", sound="test_se"),
+            arisu_row(
+                90, "#place;교실\n3;학생;01;테스트;둘\n#3;shake\n#3;unknown;raw", sound="test_se"
+            ),
             arisu_row(999, "비공개 원문"),
+            arisu_row(92, "#title;이벤트"),
+            arisu_row(93, "#title;인연"),
             arisu_row(90, "[s1] 선택 1\n[s2] 선택 2"),
         ],
         "ScenarioScriptExcel_1": [
@@ -97,13 +107,13 @@ def test_convert_preserves_order_branch_raw_commands_and_media(source, tmp_path)
         for name, table in tables.items()
         if name.startswith("ScenarioScript")
         for row in table
-        if row["group_id"] != 999
+        if row["group_id"] in (90, 91)
     ]
     assert [row["fields"] for row in rows] == [
         {key: value for key, value in row.items() if key not in parser.ALTERNATE_TEXT}
         for row in expected
     ]
-    assert [row["source"]["row_index"] for row in rows] == [0, 2, 0, 1, 2]
+    assert [row["source"]["row_index"] for row in rows] == [0, 4, 0, 1, 2]
     assert [row["source"]["group_ordinal"] for row in rows] == [1, 2, 3, 4, 1]
     assert rows[0]["events"][1] == {
         "kind": "dialogue",
@@ -112,7 +122,7 @@ def test_convert_preserves_order_branch_raw_commands_and_media(source, tmp_path)
         "expression": "01",
         "text": "테스트;둘",
     }
-    assert rows[0]["events"][2]["args"] == ["unknown", "raw"]
+    assert rows[0]["events"][3]["args"] == ["unknown", "raw"]
     assert [event["marker"] for event in rows[1]["events"]] == ["[s1]", "[s2]"]
     assert rows[2]["events"][0]["marker"] == "[ns2]"
     assert rows[2]["fields"]["selection_group"] == 2
@@ -131,6 +141,8 @@ def test_convert_preserves_order_branch_raw_commands_and_media(source, tmp_path)
         json.loads(line) for line in (output / "scenes.jsonl").read_text().splitlines()
     ] == scenes
     rendered = (output / "scenes.txt").read_text()
+    assert "[슬롯 3] 학생 (표정 01): 테스트;둘" in rendered
+    assert "[슬롯 3] 흔들림 효과 (#3;shake)" in rendered
     assert "[미해석] #3;unknown;raw" in rendered
     assert "[내용 미확인]" in rendered
     assert "비공개 원문" not in rendered
@@ -184,3 +196,60 @@ def test_rejects_dirty_source_and_wrong_revision(source):
     path.write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="clean Arisu Global commit"):
         parser.convert(root, manifest, ["sample"], AS_OF)
+
+
+@pytest.mark.parametrize(
+    ("entry", "wrong_id", "error"),
+    [
+        (
+            {"type": "event", "source_id": 200, "event_id": 20, "group_ids": [92]},
+            {"event_id": 21},
+            "Event ID differs",
+        ),
+        (
+            {"type": "favor", "source_id": 300, "character_id": 30, "group_ids": [93]},
+            {"character_id": 31},
+            "Character ID differs",
+        ),
+    ],
+)
+def test_event_and_favor_mapping(source, entry, wrong_id, error):
+    root, manifest, _ = source
+    approved = manifest["episodes"]["sample"]
+    approved.update(entry)
+    scenes, stats = parser.convert(root, manifest, ["sample"], AS_OF)
+    assert [scene["group_id"] for scene in scenes] == entry["group_ids"]
+    assert stats["output_rows"] == 1
+    approved["group_ids"] = [999]
+    with pytest.raises(ValueError, match="Group mapping differs"):
+        parser.convert(root, manifest, ["sample"], AS_OF)
+    approved.update(entry | wrong_id)
+    with pytest.raises(ValueError, match=error):
+        parser.convert(root, manifest, ["sample"], AS_OF)
+
+
+@pytest.mark.parametrize(
+    ("command", "presentation"),
+    [
+        ("al", "오른쪽 밖에서 입장 연출"),
+        ("ar", "왼쪽 밖에서 입장 연출"),
+        ("d", "점진적 숨김 연출"),
+        ("dl", "왼쪽 밖으로 퇴장 연출"),
+        ("dr", "오른쪽 밖으로 퇴장 연출"),
+        ("hophop", "스프라이트 반복 상하 이동"),
+        *((f"m{position}", f"화면 위치 {position}으로 이동 연출") for position in range(1, 6)),
+    ],
+)
+def test_verified_slot_cue_retains_command(command, presentation):
+    assert parser.parse_line(f"#3;{command}") == {
+        "kind": "slot_cue",
+        "command": "3",
+        "args": [command],
+        "presentation": presentation,
+    }
+
+
+@pytest.mark.parametrize("raw", ["#3;h", "#3;black", "#3;greeting", "#3;dr;unexpected"])
+def test_unverified_slot_cue_retains_arguments(raw):
+    command, *args = raw[1:].split(";")
+    assert parser.parse_line(raw) == {"kind": "command", "command": command, "args": args}

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Convert explicitly approved Arisu Global story episodes without network access."""
 
 from __future__ import annotations
@@ -18,6 +17,17 @@ SHARD = re.compile(r"ExcelDB/ScenarioScriptExcel(?:_(\d+))?\.json")
 ALTERNATE_TEXT = {"text_jp", "text_en", "text_tw", "text_th"}
 # These are cue labels, not inferred character actions or depictions.
 CUES = {"a", "hide", "shake", "fx", "stiff", "em", "closeup", "jump", "falldownL", "falldownR"}
+# Presentation only, based on ba-archive's characterLayer/actionPlayer.ts.
+SLOT_PRESENTATION = {
+    "al": "오른쪽 밖에서 입장 연출",
+    "ar": "왼쪽 밖에서 입장 연출",
+    "d": "점진적 숨김 연출",
+    "dl": "왼쪽 밖으로 퇴장 연출",
+    "dr": "오른쪽 밖으로 퇴장 연출",
+    "hophop": "스프라이트 반복 상하 이동",
+    "shake": "흔들림 효과",
+    **{f"m{position}": f"화면 위치 {position}으로 이동 연출" for position in range(1, 6)},
+}
 CONTROLS = {"wait", "hidemenu", "clearst", "bgshake", "continued", "fontsize", "zmc"}
 VIDEO = {"video", "videons", "videons2"}
 TABLES = {
@@ -73,6 +83,8 @@ def parse_line(line):
             return {**result, "kind": "video", "video_id": int(args[0])}
         case name if name in CONTROLS:
             return {**result, "kind": "control"}
+        case "1" | "2" | "3" | "4" | "5" if len(args) == 1 and args[0] in SLOT_PRESENTATION:
+            return {**result, "kind": "slot_cue", "presentation": SLOT_PRESENTATION[args[0]]}
         case name if (name.isdecimal() or name == "all") and args and args[0] in CUES:
             return {**result, "kind": "slot_cue"}
         case _:
@@ -330,11 +342,19 @@ def render_text(records):
             )
             for raw, event in zip(fields["script_kr"].split("\n"), row["events"], strict=True):
                 match event["kind"]:
-                    case "dialogue" | "named_text":
-                        expression = (
-                            f" (표정 {event['expression']})" if "expression" in event else ""
+                    case "dialogue" | "cast":
+                        actor = (
+                            f"[슬롯 {event['slot']}] {event['actor']} (표정 {event['expression']})"
                         )
-                        yield f"  {event['actor']}{expression} — {event['text']}"
+                        suffix = f": {event['text']}" if event["kind"] == "dialogue" else ""
+                        yield f"  {actor}{suffix}"
+                    case "named_text":
+                        yield f"  {event['actor']} — {event['text']}"
+                    case "slot_cue":
+                        command = event["command"]
+                        slot = f"슬롯 {command}" if command.isdecimal() else "전체 슬롯"
+                        cue = event.get("presentation")
+                        yield f"  [{slot}] {cue} ({raw})" if cue else f"  [{slot}] {raw}"
                     case "choice" | "sensei_text":
                         yield f"  {event['marker']} {event['text']}"
                     case "command":
