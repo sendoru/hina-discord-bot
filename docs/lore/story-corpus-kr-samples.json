@@ -1,0 +1,79 @@
+{
+  "source": {
+    "repository": "https://github.com/arisu-archive/bluearchive-data",
+    "edition": "global",
+    "commit": "351ea8afd717e7eca9a5fe8c772c4c7c100de788"
+  },
+  "episodes": {
+    "gehenna-2-16": {
+      "type": "main",
+      "source_id": 212160,
+      "group_ids": [
+        212160,
+        212161,
+        212162
+      ],
+      "kr_status": "confirmed",
+      "kr_released_by": "2026-11-10",
+      "evidence_url": "https://forum.nexon.com/bluearchive/board_view?board=1076&thread=3566313",
+      "evidence_note": "공식 한국 서버 공지의 제2부 Vol.1 2장 1~21화. 이 항목은 16화 본문, 영상, 다음 화 예고 그룹을 포함."
+    },
+    "gehenna-2-17": {
+      "type": "main",
+      "source_id": 212170,
+      "group_ids": [
+        212170
+      ],
+      "kr_status": "confirmed",
+      "kr_released_by": "2026-11-10",
+      "evidence_url": "https://forum.nexon.com/bluearchive/board_view?board=1076&thread=3566313",
+      "evidence_note": "공식 한국 서버 공지의 제2부 Vol.1 2장 1~21화 중 17화."
+    },
+    "serenade-prologue": {
+      "type": "event",
+      "source_id": 513,
+      "event_id": 833,
+      "group_ids": [
+        10031005
+      ],
+      "kr_status": "confirmed",
+      "kr_released_by": "2024-07-23",
+      "evidence_url": "https://apps.apple.com/kr/app/id1571873795",
+      "evidence_note": "넥슨 한국 App Store 1.66.291639의 소야곡 공개 및 Global 이벤트 833 리플레이 프롤로그 연결."
+    },
+    "eden-3-1": {
+      "type": "main",
+      "source_id": 33010,
+      "group_ids": [
+        33010
+      ],
+      "kr_status": "confirmed",
+      "kr_released_by": "2022-07-26",
+      "evidence_url": "https://mail.natgames.co.kr/bbs/board.php?bo_table=media_event&page=32&wr_id=74",
+      "evidence_note": "넥슨게임즈의 에덴조약 3장 전반 출시 발표. 1화만 포함."
+    },
+    "hina-bond-1": {
+      "type": "favor",
+      "source_id": 100042,
+      "character_id": 10004,
+      "group_ids": [
+        1000402
+      ],
+      "kr_status": "confirmed",
+      "kr_released_by": "2023-02-01",
+      "evidence_url": "https://www.youtube.com/watch?v=-mNQFj8pIFQ&t=14s",
+      "evidence_note": "한국어 인게임 인연 1화 심야의 회의 재생 기록 00:14, 2023-02-01은 보수적인 공개 확인 상한이며 최초 출시일은 미확인."
+    },
+    "gehenna-2-1": {
+      "type": "main",
+      "source_id": 212010,
+      "group_ids": [
+        212010
+      ],
+      "kr_status": "confirmed",
+      "kr_released_by": "2026-11-10",
+      "evidence_url": "https://forum.nexon.com/bluearchive/board_view?board=1076&thread=3566313",
+      "evidence_note": "공식 한국 서버 공지의 제2부 Vol.1 2장 1~21화 중 1화. 히나 부재 여부는 장면별 검수 대상."
+    }
+  }
+}
