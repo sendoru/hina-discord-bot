@@ -1,7 +1,7 @@
 """Content-free endpoints of known completed interactions, scoped to the owner/channel."""
 
-from datetime import UTC, datetime, timedelta
 import json
+from datetime import UTC, datetime, timedelta
 
 _DISCORD_EPOCH = datetime(2015, 1, 1, tzinfo=UTC)
 

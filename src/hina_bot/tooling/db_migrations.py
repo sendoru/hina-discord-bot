@@ -7,8 +7,8 @@ inference is performed by this path.
 
 from hina_bot.core.db_ddl import (
     DISCLOSURE_DDL,
-    LEDGER_DDL,
     INTERACTION_CHRONOLOGY_DDL,
+    LEDGER_DDL,
     MEMORY_ANNOTATION_DDL,
     SERVER_MEMORY_DDL,
     V1_TABLES,
@@ -28,7 +28,6 @@ from hina_bot.core.db_schema import (
     schema_versions,
     validate_schema,
 )
-
 from hina_bot.core.interaction_chronology import observe_completed
 
 from .maintenance_backup import database_signature
