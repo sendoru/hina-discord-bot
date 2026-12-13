@@ -424,6 +424,7 @@ def test_dashboard_read_only_pages_render(tmp_path):
     assert "Observability" in overview.text
     assert "Context" in overview.text
     assert "Memory ops" in overview.text
+    assert overview.text.count('href="/server-memory">Server Memory</a>') == 2
     assert 'href="/relationships"' in overview.text
     assert 'href="/state"' in overview.text
     assert "viewport-fit=cover" in overview.text
@@ -750,7 +751,8 @@ def test_keyboard_and_filter_accessibility_markup(tmp_path):
 
     client = dashboard_client(tmp_path)
     for path in ("/traces", "/memory", "/reconciliation", "/analytics",
-                 "/conversations", "/summaries", "/memory/cursors", "/state", "/relationships"):
+                 "/conversations", "/summaries", "/memory/cursors", "/state", "/relationships",
+                 "/server-memory"):
         response = client.get(path)
         parser = Labels()
         parser.feed(response.text)

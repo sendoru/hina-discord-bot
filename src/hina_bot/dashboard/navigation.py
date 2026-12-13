@@ -10,6 +10,7 @@ DASHBOARD_SECTIONS = (
     ("Observability", (("/traces", "Traces"), ("/analytics", "Analytics"), ("/usage", "Usage"))),
     ("Context", (
         ("/conversations", "Conversations"), ("/memory", "Memory"),
+        ("/server-memory", "Server Memory"),
         ("/relationships", "Relationships"), ("/state", "Memory & Context"),
     )),
     ("Memory ops", (
@@ -21,8 +22,6 @@ DASHBOARD_SECTIONS = (
 
 
 def current_section(path: str) -> tuple[str, str]:
-    if path == "/server-memory":
-        return "/memory", "서버 공유 기억"
     section = max(
         (
             (href, label)
