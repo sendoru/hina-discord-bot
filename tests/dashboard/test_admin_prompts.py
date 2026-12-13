@@ -221,3 +221,50 @@ def test_prompt_state_command_status_endpoint(tmp_path):
     assert script.status_code == 200
     assert "window.confirm" in script.text
     assert "/admin/commands/" in script.text
+
+
+def test_prompt_async_validation_and_queue_retry(tmp_path):
+    database = tmp_path / "hina.sqlite3"
+    _seed_dashboard_database(database)
+    app = create_app(DashboardSettings(
+        database_path=str(database),
+        usage_log_path=str(tmp_path / "usage.jsonl"),
+        event_log_path=str(tmp_path / "events.jsonl"),
+        write_enabled=True,
+    ))
+    base = {
+        "_csrf": app.state.admin_writer.csrf_token,
+        "_request_id": "a" * 32,
+        "action": "add",
+        "kind": "world_fact",
+        "id": "new.fact",
+        "content": "새 사실",
+        "keywords": "키워드",
+        "subjects": "히나",
+        "awareness": "",
+    }
+    headers = {"accept": "application/json"}
+    with TestClient(app) as client:
+        page = client.get("/admin/prompts")
+        assert 'data-prompt-row="instruction:existing.rule"' in page.text
+        assert 'data-prompt-row="world_fact:existing.fact"' in page.text
+        assert 'data-prompt-search' in page.text
+        assert '활성 본문 5/6000자' in page.text
+        assert 'value="" disabled selected' in page.text
+        assert 'href="/state"' in page.text
+        for field, value in (("awareness", ""), ("id", "bad id"), ("keywords", ""),
+                             ("subjects", ""), ("content", " "), ("timeline", "a" * 121)):
+            data = {**base, "awareness": "reported", field: value}
+            response = client.post("/admin/prompts/knowledge", data=data, headers=headers)
+            assert response.status_code == 422
+            assert response.json()["detail"]["field"] == field
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT COUNT(*) FROM admin_commands").fetchone()[0] == 0
+        data = {**base, "awareness": "reported"}
+        first = client.post("/admin/prompts/knowledge", data=data, headers=headers)
+        second = client.post("/admin/prompts/knowledge", data=data, headers=headers)
+        assert first.status_code == second.status_code == 202
+        assert first.json() == second.json()
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT COUNT(*) FROM admin_commands").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM runtime_knowledge").fetchone()[0] == 1
