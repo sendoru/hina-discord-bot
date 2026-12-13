@@ -226,6 +226,13 @@ class Store:
     def history(self, scope: Scope):
         return self._conversations.history(scope)
 
+    def interaction_history(self, scope: Scope) -> dict | None:
+        from .interaction_chronology import read_history
+
+        if self.memory_mode(scope) in {'off', 'write_only'} or not self.chat_log_enabled(scope):
+            return None
+        return read_history(self.db, scope.conversation)
+
     def latest_turn_at(self, user_id: int | str) -> str | None:
         return self._conversations.latest_turn_at(user_id)
 
@@ -471,6 +478,10 @@ class Store:
                 provenance["source_trigger_kind"] = "withdrawn"
                 values = (*values[:-1], json.dumps(provenance, ensure_ascii=False))
             self._conversations.write_turn(scope, values)
+            from .interaction_chronology import observe_completed
+
+            observe_completed(self.db, scope.conversation, scope.realm,
+                              str(scope.user_id), message_id, values[-1])
             self._conversations.write_shared_call(scope, message_id, name, content)
             self.db.commit()
         except BaseException:
@@ -700,6 +711,9 @@ class Store:
         if state is not None:
             state["withdrawn"] = True
         with self.db:
+            from .interaction_chronology import withdraw_source
+
+            withdraw_source(self.db, guild_id, channel_id, message_id)
             if guild_id is None:
                 self.db.execute(
                     """UPDATE turns SET context_provenance=json_set(
@@ -723,6 +737,7 @@ class Store:
                 "turns",
                 "shared_calls",
                 "shared_summaries",
+                "interaction_chronology",
                 "memory_extraction_cursors",
             ):
                 self.db.execute(f"DELETE FROM {table} WHERE realm=? AND user_id=?",
@@ -803,6 +818,7 @@ class Store:
                 "turns",
                 "shared_calls",
                 "shared_summaries",
+                "interaction_chronology",
                 "memory_extraction_cursors",
             ):
                 cursor = self.db.execute(f"DELETE FROM {table} WHERE scope LIKE ?", (prefix,))
@@ -845,6 +861,7 @@ class Store:
                 "turns",
                 "shared_calls",
                 "shared_summaries",
+                "interaction_chronology",
                 "memory_extraction_cursors",
             ):
                 cursor = self.db.execute(f"DELETE FROM {table} WHERE realm=?", (scope.realm,))
@@ -881,6 +898,7 @@ class Store:
                 "turns",
                 "shared_calls",
                 "shared_summaries",
+                "interaction_chronology",
                 "memory_items",
                 "memory_extraction_cursors",
                 "memory_reconciliation_proposals",

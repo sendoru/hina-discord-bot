@@ -60,7 +60,7 @@ def test_v1_store_requires_offline_upgrade_and_keeps_every_row(tmp_path):
             "SELECT component,version,name FROM schema_migrations ORDER BY component,version"
         )] == [("admin", 1, "admin-baseline-v1"), ("settings", 1, "settings-baseline-v1"),
                ("store", 1, "store-baseline-v1"), ("store", 2, "store-memory-annotations-v2"),
-               ("store", 3, "store-server-memory-v3"), ("store", 4, "store-disclosure-v4")]
+               ("store", 3, "store-server-memory-v3"), ("store", 4, "store-disclosure-v4"), ("store", 5, "store-interaction-chronology-v5")]
     Store.open_existing(str(path)).close()
     current = signature(path)
     assert prepare_database.prepare_database(path, apply=True, offline_confirmed=True) == ((), None)
@@ -89,7 +89,7 @@ def test_fresh_store_is_created_at_v3(tmp_path):
     store = Store.create(str(tmp_path / "fresh.sqlite3"))
     try:
         versions = db_schema.schema_versions(store.db)
-        assert versions["store"] == len(db_schema.HISTORY["store"]) == 4
+        assert versions["store"] == len(db_schema.HISTORY["store"]) == 5
         assert store.db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='memory_item_annotations'"
         ).fetchone()

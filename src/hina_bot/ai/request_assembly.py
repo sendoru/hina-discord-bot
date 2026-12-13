@@ -517,6 +517,11 @@ class RequestAssembler(BaseLLM):
             ],
             "lore_reference": references,
         }
+        chronology_reader = getattr(store, "interaction_history", None)
+        if use_memory and callable(chronology_reader):
+            chronology = chronology_reader(scope)
+            if chronology:
+                context["current_speaker"]["interaction_history"] = chronology
         server_reader = CURRENT_SERVER_READER.get()
         if server_reader and scope.guild_id is not None:
             rows = await server_reader(visible_content)
