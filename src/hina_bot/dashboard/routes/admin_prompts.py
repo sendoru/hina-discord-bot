@@ -8,12 +8,20 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from hina_bot.core.instructions import (
-    InstructionRegistry, MAX_ACTIVE_CHARS, MAX_ITEM_CHARS, MAX_ITEMS as MAX_INSTRUCTIONS,
+    MAX_ACTIVE_CHARS,
+    MAX_ITEM_CHARS,
+    InstructionRegistry,
 )
+from hina_bot.core.instructions import MAX_ITEMS as MAX_INSTRUCTIONS
 from hina_bot.core.runtime_knowledge import (
-    KNOWLEDGE_LEVELS, MAX_CONTENT_CHARS, MAX_ITEMS as MAX_KNOWLEDGE,
-    MAX_VALUES, MAX_VALUE_CHARS, RuntimeKnowledgeRegistry, _split_values,
+    KNOWLEDGE_LEVELS,
+    MAX_CONTENT_CHARS,
+    MAX_VALUE_CHARS,
+    MAX_VALUES,
+    RuntimeKnowledgeRegistry,
+    _split_values,
 )
+from hina_bot.core.runtime_knowledge import MAX_ITEMS as MAX_KNOWLEDGE
 
 from ..admin_write import AdminCommandWriter
 from ..repository import AdminRepository
