@@ -150,7 +150,7 @@
     try {
       if (!job.id) {
         status(node, "Submitting…");
-        const response = await request(job.form.action, {
+        const response = await request(job.url, {
           method: "POST", headers: { Accept: "application/json" }, body: job.body,
         });
         if (response.status >= 400 && response.status < 500) {
@@ -247,12 +247,13 @@
       return;
     }
     event.preventDefault();
-    const section = form.action.endsWith("/instruction") ? "instruction" : "knowledge";
+    const url = new URL(form.getAttribute("action"), window.location.href).href;
+    const section = new URL(url).pathname.endsWith("/instruction") ? "instruction" : "knowledge";
     const target = (section === "instruction" ? "instruction" : body.get("kind")) +
       ":" + (body.get("id") || "").trim().toLowerCase();
     const key = wrapper.dataset.promptRow || "add:" + section;
     if (pending.has(key) || Array.from(pending.values()).some((job) => job.target === target)) return;
-    const job = { key, section, target, action, form, wrapper, body, id: null, result: null, running: false };
+    const job = { key, section, target, action, form, wrapper, body, url, id: null, result: null, running: false };
     pending.set(key, job);
     form.inert = true;
     form.setAttribute("aria-busy", "true");
