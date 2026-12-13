@@ -133,3 +133,41 @@ def test_recent_and_older_historical_times_use_same_trusted_timezone():
     assert recent["at_local"] == "2026-10-20T12:32+09:00"
     assert recent["elapsed_minutes"] == 1
     assert "at_local" not in context["personal_recent_conversation"][0]
+
+
+def test_reply_target_names_use_only_matching_admitted_authors():
+    context = {
+        "current_speaker": {"user_id": "B", "name": "Current"},
+        "active_reply_chain": [
+            {"message_id": "10", "role": "user", "author_user_id": "A", "name": "Old A"},
+        ],
+        "channel_recent_messages": [
+            {"message_id": "11", "role": "user", "author_user_id": "A", "name": "New A"},
+            {"message_id": "12", "role": "assistant", "reply_target_user_id": "A",
+             "reply_to_message_id": "10", "content": "old name"},
+            {"message_id": "13", "role": "assistant", "reply_target_user_id": "B",
+             "reply_to_message_id": "11", "content": "not A"},
+            {"message_id": "14", "role": "assistant", "reply_target_user_id": "A",
+             "content": "ambiguous name"},
+            {"message_id": "15", "role": "assistant", "reply_target_user_id": "C",
+             "reply_to_message_id": "11", "content": "unknown name"},
+            {"message_id": "16", "role": "assistant", "content": "unknown recipient"},
+            {"message_id": "17", "role": "user", "author_user_id": "D", "name": "Other"},
+            {"message_id": "18", "role": "assistant", "reply_target_user_id": "D",
+             "reply_to_message_id": "missing", "content": "known ID only"},
+        ],
+        "public_server_context": [{"user_id": "C", "name": "Outside channel"}],
+    }
+    projected = project_dialogue_context(context)
+    rows = projected["channel_recent_messages"]
+    assert [r.get("reply_target_name") for r in rows] == [
+        None, "Old A", "Current", None, None, None, None, "Other",
+    ]
+    assert [r["message_id"] for r in rows] == [
+        r["message_id"] for r in context["channel_recent_messages"]
+    ]
+    assert rows[1]["relation_to_current_speaker"] == "hina_reply_to_other"
+    assert rows[2]["relation_to_current_speaker"] == "hina_reply_to_current"
+    assert rows[5]["relation_to_current_speaker"] == "unknown_addressee"
+    assert all("reply_target_name" not in r for r in context["channel_recent_messages"])
+    assert read_reference_context(reference_context_blocks(projected)) == projected
