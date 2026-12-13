@@ -119,6 +119,16 @@ limits, knowledge kind/awareness validation, and keyword/subject bounds. Remove 
 explicit confirmation. Submitted instruction/knowledge bodies are scrubbed from the admin-command row
 after completion.
 
+The inventory starts with compact, expandable read-only rows and separate edit controls. Search
+matches persisted ID/content/keywords/subjects; kind and enabled filters are local to the page.
+The counts and character limits come from the registries. New knowledge requires an explicit
+awareness choice. Field validation runs before enqueueing, and the bot repeats validation when
+executing the command (including state-dependent limits). With JavaScript, item-level updates
+preserve other drafts and filters; uncertain submissions can be reconciled with the original
+request nonce via Check again. A normal form submission remains available as a fallback.
+Server/user notes remain in Memory & Context (`/state`), not in the global prompt registries.
+This UI does not change knowledge retrieval, scopes, or prompt assembly.
+
 ## Runtime configuration editing
 
 The runtime editor never updates `runtime_config` directly. POST actions append `runtime.set`,
