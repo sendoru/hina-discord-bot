@@ -4239,3 +4239,53 @@ pre {
   .usage-period:has(.usage-custom-dates[hidden]) { grid-template-columns: minmax(0, 1fr); }
   .usage-mid-date { display: none; }
 }
+
+
+/* Prompt State: compact persisted rows; expand only the item being inspected. */
+.prompt-filter-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.prompt-row {
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+.prompt-row[hidden], [data-prompt-empty][hidden], [data-prompt-status][hidden],
+[data-prompt-notice][hidden] { display: none; }
+.prompt-row-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 10px 4px;
+  cursor: pointer;
+  list-style: none;
+}
+.prompt-row-head::-webkit-details-marker { display: none; }
+.prompt-row-head > code { overflow-wrap: anywhere; }
+.prompt-row-head > code::before { content: "▸ "; }
+.prompt-row[open] > .prompt-row-head > code::before { content: "▾ "; }
+.prompt-preview {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+.prompt-read { padding: 4px 4px 12px; overflow-wrap: anywhere; }
+.prompt-read pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 8px; }
+.prompt-read p { margin: 4px 0; font-size: 13px; }
+.prompt-edit > summary { cursor: pointer; padding: 8px 4px; }
+.prompt-edit > form { margin-top: 8px; }
+.prompt-status { overflow-wrap: anywhere; }
+.prompt-filters [data-prompt-count] { margin-bottom: 0; }
+.prompt-editor-card [aria-invalid="true"] { outline: 2px solid currentColor; }
+@media (max-width: 600px) {
+  .prompt-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .prompt-filter-grid > label:first-child { grid-column: 1 / -1; }
+  .prompt-row-head { grid-template-columns: minmax(0, 1fr) auto; min-height: 44px; }
+  .prompt-row-head > .muted { grid-column: 1 / -1; font-size: 12px; }
+  .prompt-row-head .status-badge { white-space: nowrap; }
+}

@@ -974,3 +974,67 @@ def test_browser_sticky_navigation(runtime_browser, mode):
         if width != 1440:
             assert section_nav.bounding_box()["y"] >= header.bounding_box()["height"]
         assert page.evaluate("document.documentElement.scrollWidth") == width
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_browser_prompt_state_preserves_drafts_and_filters(runtime_browser, width):
+    from urllib.parse import parse_qs
+
+    from playwright.sync_api import expect
+
+    from hina_bot.core.admin_db import AdminDatabase
+    from hina_bot.core.instructions import InstructionRegistry
+
+    page, database = runtime_browser
+    admin = AdminDatabase.create(str(database))
+    try:
+        registry = InstructionRegistry(admin)
+        registry.add("prompt.first", "fixture first")
+        registry.add("prompt.other", "fixture other")
+    finally:
+        admin.close()
+
+    def submit(route):
+        response = route.fetch()
+        command_id = response.json()["command_id"]
+        form = parse_qs(route.request.post_data or "")
+        with closing(sqlite3.connect(database)) as db:
+            if form["text"][0] == "reject":
+                db.execute("UPDATE admin_commands SET status='failed',error_message='fixture rejection' WHERE id=?",
+                           (command_id,))
+            else:
+                db.execute("UPDATE instructions SET text=? WHERE id=?", (form["text"][0], form["id"][0]))
+                db.execute("UPDATE admin_commands SET status='succeeded' WHERE id=?", (command_id,))
+            db.commit()
+        route.fulfill(response=response)
+
+    page.route("**/admin/prompts/instruction", submit)
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto("/admin/prompts")
+    page.evaluate("window.promptTestSentinel = 123")
+    search = page.locator("[data-prompt-search]")
+    search.fill("prompt")
+    first = page.locator('[data-prompt-row="instruction:prompt.first"]')
+    other = page.locator('[data-prompt-row="instruction:prompt.other"]')
+    expect(first.locator("textarea")).to_be_hidden()
+    assert page.evaluate("document.documentElement.scrollWidth") == width
+    for row in (first, other):
+        row.locator(".prompt-row-head").click()
+        row.locator(".prompt-edit > summary").click()
+    other.locator("textarea").fill("unsaved draft")
+    first.locator("textarea").fill("reject")
+    first.locator('button[value="edit"]').click()
+    expect(first.locator("[data-prompt-status]")).to_contain_text("fixture rejection")
+    expect(first.locator("textarea")).to_have_value("reject")
+    first.locator("textarea").fill("updated")
+    first.locator('button[value="edit"]').click()
+    expect(first.locator("[data-prompt-status]")).to_contain_text("Applied")
+    expect(first.locator("[data-prompt-content]")).to_have_text("updated")
+    expect(other.locator("textarea")).to_have_value("unsaved draft")
+    assert search.input_value() == "prompt"
+    assert page.evaluate("window.promptTestSentinel") == 123
+    page.locator("[data-prompt-kind]").select_option("world_fact")
+    expect(first).to_be_hidden()
+    page.locator("[data-prompt-kind]").select_option("")
+    expect(other.locator("textarea")).to_have_value("unsaved draft")
+    assert page.evaluate("document.documentElement.scrollWidth") == width

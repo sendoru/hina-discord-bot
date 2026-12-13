@@ -4,10 +4,24 @@ import json
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from hina_bot.core.runtime_knowledge import KNOWLEDGE_LEVELS
+from hina_bot.core.instructions import (
+    MAX_ACTIVE_CHARS,
+    MAX_ITEM_CHARS,
+    InstructionRegistry,
+)
+from hina_bot.core.instructions import MAX_ITEMS as MAX_INSTRUCTIONS
+from hina_bot.core.runtime_knowledge import (
+    KNOWLEDGE_LEVELS,
+    MAX_CONTENT_CHARS,
+    MAX_VALUE_CHARS,
+    MAX_VALUES,
+    RuntimeKnowledgeRegistry,
+    _split_values,
+)
+from hina_bot.core.runtime_knowledge import MAX_ITEMS as MAX_KNOWLEDGE
 
 from ..admin_write import AdminCommandWriter
 from ..repository import AdminRepository
@@ -50,10 +64,30 @@ def _read_model(repository: AdminRepository) -> dict[str, object]:
         "knowledge": knowledge,
         "actions": actions,
         "awareness_levels": sorted(KNOWLEDGE_LEVELS),
+        "limits": {
+            "instructions": MAX_INSTRUCTIONS, "instruction_chars": MAX_ITEM_CHARS,
+            "active_chars": MAX_ACTIVE_CHARS, "knowledge": MAX_KNOWLEDGE,
+            "content_chars": MAX_CONTENT_CHARS, "values": MAX_VALUES,
+            "value_chars": MAX_VALUE_CHARS,
+        },
+        "active_chars": sum(len(row["text"]) for row in instructions if row["enabled"]),
+        "knowledge_counts": {
+            kind: sum(row["kind"] == kind for row in knowledge)
+            for kind in ("world_fact", "interpretation")
+        },
     }
 
 
-def _redirect(command_id: int) -> RedirectResponse:
+def _validate(field, validator, value):
+    try:
+        return validator(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"field": field, "message": str(exc)}) from exc
+
+
+def _redirect(request: Request, command_id: int):
+    if request.headers.get("accept") == "application/json":
+        return JSONResponse({"command_id": command_id}, status_code=202)
     return RedirectResponse(
         url="/admin/prompts?" + urlencode({"queued": str(command_id)}),
         status_code=303,
@@ -100,15 +134,14 @@ def build_router(
         request_id = form.get("_request_id", "")
         if action not in {"add", "edit", "enable", "disable", "remove"}:
             raise HTTPException(status_code=422, detail="unsupported instruction action")
-        if not identifier:
-            raise HTTPException(status_code=422, detail="instruction id is required")
+        identifier = _validate("id", InstructionRegistry._validate_id, identifier)
         if action == "remove" and form.get("confirm") != "yes":
             raise HTTPException(status_code=422, detail="remove confirmation is required")
 
         payload: dict[str, object] = {"id": identifier}
         queue_action = f"instruction.{action}"
         if action in {"add", "edit"}:
-            payload["text"] = form.get("text", "")
+            payload["text"] = _validate("text", InstructionRegistry._validate_text, form.get("text", ""))
         elif action in {"enable", "disable"}:
             queue_action = "instruction.state"
             payload["enabled"] = action == "enable"
@@ -119,7 +152,7 @@ def build_router(
             target=identifier,
             payload=payload,
         )
-        return _redirect(command_id)
+        return _redirect(request, command_id)
 
     @router.post("/admin/prompts/knowledge")
     async def knowledge_action(request: Request):
@@ -132,24 +165,23 @@ def build_router(
             raise HTTPException(status_code=422, detail="unsupported knowledge action")
         if kind not in {"world_fact", "interpretation"}:
             raise HTTPException(status_code=422, detail="invalid knowledge kind")
-        if not identifier:
-            raise HTTPException(status_code=422, detail="knowledge id is required")
+        identifier = _validate("id", RuntimeKnowledgeRegistry.validate_id, identifier)
         if action == "remove" and form.get("confirm") != "yes":
             raise HTTPException(status_code=422, detail="remove confirmation is required")
 
         payload: dict[str, object] = {"id": identifier, "kind": kind}
         queue_action = f"knowledge.{action}"
         if action in {"add", "edit"}:
-            awareness = form.get("awareness", "")
-            if awareness not in KNOWLEDGE_LEVELS:
-                raise HTTPException(status_code=422, detail="invalid knowledge awareness")
+            awareness = _validate("awareness", RuntimeKnowledgeRegistry.validate_awareness, form.get("awareness", ""))
+            _validate("keywords", _split_values, form.get("keywords", ""))
+            _validate("subjects", _split_values, form.get("subjects", ""))
             payload.update(
                 {
-                    "content": form.get("content", ""),
+                    "content": _validate("content", RuntimeKnowledgeRegistry.validate_content, form.get("content", "")),
                     "keywords": form.get("keywords", ""),
                     "subjects": form.get("subjects", ""),
                     "awareness": awareness,
-                    "timeline": form.get("timeline", ""),
+                    "timeline": _validate("timeline", RuntimeKnowledgeRegistry.validate_timeline, form.get("timeline", "")),
                 }
             )
         elif action in {"enable", "disable"}:
@@ -162,6 +194,6 @@ def build_router(
             target=f"{kind}:{identifier}",
             payload=payload,
         )
-        return _redirect(command_id)
+        return _redirect(request, command_id)
 
     return router
