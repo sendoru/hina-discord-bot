@@ -26,6 +26,7 @@
   <article class="card"><span>Extraction traces found</span><strong>{{ data.extraction_traces|length }}</strong></article>
 </section>
 
+<script defer src="{{ static_asset('proposal-comparison.js') }}"></script>
 <div class="compare-grid proposal-comparison">
   {% for label, item, side in [("Target / old", data.target_item, "target"), ("New", data.new_item, "new")] %}
   <section class="panel compare-card {{ side }}">
@@ -33,25 +34,28 @@
       <h2>{{ label }}</h2>
       <a href="/memory/{{ item.id }}">Memory #{{ item.id }}</a>
     </div>
-    <h3>Content</h3>
-    <div class="message" data-copy-block>{{ item.content }}</div>
-    <dl class="metadata compact">
-      <div><dt>Kind</dt><dd>{{ item.kind }}</dd></div>
-      <div><dt>Disclosure</dt><dd>{{ item.disclosure }}</dd></div>
-      <div><dt>Confidence</dt><dd>{{ "%.3f"|format(item.confidence) }}</dd></div>
-      <div><dt>Origin</dt><dd>{{ scope_origin(item.origin_display, item.origin_channel_id, item.guild_name, item.channel_name) }}</dd></div>
-      <div><dt>Captured</dt><dd>{{ "public" if item.origin_public_at_capture else "private" }}</dd></div>
-      <div><dt>Created / updated</dt><dd>{{ item.created_at | localtime }}<br>{{ item.updated_at | localtime }}</dd></div>
-    </dl>
-    <h3>Source message IDs</h3>
-    {% if item.source_message_ids_decoded %}
-      <div class="chips">
-      {% for source_id in item.source_message_ids_decoded %}<code class="chip" data-copy-text="{{ source_id }}">{{ source_id }}</code>{% endfor %}
-      </div>
-    {% else %}<p class="muted">None</p>{% endif %}
-    {% if item.relationship_evidence_decoded %}
-      <details><summary>Relationship evidence</summary><pre>{{ item.relationship_evidence_decoded | tojson(indent=2) }}</pre></details>
-    {% endif %}
+    <p class="proposal-preview">{{ item.comparison_preview }}</p>
+    <details class="proposal-content" data-proposal-content>
+      <summary>Full content and metadata · {{ label }}</summary>
+      <div class="message" data-copy-block>{{ item.content }}</div>
+      <dl class="metadata compact">
+        <div><dt>Kind</dt><dd>{{ item.kind }}</dd></div>
+        <div><dt>Disclosure</dt><dd>{{ item.disclosure }}</dd></div>
+        <div><dt>Confidence</dt><dd>{{ "%.3f"|format(item.confidence) }}</dd></div>
+        <div><dt>Origin</dt><dd>{{ scope_origin(item.origin_display, item.origin_channel_id, item.guild_name, item.channel_name) }}</dd></div>
+        <div><dt>Captured</dt><dd>{{ "public" if item.origin_public_at_capture else "private" }}</dd></div>
+        <div><dt>Created / updated</dt><dd>{{ item.created_at | localtime }}<br>{{ item.updated_at | localtime }}</dd></div>
+      </dl>
+      <h3>Source message IDs</h3>
+      {% if item.source_message_ids_decoded %}
+        <div class="chips">
+        {% for source_id in item.source_message_ids_decoded %}<code class="chip" data-copy-text="{{ source_id }}">{{ source_id }}</code>{% endfor %}
+        </div>
+      {% else %}<p class="muted">None</p>{% endif %}
+      {% if item.relationship_evidence_decoded %}
+        <details><summary>Relationship evidence</summary><pre>{{ item.relationship_evidence_decoded | tojson(indent=2) }}</pre></details>
+      {% endif %}
+    </details>
   </section>
   {% endfor %}
 </div>

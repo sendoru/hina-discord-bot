@@ -590,8 +590,11 @@ The reconciliation table reserves readable widths for identifiers, owner/origin,
 and timestamps. Target/new content uses bounded three-line previews with links to the full memory
 items. Narrow viewports scroll within the table instead of compressing metadata into vertical letters.
 
-Proposal detail compares old/new content and provenance side by side, resolves source message IDs
-against bounded raw turns when still available, and follows retained source `turn_id` values into
+Proposal detail presents old/new content and provenance side by side on wider screens. At 720px
+and below, the two full-width previews are stacked, with long previews starting near the first
+change. Open each item's **Full content and metadata** to read and copy the original text or see
+its source IDs. Proposal detail resolves source message IDs against bounded raw turns when still
+available and follows retained source `turn_id` values into
 `extract_memory_items_shadow` and `memory.shadow_extraction` usage rows. Telemetry rotation or raw
 retention can make some of this context unavailable; the UI treats that as normal partial evidence.
 

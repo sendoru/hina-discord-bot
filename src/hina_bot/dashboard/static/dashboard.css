@@ -3975,6 +3975,19 @@ pre {
 .error-page { max-width: 38rem; }
 .error-page .button { border: 1px solid var(--border-strong); }
 .proposal-comparison .panel-heading { flex-wrap: wrap; }
+.proposal-comparison {
+  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.proposal-preview { display: none; }
+.proposal-content > summary {
+  display: list-item;
+  min-height: 36px;
+  padding-block: var(--space-2);
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.proposal-content > .metadata { margin-top: var(--space-3); }
 
 .admin-disclosure > summary,
 .state-audit > summary {
@@ -4231,8 +4244,23 @@ pre {
   .proposal-comparison .chip { white-space: normal; }
 }
 
-@media (min-width: 360px) and (max-width: 1000px) {
-  .proposal-comparison { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 720px) {
+  .proposal-comparison .compare-card { margin-bottom: 0; }
+  .proposal-comparison {
+    grid-template-columns: minmax(0, 1fr);
+    margin-bottom: var(--space-4);
+  }
+  .proposal-preview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    margin: var(--space-1) 0;
+    line-height: 1.55;
+  }
+  .proposal-content { margin-top: 0; }
+  .proposal-content > summary { min-height: 44px; }
 }
 
 @media (max-width: 380px) {

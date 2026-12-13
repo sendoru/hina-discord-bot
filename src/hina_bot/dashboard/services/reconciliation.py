@@ -10,6 +10,24 @@ from .base import Page, _decode_json
 from .memory import MemoryService
 
 
+def _comparison_previews(target: str, new: str) -> tuple[str, str]:
+    target, new = (" ".join(text.split()) for text in (target, new))
+    limit = 96
+    first_change = next(
+        (index for index, (before, after) in enumerate(zip(target, new)) if before != after),
+        min(len(target), len(new)),
+    )
+    start = max(0, first_change - 32) if target != new and first_change >= limit - 20 else 0
+    end = start + limit
+    prefix = "…" if start else ""
+
+    def excerpt(text: str) -> str:
+        suffix = "…" if len(text) > end else ""
+        return prefix + text[start:end].strip() + suffix
+
+    return excerpt(target), excerpt(new)
+
+
 class ReconciliationService(MemoryService):
     def __init__(
         self,
@@ -179,6 +197,9 @@ class ReconciliationService(MemoryService):
                 channel_key="origin_channel_id",
             )
 
+        target_item["comparison_preview"], new_item["comparison_preview"] = _comparison_previews(
+            target_item["content"], new_item["content"],
+        )
         all_source_ids = tuple(
             dict.fromkeys(
                 (
