@@ -16,9 +16,10 @@
     for (const row of rows()) {
       const haystack = (row.querySelector("summary").textContent + " " +
         row.querySelector(".prompt-read").textContent).toLowerCase();
-      row.hidden = !(terms.every((term) => haystack.includes(term)) &&
+      const matches = terms.every((term) => haystack.includes(term)) &&
         (!kind?.value || row.dataset.kind === kind.value) &&
-        (!enabled?.value || row.dataset.enabled === enabled.value));
+        (!enabled?.value || row.dataset.enabled === enabled.value);
+      row.hidden = !matches && !pending.has(row.dataset.promptRow);
       if (!row.hidden) visible++;
     }
     for (const list of document.querySelectorAll("[data-prompt-list]")) {
@@ -88,6 +89,18 @@
         if (job.action === "remove") oldRow?.remove();
         else if (oldRow) {
           nextRow.open = oldRow.open;
+          // State changes do not save text edits; retain a draft on that row too.
+          if (["enable", "disable"].includes(job.action)) {
+            const edit = nextRow.querySelector(".prompt-edit");
+            edit.open = oldRow.querySelector(".prompt-edit").open;
+            const nextForm = nextRow.querySelector("form");
+            for (const input of job.form.querySelectorAll("textarea, input[type=text], select")) {
+              const replacement = nextForm.elements.namedItem(input.name);
+              if (replacement && input.value !== (input.tagName === "SELECT"
+                ? Array.from(input.options).find((option) => option.defaultSelected)?.value
+                : input.defaultValue)) replacement.value = input.value;
+            }
+          }
           oldRow.replaceWith(nextRow);
         } else {
           list.append(nextRow);
@@ -120,6 +133,7 @@
       : current?.querySelector("[data-prompt-status]");
     status(node, message, error);
     status(globalNotice, message, error);
+    filter();
     if (field) {
       const input = job.form.elements.namedItem(field);
       if (input instanceof HTMLElement) {
