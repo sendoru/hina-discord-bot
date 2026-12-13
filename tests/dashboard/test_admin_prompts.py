@@ -250,6 +250,7 @@ def test_prompt_async_validation_and_queue_retry(tmp_path):
         assert 'data-prompt-row="world_fact:existing.fact"' in page.text
         assert 'data-prompt-search' in page.text
         assert '활성 본문 5/6000자' in page.text
+        assert 'keywords/subjects 각각 20개, 개당 60자' in page.text
         assert 'value="" disabled selected' in page.text
         assert 'href="/state"' in page.text
         for field, value in (("awareness", ""), ("id", "bad id"), ("keywords", ""),
