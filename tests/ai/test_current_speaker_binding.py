@@ -101,11 +101,13 @@ async def test_current_speaker_is_explicitly_bound_to_visible_user_turn():
         assert other["name"] == "sendol"
         assert other["is_current_speaker"] is False
         assert other_reply["reply_target_user_id"] == "111"
+        assert other_reply["reply_target_name"] == "sendol"
         assert other_reply["reply_target_is_current_speaker"] is False
         assert current["user_id"] == "222"
         assert current["name"] == "titn"
         assert current["is_current_speaker"] is True
         assert current_reply["reply_target_user_id"] == "222"
+        assert current_reply["reply_target_name"] == "titn"
         assert current_reply["reply_target_is_current_speaker"] is True
         assert "is_current_speaker" not in channel_context[0]
         assert "reply_target_is_current_speaker" not in channel_context[1]
