@@ -236,6 +236,12 @@ class Store:
     def latest_turn_at(self, user_id: int | str) -> str | None:
         return self._conversations.latest_turn_at(user_id)
 
+    def interaction_candidates(self, scope: Scope, *, accessible, oldest, lower, upper):
+        from .interaction_history_candidates import candidates
+
+        return candidates(self.db, scope, accessible=accessible, oldest=oldest,
+                          lower=lower, upper=upper)
+
     def chat_history_records(self, scope: Scope, message_ids):
         return self._conversations.chat_history_records(scope, message_ids)
 
