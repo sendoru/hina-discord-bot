@@ -10,4 +10,5 @@ def load_prompt(name: str, *, section: str = "integration") -> str:
         files("hina_bot")
         .joinpath("prompts", section, name)
         .read_text(encoding="utf-8")
+        .rstrip()
     )

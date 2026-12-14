@@ -54,6 +54,13 @@ def test_static_answer_policies_are_loaded_from_named_resources():
         assert policy == load_prompt(name)
 
 
+def test_pdf_removal_preserves_one_blank_line_between_remaining_prompts():
+    from hina_bot.ai.pdf_transport import DOCUMENT_GUIDANCE, strip_document_instructions
+
+    result = strip_document_instructions("a\n\nb\n\nc\n\nd", ["b", "c"])
+    assert result == "a\n\nd\n\n" + DOCUMENT_GUIDANCE
+
+
 def test_prompt_loader_caches_resource_text():
     assert load_prompt("base.md") is load_prompt("base.md")
 
