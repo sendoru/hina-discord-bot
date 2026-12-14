@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-from importlib.resources import files
 from pathlib import Path
 
 from hina_bot.core.admin_db import AdminDatabase
@@ -49,9 +48,10 @@ class LLM:
         self._decision_clients = {}
         self._output_repairs = {}
         self.client = client
-        self.character = (Path(settings.prompt_path).read_text(encoding="utf-8")
-                          if settings.prompt_path else
-                          files("hina_bot").joinpath("prompts/hina.md").read_text(encoding="utf-8"))
+        self.character = (
+            Path(settings.prompt_path).read_text(encoding="utf-8").rstrip()
+            if settings.prompt_path else load_prompt("hina.md", section="")
+        )
         # Ownership of an explicitly supplied admin database transfers to this LLM.
         # Without one, existing Registry(None) read/disabled-write semantics apply.
         self.admin_db = admin_db
@@ -166,7 +166,7 @@ class LLM:
         special = (scope.guild_id is None and self.settings.special_dm_user_id is not None
                    and scope.user_id == self.settings.special_dm_user_id)
         filename = "special_dm.md" if special else "ordinary_relationship.md"
-        return files("hina_bot").joinpath("prompts/" + filename).read_text(encoding="utf-8")
+        return load_prompt(filename, section="")
 
     def runtime_lore_references(self, content: str) -> list[dict]:
         """Keep the existing bounded runtime-knowledge lookup in full mode."""

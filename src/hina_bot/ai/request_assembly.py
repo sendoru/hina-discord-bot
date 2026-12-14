@@ -905,13 +905,14 @@ class RequestAssembler(BaseLLM):
         if CURRENT_AUDIO_UNAVAILABLE.get():
             instruction_parts.append(AUDIO_UNAVAILABLE_POLICY)
             instruction_group_chars["instruction_response_chars"] += len(AUDIO_UNAVAILABLE_POLICY)
-        instructions = "\n".join(instruction_parts)
+        separator = "\n\n"
+        instructions = separator.join(instruction_parts)
         if vision_policy_prepared:
             # The wrapper normally appends this policy at send time. For PDF
             # preparation we need the same source in the logical request so a
             # stored continuation can safely remove exactly the moved components.
             instructions = (instructions.rstrip() + "\n\n" + VISION_INPUT_POLICY).strip()
-        instruction_separator_chars = max(0, len(instruction_parts) - 1)
+        instruction_separator_chars = len(separator) * (len(instruction_parts) - 1)
         request_input_chars = _serialized_chars(messages)
         self.usage.routing_event(
             "context.size",

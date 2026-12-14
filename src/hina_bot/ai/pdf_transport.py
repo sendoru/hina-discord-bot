@@ -577,7 +577,12 @@ def strip_document_instructions(instructions, sources):
         needle = "\n" + source + "\n"
         if wrapped.count(needle) != 1:
             return None
-        result = wrapped.replace(needle, "\n", 1)[1:-1]
+        # Consume one full separator when removing a blank-line-delimited part.
+        before, _, after = wrapped.partition(needle)
+        if before.endswith("\n") and after.startswith("\n"):
+            result = (before + after)[1:-1]
+        else:
+            result = (before + "\n" + after)[1:-1]
     return result.rstrip() + "\n\n" + DOCUMENT_GUIDANCE
 
 

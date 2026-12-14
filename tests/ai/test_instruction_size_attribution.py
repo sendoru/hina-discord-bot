@@ -58,11 +58,14 @@ async def test_instruction_size_telemetry_matches_assembled_request(tmp_path):
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
     usage_path = tmp_path / "usage.jsonl"
+    character = tmp_path / "character.md"
+    character.write_bytes(b"  character\r\n\r\nsecond line\r\n \t\r\n")
     llm = LLM(
         Settings(discord_token="test", openai_api_key="test",
             db_path=str(tmp_path / "instructions.sqlite3"),
             usage_log_path=str(usage_path),
             chat_web_search=False,
+            prompt_path=str(character),
         ),
         client=client,
     )
@@ -80,6 +83,9 @@ async def test_instruction_size_telemetry_matches_assembled_request(tmp_path):
         store.close()
 
     payload = calls[-1]
+    assert "\n\n  character\n\nsecond line\n\n" in payload["instructions"]
+    assert "\n\n\n" not in payload["instructions"]
+    assert not payload["instructions"].endswith("\n")
     rows = [json.loads(line) for line in usage_path.read_text().splitlines()]
     size = next(row for row in rows if row.get("operation") == "context.size")
 
