@@ -21,6 +21,12 @@ from hina_bot.core.observability import CURRENT_TURN_ID
 from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
 
+PROPOSAL_PREFIX = "같은 범위에서 수집한 한국어 운영 메모입니다. " * 38
+PROPOSAL_CONTENTS = (
+    PROPOSAL_PREFIX + "기존 값을 유지합니다.",
+    PROPOSAL_PREFIX + "변경된 값을 적용합니다.",
+)
+
 
 def build_fixture(root: Path):
     app = dashboard_client(root).app
@@ -36,7 +42,9 @@ def build_fixture(root: Path):
             CURRENT_TURN_ID.reset(token)
         store.add_memory_item(scope, content[:MEMORY_CONTENT_MAX_CHARS], kind="fact", disclosure="local", confidence=0.7)
     with store.db:
-        store.db.execute("UPDATE memory_items SET content=? WHERE id IN (1,2)", (content,))
+        store.db.executemany("UPDATE memory_items SET content=? WHERE id=?", (
+            (body, item_id) for item_id, body in enumerate(PROPOSAL_CONTENTS, start=1)
+        ))
     store.close()
     long_id = "long-trace-" + "0123456789abcdef" * 12
     timestamp = "2026-09-22T00:00:00+00:00"
@@ -76,6 +84,60 @@ def build_fixture(root: Path):
             for row in rows:
                 stream.write(json.dumps(row, ensure_ascii=False) + "\n")
     return app, long_id
+
+
+def review_proposal(browser, base_url, screenshots, errors):
+    results = []
+    for width in (320, 360, 390, 420, 720, 721, 768, 1024, 1440, 1920):
+        context = browser.new_context(
+            viewport={"width": width, "height": 900},
+            is_mobile=width <= 420, has_touch=width <= 420,
+            permissions=["clipboard-read", "clipboard-write"],
+        )
+        try:
+            page = context.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            path = "/reconciliation/1"
+            assert page.goto(base_url + path).status == 200
+            comparison = page.locator(".proposal-comparison")
+            cards = comparison.locator(".compare-card")
+            old, new = cards.all()
+            old_body, new_body = comparison.locator("[data-copy-block]").all()
+            compact = width <= 720
+            assert old_body.is_visible() is not compact
+            assert new_body.is_visible() is not compact
+            old_box, new_box = old.bounding_box(), new.bounding_box()
+            assert (old_box["x"] == new_box["x"]) is compact
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+            page.screenshot(path=str(screenshots / f"{width}-proposal.png"))
+            if compact:
+                assert old.locator(".proposal-preview").inner_text().endswith("기존 값을 유지합니다.")
+                assert new.locator(".proposal-preview").inner_text().endswith("변경된 값을 적용합니다.")
+                opener = old.get_by_text("Full content and metadata", exact=False)
+                opener.focus()
+                page.keyboard.press("Enter")
+                assert old_body.inner_text() == PROPOSAL_CONTENTS[0]
+                assert new_body.is_hidden()
+                old.get_by_role("button", name="Copy", exact=True).click()
+                assert page.evaluate("navigator.clipboard.readText()") == PROPOSAL_CONTENTS[0]
+                new.locator("summary").first.click()
+                assert new_body.inner_text() == PROPOSAL_CONTENTS[1]
+            else:
+                assert old_body.inner_text() == PROPOSAL_CONTENTS[0]
+                assert new_body.inner_text() == PROPOSAL_CONTENTS[1]
+            assert comparison.get_by_role("link", name="Memory #1").get_attribute("href") == "/memory/1"
+            assert comparison.get_by_role("link", name="Memory #2").get_attribute("href") == "/memory/2"
+            assert page.get_by_role("heading", name="Source / provenance").is_visible()
+            results.append({"width": width, "path": path, "status": 200})
+        finally:
+            context.close()
+    with browser.new_context(java_script_enabled=False, viewport={"width": 390, "height": 900}) as context:
+        page = context.new_page()
+        page.goto(base_url + "/reconciliation/1")
+        target = page.locator(".proposal-comparison .compare-card").first
+        target.locator("summary").first.click()
+        assert target.locator("[data-copy-block]").inner_text() == PROPOSAL_CONTENTS[0]
+    return results
 
 
 def assert_single_line(cell, value: str):
@@ -170,6 +232,7 @@ def review(base_url: str, root: Path, long_id: str, browser_path: str | None):
                 assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
                 page.screenshot(path=str(screenshots / f"{width}-trace-wrap.png"), full_page=True)
 
+            results.extend(review_proposal(browser, base_url, screenshots, errors))
             page.set_viewport_size({"width": 1440, "height": 1000})
             page.goto(base_url + "/memory?origin_scope_type=dm&page=2")
             page.keyboard.press("Tab")
