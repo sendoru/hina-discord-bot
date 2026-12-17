@@ -42,6 +42,7 @@ from .local_tools import (
     ToolRoundLimitError,
     extract_local_tool_calls,
     final_answer_request,
+    fresh_gemini_final_request,
 )
 from .local_web_tools import attach_local_web_tools, resolve_web_backends
 from .lore_tool import LORE_TOOL_POLICY, LoreToolTrace, attach_lore_search
@@ -1054,6 +1055,7 @@ class RequestAssembler(BaseLLM):
                     request, provider=self.settings.provider,
                     tool_instructions=tool_instructions,
                     web_instructions=tuple(local_web_instructions),
+                    send_recovery=lambda current: send_answer(current, regenerate=True),
                 )
                 response = tool_loop.response
             else:
@@ -1092,11 +1094,20 @@ class RequestAssembler(BaseLLM):
         if answer is not None:
             return answer
 
-        retry_request = final_answer_request(
-            tool_loop.final_request if tool_loop else request,
-            tool_instructions=tool_instructions,
-            regenerate=True,
-        )
+        if tool_loop and tool_loop.recovered:
+            raise RawToolProtocolError("raw tool protocol in recovered answer")
+        if self.settings.provider == "gemini":
+            retry_request = fresh_gemini_final_request(
+                request, tool_loop.final_request if tool_loop else request, response,
+                tool_loop.recovery_evidence if tool_loop else
+                tuple(getattr(response, "_hina_tool_evidence", ()) or ()),
+                tool_instructions=tool_instructions, regenerate=True,
+            )
+        else:
+            retry_request = final_answer_request(
+                tool_loop.final_request if tool_loop else request,
+                tool_instructions=tool_instructions, regenerate=True,
+            )
         response = await send_answer(retry_request, regenerate=True)
         if extract_local_tool_calls(response):
             raise ToolRoundLimitError("tool call returned during tool-free regeneration")

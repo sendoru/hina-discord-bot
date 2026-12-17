@@ -830,7 +830,7 @@ async def test_gemini_tool_round_limit_forces_tool_free_final_response(stored):
                 "store": stored,
                 "tools": [{"type": "web_search"}, *registry.schemas()],
                 "tool_choice": "auto",
-            },
+            }, provider="gemini",
         )
     finally:
         await http.aclose()
@@ -842,6 +842,8 @@ async def test_gemini_tool_round_limit_forces_tool_free_final_response(stored):
         "google_search", "function",
     ]
     assert "tools" not in payloads[1]
+    assert "tool_choice" not in payloads[0]["generation_config"]
+    assert payloads[1]["generation_config"]["tool_choice"] == "none"
     if stored:
         assert payloads[1]["previous_interaction_id"] == "int_first"
         assert len(payloads[1]["input"]) == 1
@@ -851,6 +853,121 @@ async def test_gemini_tool_round_limit_forces_tool_free_final_response(stored):
         assert payloads[1]["input"][1]["type"] == "function_call"
     assert payloads[1]["input"][-1]["type"] == "function_result"
     assert payloads[1]["input"][-1]["name"] == "echo"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("api,stored", [
+    ("interactions", True), ("interactions", False), ("generate_content", False),
+])
+@pytest.mark.parametrize("recovery_calls_tool", [False, True])
+async def test_gemini_round_limit_recovers_once_without_native_tool_history(
+    api, stored, recovery_calls_tool,
+):
+    import json
+
+    from hina_bot.ai.local_tools import (
+        LocalToolExecutor,
+        LocalToolRegistry,
+        LocalToolSpec,
+        ToolRoundLimitError,
+    )
+
+    payloads = []
+    executed = []
+    max_rounds = 6
+
+    async def handler(request: httpx.Request):
+        payloads.append(json.loads(request.content))
+        n = len(payloads)
+        if n <= max_rounds + 1 or recovery_calls_tool:
+            if api == "interactions":
+                steps = [{"type": "thought", "signature": "private-signature"}]
+                if n == 1:
+                    steps.append({"type": "google_search_result", "result": "web evidence"})
+                steps.append({
+                    "type": "function_call", "id": f"call_{n}", "name": "echo",
+                    "arguments": {"value": n},
+                })
+                return httpx.Response(200, json={
+                    "id": f"int_{n}", "status": "requires_action", "steps": steps, "usage": {},
+                })
+            return httpx.Response(200, json={"candidates": [{
+                "content": {"role": "model", "parts": [{"functionCall": {
+                    "id": f"call_{n}", "name": "echo", "args": {"value": n},
+                }}]}, "finishReason": "STOP",
+            }]})
+        if api == "interactions":
+            return httpx.Response(200, json={
+                "id": "int_recovered", "status": "completed", "steps": [{
+                    "type": "model_output", "content": [{"type": "text", "text": "best effort"}],
+                }], "usage": {},
+            })
+        return httpx.Response(200, json={"candidates": [{
+            "content": {"role": "model", "parts": [{"text": "best effort"}]},
+            "finishReason": "STOP",
+        }]})
+
+    registry = LocalToolRegistry()
+    registry.register(LocalToolSpec(
+        name="echo", description="Echo an input",
+        parameters={"type": "object", "properties": {"value": {"type": "integer"}}},
+    ), lambda arguments: executed.append(arguments["value"]) or {"number": arguments["value"]})
+    original_input = [
+        {"role": "user", "content": "original reference"},
+        {"role": "user", "content": "original question"},
+    ]
+    original = {
+        "model": "gemini-test", "input": original_input, "store": stored,
+        "instructions": "Original policy.\n\nInvoke echo.",
+        "tools": [{"type": "web_search"}, *registry.schemas()], "tool_choice": "auto",
+    }
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        adapter = _GeminiResponses(http, settings=NS(gemini_search_api_mode=api))
+
+        async def send(payload):
+            return await adapter.create(**payload)
+
+        executor = LocalToolExecutor(registry, max_rounds=max_rounds)
+        if recovery_calls_tool:
+            with pytest.raises(ToolRoundLimitError, match="tool-free recovery"):
+                await executor.run(send, original, provider="gemini", tool_instructions=("Invoke echo.",))
+        else:
+            result = await executor.run(
+                send, original, provider="gemini", tool_instructions=("Invoke echo.",),
+            )
+            assert result.recovered
+            assert result.local_calls == max_rounds
+            assert result.response.output_text == "best effort"
+    assert executed == list(range(1, max_rounds + 1))
+    assert len(payloads) == max_rounds + 2
+    final, fresh = payloads[-2:]
+    assert "tools" not in final and "tools" not in fresh
+    assert "previous_interaction_id" not in fresh
+    assert fresh["store"] is stored
+    if api == "interactions":
+        assert final["generation_config"]["tool_choice"] == "none"
+        assert fresh["generation_config"]["tool_choice"] == "none"
+        assert bool(final.get("previous_interaction_id")) is stored
+        assert all(step["type"] == "user_input" for step in fresh["input"])
+        texts = [block["text"] for step in fresh["input"] for block in step["content"]]
+        instructions = fresh["system_instruction"]
+    else:
+        assert final["toolConfig"]["functionCallingConfig"]["mode"] == "NONE"
+        assert fresh["toolConfig"]["functionCallingConfig"]["mode"] == "NONE"
+        assert all(part.keys() == {"text"} for row in fresh["contents"] for part in row["parts"])
+        texts = [part["text"] for row in fresh["contents"] for part in row["parts"]]
+        instructions = fresh["system_instruction"]["parts"][0]["text"]
+    assert texts[0] == "original reference"
+    assert texts[-1] == "original question"
+    reference = json.loads(texts[1].split("\n", 1)[1])["tool_results"]
+    local = [row for row in reference if row["name"] == "echo"]
+    assert local == [{"name": "echo", "arguments": {"value": n}, "ok": True,
+                      "result": {"number": n}} for n in range(1, max_rounds + 1)]
+    if api == "interactions":
+        assert reference[0]["result"] == "web evidence"
+    assert "private-signature" not in str(fresh)
+    assert "Original policy." in instructions and "Invoke echo." not in instructions
+    assert original["input"] == original_input and original["tool_choice"] == "auto"
 
 
 @pytest.mark.asyncio

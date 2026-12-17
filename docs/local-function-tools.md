@@ -51,19 +51,26 @@ from subsequent requests along with their usage instructions. Other enabled tool
 remain available until the round limit. See [runtime budgets](runtime-web-search.md#runtime-budgets).
 
 At the round limit, or when budget exhaustion leaves no tools available, the
-final continuation omits all tool schemas, tool-choice options, and tool-specific
-instructions. The finalization policy in
+final continuation omits all tool schemas and tool-specific instructions. Gemini
+Interactions explicitly sends `generation_config.tool_choice=none`; generateContent
+sends function calling mode `NONE`. Other providers omit the tool-choice option.
+The finalization policy in
 `src/hina_bot/prompts/integration/local_tool_finalization.md` directs the model to
-answer from the conversation and the evidence already gathered. A structured function
-call returned during this tool-free continuation raises `ToolRoundLimitError`.
+answer from the conversation and the evidence already gathered. If Gemini still
+returns a structured function call, it is never executed. One fresh
+tool-disabled request uses the original conversation and collected results as untrusted
+reference data, without the previous interaction ID or native tool-call history.
+A further call raises `ToolRoundLimitError`; other providers retain the hard stop.
 
 Plain text resembling tool-call protocol is never executed. Before Discord delivery,
 the answer is checked for raw protocol such as `<tool_call>` and `<arg_key>`, both
 before and after optional output repair. Code and quoted examples are preserved.
 A leak triggers one tool-free regeneration using the same conversation, accumulated
-local tool results, and continuation state. The rejected answer is omitted from the
-retry input. A second leak or a structured function call during regeneration follows
-the existing Discord generation failure path.
+local tool results, and continuation state (Gemini instead uses the fresh request
+with reference data). The rejected answer is omitted from the retry input. Gemini
+shares the one recovery attempt between a structured tool call and a raw protocol
+leak. A second leak or a structured function call during regeneration follows the
+existing Discord generation failure path.
 
 ## Provider adapters
 
