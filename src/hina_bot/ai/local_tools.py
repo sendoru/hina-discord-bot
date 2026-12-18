@@ -16,6 +16,7 @@ from hina_bot.core.config import DEFAULT_LOCAL_TOOL_MAX_ROUNDS, LOCAL_TOOL_ROUND
 from .openrouter_capabilities import selected_provider
 from .prompts import load_prompt
 from .provider_contract import stored_interaction_id
+from .reference_context_blocks import REFERENCE_PREFIX
 
 JsonObject = dict[str, Any]
 ToolHandler = Callable[[JsonObject], Any | Awaitable[Any]]
@@ -88,6 +89,8 @@ class ToolLoopResult:
     responses: tuple[Any, ...]
     local_calls: int
     final_request: dict
+    recovery_evidence: tuple[dict, ...] = ()
+    recovered: bool = False
 
 
 @dataclass(frozen=True)
@@ -318,13 +321,16 @@ def _without_tool_instructions(instructions: str, policies: tuple[str, ...]) -> 
 
 def final_answer_request(
     request: dict, *, tool_instructions: tuple[str, ...] = (), regenerate: bool = False,
+    provider: str = "",
 ) -> dict:
     """Keep the existing conversation and results in a tool-free answer request."""
     final_request = dict(request)
-    # Omitting schemas also disables function calls for provider adapters that do
-    # not forward tool_choice (notably Gemini Interactions/generateContent).
     final_request.pop("tools", None)
     final_request.pop("tool_choice", None)
+    # A stored Gemini interaction can still return a function call when schemas
+    # are omitted. Explicitly disable function selection on both Gemini APIs.
+    if provider == "gemini":
+        final_request["tool_choice"] = "none"
     previous_instructions = _without_tool_instructions(
         final_request.get("instructions") or "", tool_instructions,
     ).strip()
@@ -338,6 +344,41 @@ def final_answer_request(
         if text
     )
     return final_request
+
+
+def fresh_gemini_final_request(
+    original: dict, current: dict, response, evidence: tuple[dict, ...], *,
+    tool_instructions: tuple[str, ...] = (), regenerate: bool = False,
+) -> dict:
+    """Start a new interaction with authorized evidence, not native tool history."""
+    # Keep the effective model/API and other per-turn options, but restore the
+    # original logical context and instructions (including PDF-backed policies).
+    fresh = {**current, "input": original["input"], "instructions": original.get("instructions", "")}
+    fresh.pop("previous_interaction_id", None)
+    api = getattr(response, "_hina_gemini_api", "")
+    if api in {"interactions", "generate_content"}:
+        fresh["_hina_gemini_api"] = api
+    if evidence:
+        reference = {
+            "type": "input_text",
+            "text": f"{REFERENCE_PREFIX} · 도구 실행 결과):\n" + json.dumps(
+                {"tool_results": evidence}, ensure_ascii=False, separators=(",", ":"),
+            ),
+        }
+        initial = original["input"]
+        messages = list(initial) if isinstance(initial, list) else [
+            {"role": "user", "content": initial},
+        ]
+        # Keep the actual current user utterance last, with the original metadata
+        # and media boundaries intact. Evidence is reference data, not an utterance.
+        target = next((i for i in range(len(messages) - 1, -1, -1)
+                       if isinstance(messages[i], dict) and messages[i].get("role") == "user"),
+                      len(messages))
+        messages.insert(target, {"role": "user", "content": [reference]})
+        fresh["input"] = messages
+    return final_answer_request(
+        fresh, tool_instructions=tool_instructions, regenerate=regenerate, provider="gemini",
+    )
 
 
 CURRENT_LOCAL_TOOLS: ContextVar[LocalToolRegistry | None] = ContextVar(
@@ -359,11 +400,13 @@ class LocalToolExecutor:
         self, send, request: dict, *, provider: str = "",
         tool_instructions: tuple[str, ...] = (),
         web_instructions: tuple[str, ...] = (),
+        send_recovery=None,
     ) -> ToolLoopResult:
         """Call send(request) until the model stops requesting local functions."""
 
         current_request = dict(request)
         responses = []
+        evidence = []
         local_calls = 0
         for round_index in range(self.max_rounds + 1):
             tools = current_request.get("tools") or []
@@ -375,7 +418,7 @@ class LocalToolExecutor:
             finalizing = round_index == self.max_rounds or bool(tools and not available)
             if finalizing:
                 current_request = final_answer_request(
-                    current_request, tool_instructions=tool_instructions,
+                    current_request, tool_instructions=tool_instructions, provider=provider,
                 )
             elif len(available) < len(tools):
                 current_request["tools"] = available
@@ -386,12 +429,35 @@ class LocalToolExecutor:
             response = await send(current_request)
             responses.append(response)
             calls = extract_local_tool_calls(response)
+            if provider == "gemini":
+                evidence.extend(getattr(response, "_hina_tool_evidence", ()) or ())
             if not calls:
-                return ToolLoopResult(response, tuple(responses), local_calls, current_request)
+                return ToolLoopResult(
+                    response, tuple(responses), local_calls, current_request, tuple(evidence),
+                )
             if finalizing:
-                raise ToolRoundLimitError("tool call returned during tool-free finalization")
+                if provider != "gemini":
+                    raise ToolRoundLimitError("tool call returned during tool-free finalization")
+                # Never execute the forbidden call. A single fresh, tool-disabled
+                # request avoids stale continuation state without losing evidence.
+                recovery = fresh_gemini_final_request(
+                    request, current_request, response, tuple(evidence),
+                    tool_instructions=tool_instructions,
+                )
+                response = await (send_recovery or send)(recovery)
+                responses.append(response)
+                if extract_local_tool_calls(response):
+                    raise ToolRoundLimitError("tool call returned during tool-free recovery")
+                return ToolLoopResult(
+                    response, tuple(responses), local_calls, recovery, tuple(evidence), recovered=True,
+                )
 
             results = tuple([await self.registry.execute(call) for call in calls])
+            if provider == "gemini":
+                evidence.extend({
+                    "name": call.name, "arguments": call.arguments,
+                    "ok": not result.is_error, "result": result.output,
+                } for call, result in zip(calls, results, strict=True))
             local_calls += len(calls)
             current_request = continuation_request(current_request, response, calls, results, provider=provider)
 
@@ -411,4 +477,5 @@ __all__ = [
     "continuation_request",
     "extract_local_tool_calls",
     "final_answer_request",
+    "fresh_gemini_final_request",
 ]

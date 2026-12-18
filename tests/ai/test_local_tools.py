@@ -577,3 +577,88 @@ async def test_answer_auto_executes_request_scoped_local_tool():
     payload = json.loads(tool_output["output"])
     assert payload["ok"] is True
     assert payload["result"]["members"][0]["username"] == "2_718281"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("final_kind", ["function", "raw"])
+@pytest.mark.parametrize("recovery_kind", ["text", "raw", "function"])
+async def test_gemini_answer_shares_one_recovery_attempt(final_kind, recovery_kind):
+    from hina_bot.ai.tool_protocol import RawToolProtocolError
+
+    registry = LocalToolRegistry()
+    handler = AsyncMock(return_value={"value": "actual result"})
+    registry.register(spec(), handler)
+    client = NS(provider_name="gemini", responses=NS(), close=AsyncMock())
+    llm = LLM(Settings(
+        discord_token="test", provider="gemini", model="gemini-test", usage_log_path="",
+        model_routing_mode="fixed", routing_classifier_mode="off", output_repair_mode="off",
+        chat_web_search=False, local_tool_max_rounds=1, gemini_store_interactions=True,
+    ), client=client)
+    raw = "<tool_call>echo<arg_key>value</arg_key><arg_value>hello</arg_value></tool_call>"
+    first = function_response()
+    first._hina_interaction_id = "int_first"
+    first._hina_gemini_api = "interactions"
+    final = function_response("forbidden") if final_kind == "function" else final_response(raw)
+    recovery = {
+        "text": final_response("Recovered answer."),
+        "raw": final_response(raw),
+        "function": function_response("forbidden_again"),
+    }[recovery_kind]
+    llm.usage.request = AsyncMock(side_effect=[first, final, recovery])
+    store = Store.create(":memory:")
+    token = CURRENT_LOCAL_TOOLS.set(registry)
+    try:
+        def answer():
+            return llm.answer(store, Scope(1, 10, 100), "caller", "original question", use_memory=False)
+
+        if recovery_kind == "text":
+            assert await answer() == "Recovered answer."
+        else:
+            error = RawToolProtocolError if recovery_kind == "raw" else ToolRoundLimitError
+            with pytest.raises(error):
+                await answer()
+    finally:
+        CURRENT_LOCAL_TOOLS.reset(token)
+        await llm.close()
+        store.close()
+    handler.assert_awaited_once_with({"value": "hello"})
+    assert llm.usage.request.await_count == 3
+    initial, final_request, retry = [row.kwargs for row in llm.usage.request.await_args_list]
+    assert final_request["tool_choice"] == retry["tool_choice"] == "none"
+    assert final_request["previous_interaction_id"] == "int_first"
+    assert "tools" not in retry and "previous_interaction_id" not in retry
+    assert retry["retry_empty"] is False
+    assert retry["input"][-1] == initial["input"][-1]
+    assert all(item.get("role") == "user" for item in retry["input"])
+    evidence = json.loads(retry["input"][-2]["content"][0]["text"].split("\n", 1)[1])
+    assert evidence["tool_results"][0]["result"] == {"value": "actual result"}
+    assert raw not in str(retry)
+
+
+@pytest.mark.asyncio
+async def test_gemini_recovers_when_budget_disables_all_tools_before_round_limit():
+    registry = LocalToolRegistry()
+    calls = []
+    registry.register(
+        spec(), lambda arguments: calls.append(arguments) or {"value": "one result"},
+        unavailable_error=lambda: "budget_exhausted" if calls else None,
+    )
+    requests = []
+    recoveries = []
+
+    async def send(request):
+        requests.append(request)
+        return function_response(f"call_{len(requests)}")
+
+    async def recover(request):
+        recoveries.append(request)
+        return final_response("Recovered.")
+
+    result = await LocalToolExecutor(registry, max_rounds=4).run(send, {
+        "model": "gemini-test", "input": "original question", "tools": registry.schemas(),
+    }, provider="gemini", send_recovery=recover)
+    assert result.recovered and result.local_calls == 1
+    assert len(calls) == 1 and len(requests) == 2 and len(recoveries) == 1
+    assert requests[-1]["tool_choice"] == recoveries[0]["tool_choice"] == "none"
+    assert "tools" not in recoveries[0]
+    assert recoveries[0]["input"][-1]["content"] == "original question"

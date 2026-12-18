@@ -151,3 +151,61 @@ async def test_prepared_references_preserve_original_and_reuse_result(monkeypatc
             assert payload["input"][0]["content"][0]["type"] == "document"
             assert metrics[0]["transport"] == "pdf"
     encoder.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_stored_gemini_finalization_recovery_reuses_original_pdf(monkeypatch):
+    from hina_bot.ai.local_tools import LocalToolExecutor, LocalToolRegistry, LocalToolSpec
+
+    encoder = mock_encoder(monkeypatch, True)
+    registry = LocalToolRegistry()
+    executed = AsyncMock(return_value={"computed": 42})
+    registry.register(LocalToolSpec(
+        "echo", "Echo", {"type": "object", "properties": {}},
+    ), executed)
+    original_messages = [
+        {"role": "user", "content": [PDFReferenceText(type="input_text", text="reference data")]},
+        {"role": "user", "content": "actual question"},
+    ]
+    projected, has_pdf = await pdf_transport.prepare_answer_references(
+        original_messages, instruction_parts=[pdf_transport.InstructionReferenceText("character", "persona")],
+    )
+    assert has_pdf
+    bodies = []
+
+    def capture(request):
+        bodies.append(json.loads(request.content))
+        n = len(bodies)
+        if n <= 2:
+            return httpx.Response(200, json={"id": f"int_{n}", "status": "requires_action", "steps": [{
+                "type": "function_call", "id": f"call_{n}", "name": "echo", "arguments": {},
+            }]})
+        return httpx.Response(200, json={"id": "fresh", "status": "completed", "steps": [{
+            "type": "model_output", "content": [{"type": "text", "text": "answer"}],
+        }]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as http:
+        adapter = providers._GeminiResponses(http, settings=NS(gemini_pdf_transport="pdf"))
+
+        async def send(payload):
+            return await adapter.create(**payload)
+
+        result = await LocalToolExecutor(registry, max_rounds=1).run(send, {
+            "model": "gemini-test", "input": projected, "store": True,
+            "instructions": "native policy\n\npersona\n\nTool policy",
+            "tools": registry.schemas(),
+        }, provider="gemini", tool_instructions=("Tool policy",))
+    assert result.recovered and result.response.output_text == "answer"
+    executed.assert_awaited_once_with({})
+    encoder.assert_awaited_once()
+    initial, final, recovery = bodies
+    assert final["previous_interaction_id"] == "int_1"
+    assert "application/pdf" not in json.dumps(final)
+    assert "previous_interaction_id" not in recovery
+    assert recovery["input"][0] == initial["input"][0]
+    assert recovery["input"][-1] == initial["input"][-1]
+    assert "computed" in json.dumps(recovery["input"])
+    assert "persona" not in recovery["system_instruction"]
+    assert pdf_transport.DOCUMENT_GUIDANCE in recovery["system_instruction"]
+    assert "native policy" in recovery["system_instruction"]
+    assert "Tool policy" not in recovery["system_instruction"]

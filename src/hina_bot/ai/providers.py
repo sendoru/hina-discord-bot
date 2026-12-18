@@ -513,6 +513,7 @@ def _gemini_generate_content_output(data: dict):
     url_context_calls = 0
     url_context_statuses = []
     last_code_id = ""
+    tool_evidence = []
 
     for index, part in enumerate(parts):
         if not isinstance(part, dict) or part.get("thought") is True:
@@ -535,6 +536,10 @@ def _gemini_generate_content_output(data: dict):
 
         tool_response = _gemini_dict_field(part, "toolResponse", "tool_response")
         if isinstance(tool_response, dict):
+            tool_evidence.append({
+                "name": _gemini_dict_field(tool_response, "toolType", "tool_type"),
+                "result": _gemini_dict_field(tool_response, "result", "response"),
+            })
             if str(_gemini_dict_field(tool_response, "toolType", "tool_type", default="")).startswith("URL_CONTEXT"):
                 url_context_statuses.extend(_gemini_url_context_statuses(
                     _gemini_dict_field(tool_response, "result", "response", default=[])
@@ -565,6 +570,7 @@ def _gemini_generate_content_output(data: dict):
             "code_execution_result",
         )
         if isinstance(code_result, dict):
+            tool_evidence.append({"name": "code_execution", "result": code_result})
             outcome = str(code_result.get("outcome") or "")
             call_id = str(code_result.get("id") or last_code_id)
             output.append(NS(
@@ -694,6 +700,7 @@ def _gemini_generate_content_output(data: dict):
     response._hina_web_search_calls = web_search_calls
     response._hina_url_context_calls = url_context_calls
     response._hina_url_context_statuses = tuple(url_context_statuses)
+    response._hina_tool_evidence = tuple(tool_evidence)
     response._hina_error_codes = (
         [] if completed or not finish_reason else [finish_reason]
     )
@@ -816,6 +823,14 @@ def _gemini_output(data: dict):
     response._hina_web_search_calls = web_search_calls
     response._hina_url_context_calls = url_context_calls
     response._hina_url_context_statuses = tuple(url_context_statuses)
+    # Only completed provider-managed result steps, never thoughts or calls.
+    response._hina_tool_evidence = tuple(
+        {"name": step["type"], "result": step.get("result"), "is_error": step.get("is_error", False)}
+        for step in data.get("steps") or ()
+        if isinstance(step, dict) and step.get("type") in {
+            "google_search_result", "url_context_result", "code_execution_result", "file_search_result",
+        }
+    )
     response._hina_error_codes = [
         error.get("code") for error in data.get("errors") or []
         if isinstance(error, dict) and isinstance(error.get("code"), str)
@@ -997,7 +1012,9 @@ class _GeminiResponses:
         if payload_tools:
             payload["tools"] = payload_tools
 
-        if (web_tools or url_context_tools) and function_tools:
+        if kwargs.get("tool_choice") == "none":
+            payload["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
+        elif (web_tools or url_context_tools) and function_tools:
             payload["toolConfig"] = {
                 "includeServerSideToolInvocations": True,
                 "functionCallingConfig": {"mode": "VALIDATED"},
@@ -1056,6 +1073,8 @@ class _GeminiResponses:
         if thinking_level not in {"minimal", "low", "medium", "high"}:
             raise ValueError("Gemini thinking_level 값이 잘못되었습니다.")
         generation_config = {"thinking_level": thinking_level}
+        if kwargs.get("tool_choice") == "none":
+            generation_config["tool_choice"] = "none"
         max_output_tokens = kwargs.get("max_output_tokens")
         if isinstance(max_output_tokens, int):
             generation_config["max_output_tokens"] = max_output_tokens
