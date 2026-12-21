@@ -122,3 +122,35 @@ def test_trigger_kind_is_only_added_for_a_selected_reply():
         context = build_interaction_context(message, 99, trigger_kind=kind)
         assert context["trigger_kind"] == kind
         assert context["speaker"]["user_id"] == "100"
+
+
+def test_current_channel_name_is_live_for_guild_channels_and_threads():
+    channel = NS(name="잡담")
+    message = NS(author=user(100, "사용자"), guild=NS(id=1), channel=channel)
+
+    assert build_interaction_context(message, 99)["channel_name"] == "잡담"
+
+    # A rename must not depend on stored metadata, and a thread keeps its own name.
+    channel.name = "알고리즘"
+    assert build_interaction_context(message, 99)["channel_name"] == "알고리즘"
+    message.channel = NS(name="스레드 제목", parent=channel)
+    assert build_interaction_context(
+        message, 99, include_mention_names=False,
+    )["channel_name"] == "스레드 제목"
+
+
+def test_current_channel_name_is_omitted_in_dms_or_when_unavailable():
+    message = NS(author=user(100, "사용자"), guild=None, channel=NS(name="DM recipient"))
+    assert "channel_name" not in build_interaction_context(message, 99)
+
+    message.guild = NS(id=1)
+    for channel in (None, NS(), NS(name=None), NS(name=""), NS(name=" "), NS(name=123)):
+        message.channel = channel
+        assert "channel_name" not in build_interaction_context(message, 99)
+
+
+def test_current_channel_name_is_bounded():
+    message = NS(
+        author=user(100, "사용자"), guild=NS(id=1), channel=NS(name="가" * 101),
+    )
+    assert build_interaction_context(message, 99)["channel_name"] == "가" * 100
