@@ -680,6 +680,7 @@ async def test_discord_reply_chain_reaches_gemini_wire_once(
         target = conversation.message(13, 99, "exact-replied-chunk")
         conversation.deliver(trigger, first_chunk, target)
         current = conversation.message(14, 300, "히나야 message-from-C", reply=target)
+        conversation.channel.name = "테스트-잡담"
         conversation.channel.send = AsyncMock(return_value=NS(id=15))
         conversation.channel.typing = nullcontext
         client = HinaClient(settings, store=store, llm=llm)
@@ -700,6 +701,11 @@ async def test_discord_reply_chain_reaches_gemini_wire_once(
     assert texts.count(current.content) == 1
     assert reference["current_speaker"]["user_id"] == "300"
     assert reference["current_interaction"]["reply_target"]["user_id"] == "99"
+    native_reference = read_reference_context([
+        {"type": "input_text", "text": text} for text in texts
+    ])
+    assert native_reference["current_interaction"]["channel_name"] == "테스트-잡담"
+    assert all('"channel_name"' not in document for document in documents)
     rows = reference["active_reply_chain"]
     if chatlog == "off":
         assert rows == []

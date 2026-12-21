@@ -74,6 +74,13 @@ def build_interaction_context(
     }
     if trigger_kind is not None:
         context["trigger_kind"] = trigger_kind
+
+    # Guild messages (including threads) carry their live channel name. Do not
+    # derive a channel label from a DM recipient or an unavailable channel.
+    if getattr(message, "guild", None) is not None:
+        channel_name = getattr(getattr(message, "channel", None), "name", None)
+        if isinstance(channel_name, str) and channel_name.strip():
+            context["channel_name"] = channel_name[:100]
     return context
 
 

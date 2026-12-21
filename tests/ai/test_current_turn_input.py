@@ -17,6 +17,7 @@ from hina_bot.ai.pdf_transport import (
     prepare_answer_references,
     text_reference_observation,
 )
+from hina_bot.ai.reference_context_blocks import read_reference_context
 from hina_bot.ai.vision import VisualInput, _augment_input, _with_hina_visual_reference
 
 SCENARIOS = ["call", "reply_text", "reply_embed", "attachment", "reply_gif", "normal"]
@@ -29,6 +30,7 @@ def make_input(scenario):
         "current_speaker": {"user_id": "100"},
         "current_interaction": {
             "trigger_kind": "explicit", "reply_target": {"user_id": "200"} if reply else None,
+            "channel_name": "테스트-잡담",
         },
         "active_reply_chain": [
             {"context_kind": "replied_message", "author_user_id": "200", "role": "user",
@@ -69,6 +71,10 @@ def marker(texts):
 
 
 def assert_turn(texts, scenario):
+    reference = read_reference_context([
+        {"type": "input_text", "text": text} for text in texts
+    ])
+    assert reference["current_interaction"]["channel_name"] == "테스트-잡담"
     if scenario == "normal":
         assert "actual user text" in texts
         assert not any(t.startswith(EMPTY_CURRENT_TURN_PREFIX) for t in texts)
@@ -125,6 +131,7 @@ async def test_gemini_textless_embed_wire(monkeypatch, api, transport):
         messages, has_pdf = await prepare_answer_references(messages, encoder=encoder)
         assert has_pdf == (transport == "pdf")
         assert all(EMPTY_CURRENT_TURN_PREFIX not in call.args[0] for call in encoder.await_args_list)
+        assert all('"channel_name"' not in call.args[0] for call in encoder.await_args_list)
     messages = add_media(messages, visual)
     bodies = []
     def capture(request):

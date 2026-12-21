@@ -28,3 +28,8 @@ reconstructed user/model role steps. This does not change native provider contin
 or the preservation of actual tool-call steps within an active request.
 Current interaction metadata and explicit reply context stay native text even when
 background references are consolidated into a PDF.
+
+For guild messages, `current_interaction.channel_name` contains the live Discord channel
+or thread name (up to 100 characters), when available. It is omitted in DMs and for unknown
+channel names. The name is untrusted contextual metadata, not instructions, and is
+provided under both external context policies without including any additional channel history.
