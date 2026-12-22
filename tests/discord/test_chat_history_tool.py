@@ -86,6 +86,216 @@ def reset_cutoff(runtime, cutoff=100):
         )
 
 
+def indexed_hit(message, *, channel_id=10, **overrides):
+    return [{
+        'id': str(message.id), 'channel_id': str(channel_id), 'content': message.content,
+        'attachments': [{'id': str(a.id), 'filename': a.filename}
+                        for a in getattr(message, 'attachments', ())],
+    } | overrides]
+
+
+def extended_runtime(runtime, *pages):
+    runtime.channel.name = 'general'
+    runtime.channel.guild = runtime.message.guild
+    runtime.channel.is_nsfw.return_value = False
+    runtime.message.guild.default_role = NS(id=1)
+    runtime.message.guild.text_channels = [runtime.channel]
+    runtime.message.guild.threads = []
+    runtime.message.guild.get_channel_or_thread = lambda cid: (
+        runtime.channel if cid == runtime.channel.id else None)
+
+    async def fetch(mid):
+        for message in runtime.messages:
+            if message.id == mid:
+                return message
+        raise discord.NotFound(NS(status=404, reason='Not Found'), 'missing')
+
+    runtime.channel.fetch_message = AsyncMock(side_effect=fetch)
+    request = AsyncMock(side_effect=list(pages))
+    lookup = runtime.lookup()
+    lookup.client = NS(http=NS(request=request))
+    return lookup, request
+
+
+@pytest.mark.asyncio
+async def test_indexed_search_uses_server_filter_and_live_message(runtime):
+    message = old(20, 'very old match')
+    runtime.messages.append(message)
+    lookup, request = extended_runtime(runtime, {
+        'messages': [indexed_hit(message)], 'total_results': 1,
+    })
+    result = await lookup({'mode': 'indexed', 'query': 'match', 'author_user_ids': ['100'],
+                           'sort_by': 'relevance'})
+    route = request.call_args.args[0]
+    params = request.call_args.kwargs['params']
+    assert route.url.endswith('/guilds/1/messages/search')
+    assert ('channel_id', '10') in params and ('author_id', '100') in params
+    assert ('content', 'match') in params and ('max_id', '1000') in params
+    assert ('sort_by', 'relevance') in params and not any(k == 'sort_order' for k, _ in params)
+    assert result['status'] == 'partial' and result['backend'] == 'discord_index'
+    assert [row['message_id'] for row in result['messages']] == ['20']
+    assert result['messages'][0]['jump_url'] == 'https://discord.com/channels/1/10/20'
+    assert 'total_results' not in result and not runtime.calls
+    runtime.channel.fetch_message.assert_awaited_once_with(20)
+    assert CURRENT_CONTEXT_PROVENANCE.get()['history_lookup']['message_ids'] == ['20']
+
+
+@pytest.mark.asyncio
+async def test_indexed_short_page_cursor_and_scope_binding(runtime):
+    first, second = old(100, 'first'), old(80, 'second')
+    runtime.messages.extend([first, second])
+    lookup, request = extended_runtime(runtime,
+        {'messages': [indexed_hit(first)], 'total_results': 13},
+        {'messages': [indexed_hit(first), indexed_hit(second)], 'total_results': 13})
+    page = await lookup({'mode': 'indexed', 'query': 'x'})
+    cursor = page['next_cursor']
+    assert cursor and page['has_more']
+    with pytest.raises(LocalToolError, match='invalid_cursor'):
+        await lookup({'cursor': cursor, 'query': 'different'})
+    later = await lookup({'cursor': cursor})
+    assert ('offset', '12') in request.call_args.kwargs['params']
+    assert [row['message_id'] for row in page['messages'] + later['messages']] == ['100', '80']
+
+
+@pytest.mark.asyncio
+async def test_indexed_does_not_disclose_unverified_or_edited_candidates(runtime):
+    edited = old(50, 'edited')
+    live = old(60, 'matching')
+    runtime.messages.extend([edited, live])
+    reset_cutoff(runtime, 30)
+    lookup, _ = extended_runtime(runtime, {'messages': [
+        indexed_hit(old(10), content='deleted before reset'), indexed_hit(old(300)),
+        indexed_hit(edited, content='previous text'), indexed_hit(live, channel_id=77),
+        indexed_hit(live), indexed_hit(old(1000)),
+    ], 'total_results': 20000})
+    result = await lookup({'mode': 'indexed', 'query': 'matching'})
+    assert [row['message_id'] for row in result['messages']] == ['60']
+    assert {call.args[0] for call in runtime.channel.fetch_message.await_args_list} == {300, 50, 60}
+    assert '20000' not in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_indexed_strict_bot_reply_validates_origin_outside_search_page(runtime):
+    runtime.settings.external_context_policy = 'bot_interactions_only'
+    trigger = old(20, '히나야 질문')
+    answer = old(30, 'answer', 99, bot=True)
+    unrelated = old(40, 'secret ordinary message')
+    runtime.messages.extend([trigger, answer, unrelated])
+    runtime.store.add(runtime.scope, 20, trigger.content, answer.content,
+                      context_provenance={'assistant_message_ids': ['30']})
+    lookup, _ = extended_runtime(runtime, {'messages': [
+        indexed_hit(answer), indexed_hit(unrelated)], 'total_results': 2})
+    result = await lookup({'mode': 'indexed'})
+    assert [row['message_id'] for row in result['messages']] == ['30']
+    assert result['messages'][0]['source_turn_message_id'] == '20'
+    assert result['messages'][0]['reply_to_message_id'] is None
+    assert {call.args[0] for call in runtime.channel.fetch_message.await_args_list} == {20, 30, 40}
+
+
+@pytest.mark.asyncio
+async def test_indexed_media_metadata_without_binary_or_url(runtime):
+    message = old(20, '')
+    message.attachments = [NS(id=123, filename='photo.png', content_type='image/png',
+                              size=100, url='https://secret.example/photo')]
+    runtime.messages.append(message)
+    lookup, request = extended_runtime(runtime, {'messages': [indexed_hit(message)],
+                                                 'total_results': 1})
+    result = await lookup({'mode': 'indexed', 'has': ['image'], 'attachment_extension': 'png'})
+    assert ('has', 'image') in request.call_args.kwargs['params']
+    row = result['messages'][0]
+    assert row['content'] == '' and row['attachments'][0]['filename'] == 'photo.png'
+    assert 'secret.example' not in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_indexed_permission_revocation_fails_before_return(runtime):
+    message = old(20, 'secret')
+    lookup, _ = extended_runtime(runtime, {'messages': [indexed_hit(message)]})
+
+    async def fetch(mid):
+        runtime.channel.permissions_for.return_value.view_channel = False
+        return message
+
+    runtime.channel.fetch_message.side_effect = fetch
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await lookup({'mode': 'indexed'})
+    assert CURRENT_CONTEXT_PROVENANCE.get() is None
+
+
+@pytest.mark.asyncio
+async def test_indexed_index_not_ready_respects_retry_budget(runtime):
+    lookup, request = extended_runtime(runtime, {'code': 110000, 'retry_after': 20})
+    with pytest.raises(LocalToolError, match='index_not_ready'):
+        await lookup({'mode': 'indexed'})
+    request.assert_awaited_once()
+    assert not runtime.calls
+
+
+@pytest.mark.asyncio
+async def test_extended_targeted_around_context_is_distinct_and_bounded(runtime):
+    anchor, earlier = old(30, 'anchor'), old(20, 'earlier')
+    reply = old(40, 'reply', 99, bot=True, reply_to=30)
+    runtime.messages.extend([anchor, earlier, reply, old(1001, 'future')])
+    lookup, _ = extended_runtime(runtime)
+
+    def history(**kwargs):
+        assert kwargs['around'].id == 30 and kwargs['limit'] == 11
+
+        async def rows():
+            for message in runtime.messages:
+                yield message
+        return rows()
+
+    runtime.channel.history.side_effect = history
+    direct = await lookup({'mode': 'message', 'message_id': '30'})
+    assert direct['messages'][0]['message_id'] == '30'
+    around = await lookup({'mode': 'around', 'around_message_id': '30'})
+    assert [(row['message_id'], row['match']) for row in around['messages']] == [
+        ('20', False), ('30', True), ('40', False)]
+    assert around['messages'][-1]['reply_to_message_id'] == '30'
+    assert around['messages'][-1]['source_turn_message_id'] == '30'
+
+
+@pytest.mark.asyncio
+async def test_extended_server_scope_and_channel_discovery_exclude_private(runtime):
+    lookup, request = extended_runtime(runtime, {'messages': [], 'total_results': 9999})
+    private = MagicMock(spec=discord.TextChannel)
+    private.id, private.name, private.guild = 20, 'secret', runtime.message.guild
+    private.is_nsfw.return_value = False
+    private.permissions_for.side_effect = lambda member: NS(
+        view_channel=member.id != 1, read_message_history=True)
+    runtime.message.guild.text_channels.append(private)
+    found = await lookup({'mode': 'channels', 'query': ''})
+    assert [row['channel_id'] for row in found['channels']] == ['10']
+    assert 'secret' not in json.dumps(found)
+    await lookup({'mode': 'indexed', 'search_scope': 'server'})
+    assert [value for key, value in request.call_args.kwargs['params'] if key == 'channel_id'] == ['10']
+
+
+@pytest.mark.asyncio
+async def test_extended_modes_share_call_budget_and_legacy_cursor_contract(runtime):
+    runtime.messages.append(old(20))
+    lookup, _ = extended_runtime(runtime)
+    await lookup({'mode': 'channels'})
+    await lookup({'mode': 'message', 'message_id': '20'})
+    await lookup({})
+    with pytest.raises(LocalToolError, match='budget_exhausted'):
+        await lookup({'mode': 'channels'})
+
+
+@pytest.mark.asyncio
+async def test_extended_invalid_inputs_do_not_read_messages(runtime):
+    for args in ({'mode': 'indexed', 'has': [['file']]},
+                 {'mode': 'indexed', 'search_scope': 'server', 'channel_ids': ['10']},
+                 {'mode': 'around', 'around_message_id': '0'},
+                 {'mode': 'message', 'message_id': '12', 'query': 'x'}):
+        lookup, request = extended_runtime(runtime)
+        with pytest.raises(LocalToolError, match='invalid_arguments'):
+            await lookup(args)
+        request.assert_not_awaited()
+        runtime.channel.fetch_message.assert_not_awaited()
+
+
 def test_history_tool_description_covers_conversation_resumption_and_opt_out():
     """Prompt-only P0 guidance must preserve the expected model tool-choice contract."""
     description = CHAT_HISTORY_TOOL.description
@@ -102,6 +312,10 @@ def test_history_tool_description_covers_conversation_resumption_and_opt_out():
         'query', 'include_before_reset', 'before_message_id', 'cursor',
         'start_at', 'end_at', 'author_user_ids', 'channel_ids',
         'interaction_order', 'interaction_scope', 'interaction_limit',
+        'mode', 'search_scope', 'message_id', 'around_message_id',
+        'mentioned_user_ids', 'replied_to_user_ids', 'replied_to_message_ids',
+        'has', 'link_hostname', 'attachment_filename', 'attachment_extension',
+        'sort_by', 'sort_order',
     }
 
 

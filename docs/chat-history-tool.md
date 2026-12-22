@@ -156,3 +156,57 @@ archive 선별, 페이지 경계, 출력·호출 예산, Gemini 답변의 on-dem
 - 현재 채널/DM의 권한과 memory/chatlog read gate를 적용합니다. 다른 채널은 캡처 당시 공개였던 완료 턴만 후보로 삼으며, 현재도 공개인 텍스트 채널과 요청자/봇의 열람 권한을 확인합니다. 서버에서는 현재 서버만, DM에서는 PUBLIC_SERVER_MEMORY_IN_DM 및 guild allowlist를 따르는 서버 공개 채널만 허용합니다. 다른 DM, 다른 서버의 비공개 채널, 자동 발견한 스레드는 제외합니다. membership/cache 부재 및 권한 실패는 차단합니다.
 - 현재 화자의 실제 Discord 메시지와 직접 호출 근거를 검증합니다. 알려진 전달 ID 또는 명시적 Discord reply 연결이 확인된 히나 원문만 반환합니다. 구형 기록의 ID가 없으면 제한된 직후 구간에서 명시적인 답장 연결만 찾습니다. 유사한 문구·시간상 인접성만으로 답변을 연결하지 않습니다. 확인되지 않은 답변은 reply_verified=false입니다.
 - 기존 요청당 3회/600개 검사/문자/시간 예산을 공유합니다. 호출당 최대 24개 후보, 최대 12개 메시지, 최대 5개 상호작용을 반환합니다. 별도 무제한 검색이나 전체 채널 순회는 하지 않습니다. 반환 status는 항상 partial이며, 후보가 없거나 모두 접근 불가해도 처음 만났다는 뜻이 아닙니다. chronology를 자동 변경하거나 원문을 기억으로 복제하지 않습니다.
+
+## 공식 Discord 검색 및 메시지 문맥 (#693)
+
+`get_chat_history`에 선택적 `mode`를 추가합니다. 생략한 기존 호출과 `interaction_order`는
+그대로 동작합니다. 새 모드도 별도 tool/LLM 호출 없이 동일한 요청별 조회·시간·출력 예산을 공유합니다.
+
+| mode | 입력 | 동작 |
+| --- | --- | --- |
+| `indexed` | `query`, `start_at/end_at`, `author_user_ids`, `channel_ids`, `before_message_id`, `include_before_reset`, `search_scope`, 검색 필터, `cursor` | Discord 공식 guild 인덱스에서 후보를 찾고 실제 원문을 재검증 |
+| `message` | `message_id`, `channel_ids` (선택적으로 한 채널), `include_before_reset` | 확인된 특정 Discord 메시지 직접 조회 |
+| `around` | `around_message_id`, `channel_ids` (선택적으로 한 채널), `include_before_reset` | 기준 메시지와 최대 11개 주변 후보 조회 |
+| `channels` | `query` (선택적 이름/카테고리 부분 문자열) | 현재 서버의 접근 가능한 공개 채널 후보 메타데이터 조회 |
+
+`indexed`는 서버의 [Search Guild Messages](https://docs.discord.com/developers/resources/message#search-guild-messages)
+공식 endpoint를 discord.py의 인증/HTTP rate-limit 경로로 호출합니다. 기존의 `query`는
+casefold 부분 문자열 비교이지만 `mode=indexed`의 `query`는 Discord의 인덱스 검색 매칭을 따릅니다.
+관련도순은 의미/벡터 검색과 다릅니다. Discord는 메시지 검색 인덱스와 별도의 MESSAGE_CONTENT
+privileged intent가 필요하며 DM에는 guild 검색 endpoint가 없어 기존 mode 생략 조회를 사용합니다.
+
+- `search_scope=current`가 기본입니다. 같은 서버의 명시적 `channel_ids` 또는 사용자가 명시적으로
+  서버 범위를 요청한 `search_scope=server`(채널 ID 목록과 혼용 불가)를 사용합니다. 서버 범위는 캐시에
+  있는 공개 텍스트 채널 및 공개 스레드 중 현재 요청자/봇의 열람권과 chatlog 설정이 확인된 채널로
+  좁힙니다. 비공개 스레드·연령 제한 채널은 자동 탐색에서 제외되며, 다른 채널로 비공개/연령 제한
+  원문을 새로 가져오지 않습니다. 500개 초과는 좁은 조건을 요구하는 안전한 오류로 처리합니다.
+  archived thread 등 미발견 채널까지 완전하게 검색한다고 주장하지 않습니다.
+- 검색 필터: `mentioned_user_ids`, `replied_to_user_ids`, `replied_to_message_ids` (각 최대 5개),
+  `has` (`image`, `sound`, `video`, `file`, `sticker`, `embed`, `link`, `poll`, `snapshot`; 최대 5개),
+  `link_hostname`, `attachment_filename`, `attachment_extension`, `sort_by=timestamp|relevance`,
+  `sort_order=asc|desc`(관련도순에서는 무시). 기존 작성자/채널 필터와 함께 전달합니다. 현재 원문이
+  인덱스 후보와 다르거나 필터를 검증할 수 없으면 결과에서 보수적으로 제외합니다.
+- 인덱스 페이지는 최대 12개 후보를 요청하고 각 후보와 실제 원문/연결 확인 I/O를 검사 예산에 포함합니다.
+  결과를 다 처리하면 페이지 폭으로 이동하며 출력 한도로 중단한 경우 처리한 위치부터 이어봅니다.
+  opaque cursor는 요청 내부의 검색 조건/허용 채널 집합에 묶입니다. 짧거나 빈 페이지라도 더 탐색할 수
+  있으며 index 준비 중(`202`/`110000`)은 남은 시간 안에서 최대 한 번 `retry_after`를 따른 뒤
+  `index_not_ready`를 반환합니다. 권한 오류를 다른 출처로 우회하지 않습니다. 최초/최신 상호작용용
+  DB 조회는 그대로 별개의 기능입니다.
+- 원문을 다시 가져올 수 없거나 reset/current-message 경계, 채널별 현재 권한, strict/direct 정책에
+  맞지 않는 후보는 반환하지 않습니다. strict/direct에서 히나의 답변은 실제 연결된 호출 원문을
+  별도로 확인할 수 있을 때만 반환합니다. `source_turn_message_id`는 검증된 히나의 응답 연결이며
+  `reply_to_message_id`는 실제 연결이 확인된 Discord 답장 ID입니다. 현재 페이지에 없는 origin도
+  같은 채널·시간·접근 범위에서 확인하고 추가 fetch는 동일 검사 예산에 포함합니다.
+- 새 메시지 결과에는 `match`, `jump_url`, 채널 ID/이름, 최소 첨부파일 메타데이터(최대 4개, ID/파일명/
+  MIME/크기)와 embed/sticker/poll 존재 여부를 제공합니다. 본문이 없는 첨부 메시지도 반환합니다.
+  원본 다운로드, 첨부 URL, 임베드 원문, 미디어 바이너리는 포함하지 않습니다. 주변 문맥의 `match=false`는
+  검색 일치가 아닌 참고 메시지를 뜻합니다. 직접 확인을 요청한 기준 메시지는 이전에 반환했어도
+  다시 제공할 수 있습니다. 메타데이터 문자 비용도 공유 출력 예산에 포함합니다.
+- 인덱스와 채널 명단 결과는 항상 `partial`입니다. `total_results`는 내부 페이지 이동 힌트로만
+  쓰며 선별 전 건수/다른 채널 수는 모델에 전달하지 않습니다. `channels`는 캐시 기반 제한된 이름 검색이므로
+  누락된 채널이 없다고 단정하지 않습니다. 동명 채널은 임의로 선택하지 않습니다.
+
+새 검색 경로의 원문도 동일한 `history_lookup`/`reference_derived` provenance와 기억 추출 제외 규칙을
+따릅니다. `history.lookup` telemetry는 backend 유형만 추가하며 검색어·원문·첨부 URL은 기록하지 않습니다.
+실제 봇의 공식 endpoint 권한/인덱스 가용성과 응답 지연은 운영 smoke test에서 확인합니다. 정확한 집계와
+멀티모달 원본 조회는 각각 #497 및 #535의 후속 범위입니다.
