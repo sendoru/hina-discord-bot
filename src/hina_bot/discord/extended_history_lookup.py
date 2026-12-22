@@ -12,7 +12,6 @@ from discord.http import Route
 
 from hina_bot.ai.local_tools import LocalToolError
 
-
 HAS = ('image', 'sound', 'video', 'file', 'sticker', 'embed', 'link', 'poll', 'snapshot')
 ID_FILTERS = {
     'author_user_ids': 'author_id',
@@ -239,9 +238,8 @@ class LiveReads:
         # Strict/direct bot replies need a live verified origin even if it was
         # not in the search hit page. Other bots/webhooks remain excluded.
         origin = None
-        if old.author.id == self.lookup.bot_id and (visibility == 'direct' or resolve_reply):
-            origin = await self.reply_origin(channel, old, visibility)
-        elif resolve_reply and getattr(old, 'reference', None) is not None:
+        if (old.author.id == self.lookup.bot_id and (visibility == 'direct' or resolve_reply)
+                or resolve_reply and getattr(old, 'reference', None) is not None):
             origin = await self.reply_origin(channel, old, visibility)
         verified = {str(old.id): True} if origin is not None else {}
         return self.lookup._eligible(old, visibility, set(), verified), origin
@@ -473,8 +471,8 @@ async def _indexed(lookup, args, deadline):
     if saved_channels is not None and channel_ids != saved_channels:
         raise LocalToolError('invalid_cursor')
     cutoff, lower, upper = _bounds(lookup, args)
-    base = dict(backend='discord_index', initial=initial, lower=lower, upper=upper,
-                include=_include(args))
+    base = {'backend': 'discord_index', 'initial': initial, 'lower': lower, 'upper': upper,
+            'include': _include(args)}
     if not channels or upper <= lower + 1:
         return _result(lookup, reason='no_searchable_range', **base)
     selected = {channel.id: channel for channel in channels}
