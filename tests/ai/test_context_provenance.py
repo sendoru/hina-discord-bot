@@ -60,7 +60,6 @@ def test_context_provenance_distinguishes_reference_and_direct_sources_without_c
         adapter_egress={"channel_input": 3, "channel_allowed": 2, "channel_blocked": 1},
         provider_boundary={"channel_input": 2, "channel_allowed": 2, "channel_blocked": 0},
         use_memory=True,
-        current_channel_only=False,
         cross_channel_memory=True,
         structured={"items": [], "relationship_axes": []},
         visuals=[visual],

@@ -216,16 +216,9 @@ WORLD_WEB_SEARCH_POLICY = load_prompt("world_web_search.md")
 
 WORLD_FACT_DETAIL_POLICY = load_prompt("world_fact.md")
 
-CURRENT_CHANNEL_SCOPE_POLICY = load_prompt("current_channel_scope.md")
-
 TARGET_HISTORY_POLICY = load_prompt("target_history.md")
 
 STRUCTURED_MEMORY_POLICY = load_prompt("structured_memory.md")
-
-_CURRENT_CHANNEL_SCOPE_QUERY = re.compile(
-    r"(?:이|현재|지금)\s*(?:채널|방)(?=\s|$|에서|에|의|은|는|이|가|을|를|만|으로|부터|내|안|[,.!?])",
-    re.IGNORECASE,
-)
 
 
 _SELECTION_EXCLUSIONS = (
@@ -258,10 +251,6 @@ class RequestAssembler(BaseLLM):
                 for reason in _SELECTION_EXCLUSIONS
             },
         )
-
-    @staticmethod
-    def _current_channel_scope_only(scope, content: str) -> bool:
-        return scope.guild_id is not None and bool(_CURRENT_CHANNEL_SCOPE_QUERY.search(content))
 
     @staticmethod
     def _bind_current_speaker(
@@ -419,7 +408,6 @@ class RequestAssembler(BaseLLM):
         routing = information_plan.routing
         # Normalize only the provider-facing text; routing and stored messages retain IDs.
         visible_content = normalize_custom_emoji_text(routing.visible_content)
-        routing_content = routing.routing_query
 
         channel_context = self._bind_current_speaker(channel_context or [], scope.user_id)
         reply_metadata = getattr(store, 'chat_history_reply_metadata', None)
@@ -433,7 +421,6 @@ class RequestAssembler(BaseLLM):
                 if str(row.get('message_id')) in derived else row
                 for row in channel_context
             ]
-        current_channel_only = self._current_channel_scope_only(scope, routing_content)
         history, history_message_ids = (
             self._dm_conversation_history(
                 store,
@@ -454,7 +441,7 @@ class RequestAssembler(BaseLLM):
         # Always offer enabled URL lookup; the model decides whether to call it.
         url_context_enabled = url_backend != "off"
         provenance = information_plan.provenance
-        cross_channel_memory = use_memory and not current_channel_only
+        cross_channel_memory = use_memory
         structured_cross_space_memory = use_memory
         interaction = CURRENT_INTERACTION_CONTEXT.get() or {
             "speaker": {
@@ -584,7 +571,6 @@ class RequestAssembler(BaseLLM):
             adapter_egress=CURRENT_EGRESS_DECISION.get(),
             provider_boundary=provider_boundary,
             use_memory=use_memory,
-            current_channel_only=current_channel_only,
             cross_channel_memory=cross_channel_memory,
             structured_cross_space_memory=structured_cross_space_memory,
             structured=structured_trace,
@@ -630,7 +616,6 @@ class RequestAssembler(BaseLLM):
                 int(provider_egress.get("channel_blocked") or 0)
                 + int(provider_egress.get("public_blocked") or 0)
             ),
-            context_current_channel_only=current_channel_only,
             context_cross_channel_memory=cross_channel_memory,
             context_structured_cross_space_memory=structured_cross_space_memory,
         )
@@ -831,11 +816,6 @@ class RequestAssembler(BaseLLM):
         if memory_policy:
             instruction_parts.append(memory_policy)
             instruction_group_chars["instruction_memory_chars"] += len(memory_policy)
-        if current_channel_only:
-            instruction_parts.append(CURRENT_CHANNEL_SCOPE_POLICY)
-            instruction_group_chars["instruction_context_policy_chars"] += len(
-                CURRENT_CHANNEL_SCOPE_POLICY
-            )
         if any(
             row.get("context_kind") == "target_user_history"
             for row in context.get("channel_recent_messages", ())
