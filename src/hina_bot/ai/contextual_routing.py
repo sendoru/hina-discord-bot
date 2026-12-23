@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from hina_bot.core.conversation_session import active_session_turns
+from hina_bot.core.conversation_session import DEFAULT_SESSION_GAP_MINUTES, active_session_turns
 from hina_bot.core.memory_context import turn_context_provenance
 
 from .personal_history_order import PersonalHistoryOrder
@@ -143,7 +143,7 @@ def _latest_direct_request(
 
 
 def find_anchor(
-    store, scope, rows: list[dict], *, use_memory: bool, session_gap_minutes: int = 240,
+    store, scope, rows: list[dict], *, use_memory: bool, session_gap_minutes: int = DEFAULT_SESSION_GAP_MINUTES,
     personal_turns=None,
 ) -> RoutingAnchor:
     for row in reversed(rows):
@@ -169,7 +169,7 @@ def find_prior_user_request(
     rows: list[dict],
     *,
     use_memory: bool,
-    session_gap_minutes: int = 240,
+    session_gap_minutes: int = DEFAULT_SESSION_GAP_MINUTES,
     personal_turns=None,
 ) -> str:
     """Return the caller's latest request independently from an explicit topic anchor."""

@@ -365,6 +365,7 @@ def test_personal_history_budget_template_matches_code_defaults_and_keeps_operat
     values = parse_values(normalized)
     assert int(values["HISTORY_TURNS"]) == settings.history_turns == 20
     assert int(values["HISTORY_MAX_CHARS"]) == settings.history_max_chars == 16000
+    assert int(values["CONVERSATION_SESSION_GAP_MINUTES"]) == settings.conversation_session_gap_minutes == 480
     source.write_text("HISTORY_TURNS=12\nHISTORY_MAX_CHARS=10000\n", encoding="utf-8")
     normalized, _ = normalize_env(source, template)
     values = parse_values(normalized)

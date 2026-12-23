@@ -8,7 +8,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 
-from .conversation_session import DEFAULT_HISTORY_MAX_CHARS, DEFAULT_HISTORY_TURNS
+from .conversation_session import (
+    DEFAULT_HISTORY_MAX_CHARS,
+    DEFAULT_HISTORY_TURNS,
+    DEFAULT_SESSION_GAP_MINUTES,
+)
 
 SUPPORTED_MODEL_PROVIDERS = frozenset({"openai", "gemini", "openrouter"})
 OPENAI_REASONING_EFFORTS = ("default", "none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -454,7 +458,7 @@ class Settings:
     channel_related_context_max_chars: int = 900
     channel_related_context_max_messages: int = 4
     recent_context_window_minutes: int = 60
-    conversation_session_gap_minutes: int = 240
+    conversation_session_gap_minutes: int = DEFAULT_SESSION_GAP_MINUTES
     gemini_pdf_scope: str = "all"
     gemini_pdf_transport: str = "text"
     special_dm_user_id: int | None = None
@@ -868,7 +872,7 @@ class Settings:
             channel_related_context_max_chars=int(os.getenv("CHANNEL_RELATED_CONTEXT_MAX_CHARS", "900")),
             channel_related_context_max_messages=int(os.getenv("CHANNEL_RELATED_CONTEXT_MAX_MESSAGES", "4")),
             recent_context_window_minutes=int(os.getenv("RECENT_CONTEXT_WINDOW_MINUTES", "60")),
-            conversation_session_gap_minutes=int(os.getenv("CONVERSATION_SESSION_GAP_MINUTES", "240")),
+            conversation_session_gap_minutes=int(os.getenv("CONVERSATION_SESSION_GAP_MINUTES", str(DEFAULT_SESSION_GAP_MINUTES))),
             gemini_pdf_transport=pdf_mode,
             gemini_pdf_scope=pdf_scope,
             history_turns=int(os.getenv("HISTORY_TURNS", str(DEFAULT_HISTORY_TURNS))),

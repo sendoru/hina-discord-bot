@@ -133,7 +133,7 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
     assert settings.channel_related_context_max_chars == 900
     assert settings.channel_related_context_max_messages == 4
     assert settings.recent_context_window_minutes == 60
-    assert settings.conversation_session_gap_minutes == 240
+    assert settings.conversation_session_gap_minutes == 480
     assert settings.history_turns == 20
     assert settings.history_max_chars == 16000
     assert settings.lore_max_items == 6

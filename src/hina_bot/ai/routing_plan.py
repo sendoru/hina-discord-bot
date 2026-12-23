@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from hina_bot.core.conversation_session import DEFAULT_SESSION_GAP_MINUTES
 from hina_bot.core.memory_context import turn_context_provenance
 
 from .contextual_routing import (
@@ -304,7 +305,7 @@ def build_routing_plan(
     *,
     use_memory: bool = True,
     classifier_context_policy: str = BOT_INTERACTIONS_ONLY,
-    session_gap_minutes: int = 240,
+    session_gap_minutes: int = DEFAULT_SESSION_GAP_MINUTES,
     personal_turns=None,
 ) -> RoutingPlan:
     rows = channel_context or []

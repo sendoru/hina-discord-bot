@@ -23,7 +23,7 @@ owner's DM, is not itself a new conversation session.
    stop after admitting HISTORY_TURNS distinct sources, since no older source could
    contribute to that tail. Recheck the source read policies and capture-public provenance
    at the repository read. Do not include older shared summaries or orphaned shared calls.
-4. Apply `CONVERSATION_SESSION_GAP_MINUTES` (default 240; positive values also impose the
+4. Apply `CONVERSATION_SESSION_GAP_MINUTES` (default 480; positive values also impose the
    24h absolute limit) and `HISTORY_MAX_CHARS` (default 16000) jointly to the entire tail.
    Keep complete user/reply pairs; no per-channel character limit or truncation.
    `RECENT_CONTEXT_WINDOW_MINUTES` controls current-channel ambient context only.
