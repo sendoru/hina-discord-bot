@@ -99,8 +99,10 @@ def test_structured_memory_cadence_is_independent_from_shared_summary_cadence(
     assert _load_settings(monkeypatch, tmp_path, None).structured_memory_every == 9
 
 
-def test_structured_memory_cadence_cannot_exceed_history_retention(monkeypatch, tmp_path):
-    monkeypatch.setenv("STRUCTURED_MEMORY_EVERY", "13")
+@pytest.mark.parametrize(("history_turns", "cadence"), [("12", "13"), ("20", "21")])
+def test_structured_memory_cadence_cannot_exceed_history_retention(monkeypatch, tmp_path, history_turns, cadence):
+    monkeypatch.setenv("HISTORY_TURNS", history_turns)
+    monkeypatch.setenv("STRUCTURED_MEMORY_EVERY", cadence)
     with pytest.raises(ValueError):
         _load_settings(monkeypatch, tmp_path, None)
 

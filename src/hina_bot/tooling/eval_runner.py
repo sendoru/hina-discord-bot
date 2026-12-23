@@ -21,6 +21,7 @@ from hina_bot.core.config import (
     Settings,
     migrate_legacy_env_values,
 )
+from hina_bot.core.conversation_session import DEFAULT_HISTORY_MAX_CHARS, DEFAULT_HISTORY_TURNS
 from hina_bot.core.observability import CURRENT_TURN_ID, new_turn_id
 from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
@@ -353,12 +354,12 @@ def eval_settings(args) -> Settings:
         db_path=os.getenv("DATABASE_PATH", "data/hina.sqlite3"),
         prompt_path=os.getenv("CHARACTER_PROMPT_PATH", ""),
         output_tokens=int(os.getenv("MAX_OUTPUT_TOKENS", "1000")),
-        history_turns=int(os.getenv("HISTORY_TURNS", "12")),
+        history_turns=int(os.getenv("HISTORY_TURNS", str(DEFAULT_HISTORY_TURNS))),
         raw_retention_turns=int(os.getenv("RAW_RETENTION_TURNS", "1000")),
         history_max_chars=(
             _arg(args, "history_max_chars", None)
             if _arg(args, "history_max_chars", None) is not None
-            else int(os.getenv("HISTORY_MAX_CHARS", "12000"))
+            else int(os.getenv("HISTORY_MAX_CHARS", str(DEFAULT_HISTORY_MAX_CHARS)))
         ),
         usage_log_path=args.usage_log,
         special_dm_user_id=SPECIAL_EVAL_USER_ID,

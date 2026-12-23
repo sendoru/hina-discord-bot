@@ -4,6 +4,7 @@ import json
 import logging
 import sqlite3
 
+from .conversation_session import DEFAULT_HISTORY_TURNS
 from .interaction_context import CURRENT_INTERACTION_CONTEXT
 from .memory_context import CURRENT_CONTEXT_PROVENANCE, CURRENT_MEMORY_CONTEXT
 from .observability import current_turn_id
@@ -16,7 +17,7 @@ class ConversationRepository:
     """Standalone methods retain commits; write_* helpers borrow a caller transaction."""
 
     def __init__(
-        self, db: sqlite3.Connection, history_turns: int = 12,
+        self, db: sqlite3.Connection, history_turns: int = DEFAULT_HISTORY_TURNS,
         raw_retention_turns: int = 1000,
     ):
         if not 1 <= history_turns <= raw_retention_turns <= 100000:

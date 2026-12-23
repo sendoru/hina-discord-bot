@@ -232,9 +232,10 @@ another user's memory to enter the DM.
 | `implicit` | full | implicit | implicit | full |
 | `global` | full | full | full | full |
 
-`PUBLIC_SERVER_MEMORY_IN_DM` remains relevant to the legacy summary path while migration is in
-progress, but it no longer controls structured-memory access: the owner's DM aggregates all of that
-owner's structured memory.
+`PUBLIC_SERVER_MEMORY_IN_DM` controls automatic recent public conversation history in DM
+(see [recent personal conversations](cross-channel-recent-context.md)) and the public-server
+sources eligible for interaction-history lookup. It does not control structured-memory access:
+the owner's DM aggregates all of that owner's structured memory.
 
 ### Reviewed disclosure backfill (#554)
 

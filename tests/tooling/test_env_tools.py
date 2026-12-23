@@ -355,3 +355,18 @@ def test_normalize_migrates_uniform_openrouter_reasoning(tmp_path, caplog):
                    encoding="utf-8")
     output, _ = normalize_env(env, template)
     assert json.loads(parse_values(output)["OPENROUTER_REQUEST_OPTIONS"]) == {"reasoning": None}
+
+def test_personal_history_budget_template_matches_code_defaults_and_keeps_operator_values(tmp_path):
+    template = ROOT / ".env.example"
+    source = tmp_path / ".env"
+    source.write_text("DISCORD_TOKEN=test\n", encoding="utf-8")
+    normalized, _ = normalize_env(source, template)
+    settings = Settings(discord_token="test", openai_api_key="test")
+    values = parse_values(normalized)
+    assert int(values["HISTORY_TURNS"]) == settings.history_turns == 20
+    assert int(values["HISTORY_MAX_CHARS"]) == settings.history_max_chars == 16000
+    source.write_text("HISTORY_TURNS=12\nHISTORY_MAX_CHARS=10000\n", encoding="utf-8")
+    normalized, _ = normalize_env(source, template)
+    values = parse_values(normalized)
+    assert values["HISTORY_TURNS"] == "12"
+    assert values["HISTORY_MAX_CHARS"] == "10000"

@@ -9,6 +9,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
+DEFAULT_HISTORY_TURNS = 20
+DEFAULT_HISTORY_MAX_CHARS = 16000
+
 # With a positive gap, do not automatically carry indefinitely old sessions.
 # A zero gap skips both time limits, retaining the caller's history budgets.
 MAX_AUTOMATIC_SESSION_AGE = timedelta(hours=24)
