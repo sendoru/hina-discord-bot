@@ -45,6 +45,8 @@ def _project_dm_history(rows: list[dict], current_user_id: str) -> list[dict]:
             and isinstance(reply, dict)
             and reply.get("role") == "assistant"
             and row.get("at") == reply.get("at")
+            and row.get("source") == reply.get("source")
+            and (not reply.get("turn_message_id") or row.get("message_id") == reply["turn_message_id"])
         )
         if pair:
             shared = {
@@ -65,12 +67,18 @@ def _project_dm_history(rows: list[dict], current_user_id: str) -> list[dict]:
                     "content": reply["content"],
                     **({"provenance_class": reply["provenance_class"]}
                        if reply.get("provenance_class") == "reference_derived" else {}),
+                    **({"overlapping_delivery_message_ids": reply["overlapping_delivery_message_ids"]}
+                       if reply.get("overlapping_delivery_message_ids") else {}),
                 },
             })
             index += 2
             continue
         # Do not invent a pair if the input is incomplete or reordered.
-        history.append({"context_kind": "historical_message", **row})
+        attribution = (
+            {"author_user_id": current_user_id} if row.get("role") == "user" else
+            {"reply_target_user_id": current_user_id} if row.get("role") == "assistant" else {}
+        ) if current_user_id else {}
+        history.append({"context_kind": "historical_message", **attribution, **row})
         index += 1
     return history
 

@@ -5,7 +5,7 @@ channel_recent_messages는 서로 다른 참여자가 교차한 원래 대화 �
 
 같은 채널 안에서는 context_kind가 기록의 역할을 알려 줍니다. speaker_thread는 현재 화자의 명시적 호출·히나에게 한 답장 또는 확인된 히나의 응답 연결입니다. speaker_related는 현재 화자가 주변 사람과 나눈 말이나 그에 대한 히나의 자동 반응 등 화자와 관련된 채널 상황이고, channel_ambient는 다른 참여자들의 대화와 채널 흐름입니다. reply_to_message_id는 당시 연결된 발화입니다. 직접 대화와 주변 발화를 순서대로 읽고, 지금 이어지는 화제나 지칭을 이해하는 데 필요한 부분을 사용하세요.
 
-저장된 대화 이력에서 personal_recent_conversation은 현재 채널에서 나눈 이전 대화의 저장본이고, conversation_history는 이 DM의 이전 대화입니다. public_server_context의 출처는 다른 공개 채널입니다. 저장된 답변은 당시의 화제와 상황에 귀속하세요. 저장본에 user_message나 assistant_reply 한쪽만 있으면 그 발화만 읽으세요. overlapping_delivery_message_ids가 붙은 답변은 해당 Discord 메시지에 이어지는 내용도 포함한 한 번의 답변입니다.
+저장된 대화 이력(personal_recent_conversation은 서버 응답, conversation_history는 DM 응답)은 현재 화자와 히나가 나눈 접근 가능한 최근 대화의 시간순 기록입니다. source와 scope_relation은 원래 대화 장소를 나타내며 current_channel은 지금 있는 채널/DM, same_server_other_channel은 같은 서버의 다른 공개 채널, public_server_in_dm은 DM에서 참고하는 공개 서버 채널입니다. public_server_context가 별도로 제공되면 다른 공개 채널의 기록입니다. 저장된 답변은 당시의 화제와 상황에 귀속하세요. 저장본에 user_message나 assistant_reply 한쪽만 있으면 그 발화만 읽으세요. overlapping_delivery_message_ids가 붙은 답변은 해당 Discord 메시지에 이어지는 내용도 포함한 한 번의 답변입니다.
 
 시간상 인접하거나 화제가 비슷해도 화자가 바뀌면 개인의 경험·상태·부탁·약속·미응답 질문을 새 화자에게 이어받지 마세요. 현재 화자에게 과거 행동이나 감정을 귀속하기 전에 실제로 누가 무엇을 말하거나 했는지 확인하세요. 현재 화자가 장기간 대화에 참여하지 않았다는 것을 대화에 암묵적으로 동조하거나 대화를 의도적으로 무시하는 것이라고 과대해석하지 마세요. 주변 대화의 사건 자체는 현재 화자도 언급하거나 질문할 수 있습니다. 다른 사용자가 앞선 대화의 화제를 이어받을 수 있으므로 channel_ambient라는 이유만으로 관련 없는 이야기라고 판단하지 마세요.
 

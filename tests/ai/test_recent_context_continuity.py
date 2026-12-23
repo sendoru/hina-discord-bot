@@ -33,11 +33,17 @@ def test_dm_recent_history_preserves_timestamp_on_both_sides():
                 "role": "user",
                 "at": "2026-09-21T06:20:33Z",
                 "content": "애옹",
+                "source": scope.conversation,
+                "scope_relation": "current_channel",
+                "message_id": "1",
             },
             {
                 "role": "assistant",
                 "at": "2026-09-21T06:20:33Z",
                 "content": "왜 갑자기 고양이 흉내야?",
+                "turn_message_id": "1",
+                "source": scope.conversation,
+                "scope_relation": "current_channel",
             },
         ]
     finally:
@@ -270,5 +276,34 @@ def test_zero_gap_server_recent_still_uses_character_budget():
             store, scope, [], len("user-6") + len("hina-6"), gap_minutes=0, now=now
         )
         assert [r["message_id"] for r in limited] == ["6"]
+    finally:
+        store.close()
+
+
+def test_dm_history_dedup_never_pairs_different_turns_at_same_timestamp():
+    from hina_bot.ai.dialogue_context import project_historical_context
+
+    store = Store.create(":memory:")
+    scope = Scope(None, 10, 100)
+    try:
+        store.add(scope, 1, "first", "first reply", context_provenance={"assistant_message_ids": ["11"]})
+        store.add(scope, 2, "second", "second reply", context_provenance={"assistant_message_ids": ["12"]})
+        with store.db:
+            store.db.execute("UPDATE turns SET created_at='2026-09-21 06:20:33'")
+        rows, mids = RequestAssembler._dm_conversation_history(
+            store, scope, 12000,
+            now=datetime.fromisoformat("2026-09-21T06:30:00+00:00"),
+            channel_context=[
+                {"role": "assistant", "message_id": "11", "reply_target_user_id": "100"},
+                {"role": "user", "message_id": "2", "user_id": "100"},
+            ],
+        )
+        assert mids == ["1", "2"]
+        projected = project_historical_context({
+            "current_speaker": {"user_id": "100"}, "conversation_history": rows,
+        })["conversation_history"]
+        assert [row["content"] for row in projected] == ["first", "second reply"]
+        assert all(row["context_kind"] == "historical_message" for row in projected)
+        assert projected[0]["author_user_id"] == projected[1]["reply_target_user_id"] == "100"
     finally:
         store.close()

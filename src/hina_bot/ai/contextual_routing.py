@@ -93,8 +93,49 @@ def needs_context_grounding(text: str, *, has_explicit_reply: bool = False) -> b
     )
 
 
+def _latest_direct_request(
+    store, scope, rows, *, use_memory, session_gap_minutes, personal_turns,
+) -> RoutingAnchor:
+    speaker = str(scope.user_id)
+    live = RoutingAnchor()
+    live_id = ""
+    for row in reversed(rows):
+        if row.get("role") != "user" or row.get("context_kind") in {
+            "target_user_history", "speaker_related", "channel_ambient", "prior_reply_source",
+        }:
+            continue
+        author = row.get("author_user_id") or row.get("user_id")
+        if str(author or "") == speaker:
+            value = str(row.get("content", "")).strip()
+            if value:
+                live = RoutingAnchor(value[:800], "own_prior_turn", "user", speaker)
+                live_id = str(row.get("message_id") or "")
+                break
+
+    # Older callers without a precomputed snapshot retain their original local lookup.
+    if not use_memory or (personal_turns is None and live.text):
+        return live
+    turns = personal_turns if personal_turns is not None else active_session_turns(
+        store.history(scope), gap_minutes=session_gap_minutes,
+    )
+    for turn in reversed(turns):
+        if turn_context_provenance(turn).get("source_implicit_channel_reply"):
+            continue
+        value = str(turn["content"]).strip()
+        if not value:
+            continue
+        stored_id = str(turn["message_id"])
+        if live.text and (
+            not live_id.isdecimal() or not stored_id.isdecimal() or int(live_id) >= int(stored_id)
+        ):
+            return live
+        return RoutingAnchor(value[:800], "conversation_history", "user", speaker)
+    return live
+
+
 def find_anchor(
-    store, scope, rows: list[dict], *, use_memory: bool, session_gap_minutes: int = 240
+    store, scope, rows: list[dict], *, use_memory: bool, session_gap_minutes: int = 240,
+    personal_turns=None,
 ) -> RoutingAnchor:
     for row in reversed(rows):
         if row.get("context_kind") == "replied_message":
@@ -107,33 +148,10 @@ def find_anchor(
                     str(row.get("role", "")),
                     str(author or ""),
                 )
-
-    speaker = str(scope.user_id)
-    for row in reversed(rows):
-        if row.get("role") != "user" or row.get("context_kind") in {
-            "target_user_history", "speaker_related", "channel_ambient", "prior_reply_source",
-        }:
-            continue
-        author = row.get("author_user_id") or row.get("user_id")
-        if str(author or "") == speaker:
-            value = str(row.get("content", "")).strip()
-            if value:
-                return RoutingAnchor(
-                    value[:800], "own_prior_turn", "user", speaker
-                )
-
-    if use_memory:
-        turns = active_session_turns(
-            store.history(scope), gap_minutes=session_gap_minutes
-        )
-        for turn in reversed(turns):
-            if not turn_context_provenance(turn).get("source_implicit_channel_reply"):
-                value = str(turn["content"]).strip()
-                if value:
-                    return RoutingAnchor(
-                        value[:800], "conversation_history", "user", speaker
-                    )
-    return RoutingAnchor()
+    return _latest_direct_request(
+        store, scope, rows, use_memory=use_memory, session_gap_minutes=session_gap_minutes,
+        personal_turns=personal_turns,
+    )
 
 
 def find_prior_user_request(
@@ -143,29 +161,13 @@ def find_prior_user_request(
     *,
     use_memory: bool,
     session_gap_minutes: int = 240,
+    personal_turns=None,
 ) -> str:
     """Return the caller's latest request independently from an explicit topic anchor."""
-    speaker = str(scope.user_id)
-    for row in reversed(rows):
-        if row.get("role") != "user" or row.get("context_kind") in {
-            "target_user_history", "speaker_related", "channel_ambient", "prior_reply_source",
-        }:
-            continue
-        author = row.get("author_user_id") or row.get("user_id")
-        if str(author or "") != speaker:
-            continue
-        value = str(row.get("content", "")).strip()
-        if value:
-            return value[:800]
-
-    if use_memory:
-        turns = active_session_turns(
-            store.history(scope), gap_minutes=session_gap_minutes
-        )
-        for turn in reversed(turns):
-            if not turn_context_provenance(turn).get("source_implicit_channel_reply"):
-                return str(turn["content"]).strip()[:800]
-    return ""
+    return _latest_direct_request(
+        store, scope, rows, use_memory=use_memory, session_gap_minutes=session_gap_minutes,
+        personal_turns=personal_turns,
+    ).text
 
 
 def build_query(content: str, anchor: str) -> str:

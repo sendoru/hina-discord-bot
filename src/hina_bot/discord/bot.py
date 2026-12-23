@@ -14,6 +14,7 @@ from hina_bot.ai.egress_policy import allow_channel_row
 from hina_bot.ai.server_memory_extraction import extract_server_batch, pending_spaces
 from hina_bot.ai.vision import CURRENT_VISUAL_INPUTS
 from hina_bot.core.config import Settings
+from hina_bot.core.conversation_session import MAX_AUTOMATIC_SESSION_AGE
 from hina_bot.core.emojis import render_emojis
 from hina_bot.core.interaction_context import CURRENT_INTERACTION_CONTEXT
 from hina_bot.core.memory_context import CURRENT_CONTEXT_PROVENANCE, CURRENT_MEMORY_SELECTION
@@ -635,30 +636,31 @@ class HinaClient(discord.Client):
         """Recent owner-only public sources, with live channel and member checks."""
         if guild_id is None and not self.settings.public_memory_in_dm:
             return []
-        if since is None:
-            since = (
-                datetime.now(UTC) - timedelta(
-                    minutes=self.settings.recent_context_window_minutes
-                )
-            ).strftime("%Y-%m-%d %H:%M:%S")
+        if since is None and self.settings.conversation_session_gap_minutes:
+            since = (datetime.now(UTC) - MAX_AUTOMATIC_SESSION_AGE).strftime("%Y-%m-%d %H:%M:%S")
         allowed, members = [], {}
-        for scope in self.store.recent_public_candidates(
+        for scope in self.store.personal_public_candidates(
             user_id, guild_id, since=since, exclude_channel_id=exclude_channel_id,
         ):
-            if not self.store.chat_log_enabled(scope):
+            if (not self.store.chat_log_enabled(scope)
+                    or not MemoryMode(self.store.memory_mode(scope)).reads):
                 continue
             if (self.settings.allowed_guild_ids
                     and scope.guild_id not in self.settings.allowed_guild_ids):
                 continue
             guild = self.get_guild(scope.guild_id)
-            if guild is None or guild.unavailable:
+            if guild is None or guild.unavailable or guild.id != scope.guild_id:
                 continue
-            # Exclude all threads, voice chats and forum posts in v1, even public ones.
+            # Keep the existing cross-space boundary: only public text channels.
             channel = guild.get_channel(scope.channel_id)
-            if not isinstance(channel, discord.TextChannel):
+            if not isinstance(channel, discord.TextChannel) or channel.id != scope.channel_id:
+                continue
+            if guild.me is None:
                 continue
             public = channel.permissions_for(guild.default_role)
-            if not (public.view_channel and public.read_message_history):
+            bot_permissions = channel.permissions_for(guild.me)
+            if not (public.view_channel and public.read_message_history
+                    and bot_permissions.view_channel and bot_permissions.read_message_history):
                 continue
             if scope.guild_id not in members:
                 try:
@@ -666,13 +668,15 @@ class HinaClient(discord.Client):
                 except discord.HTTPException:
                     members[scope.guild_id] = None
             member = members[scope.guild_id]
-            if member is None:
+            if member is None or member.id != user_id:
                 continue
             permissions = channel.permissions_for(member)
             if not (permissions.view_channel and permissions.read_message_history):
                 continue
             allowed.append(scope)
-            if len(allowed) == 4:
+            # Every candidate has at least one retained completed turn. No fixed
+            # per-channel allocation: older sources cannot outrank N newer sources.
+            if len(allowed) == self.store.history_turns:
                 break
         return allowed
 
@@ -1001,24 +1005,14 @@ class HinaClient(discord.Client):
                             ):
                                 stage = "context"
                                 context_started = time.perf_counter()
-                                public_since = (
-                                    datetime.now(UTC) - timedelta(
-                                        minutes=self.settings.recent_context_window_minutes
-                                    )
-                                ).strftime("%Y-%m-%d %H:%M:%S")
                                 sources = (
                                     await self.public_sources(
-                                        scope.user_id, guild_id, since=public_since,
+                                        scope.user_id, guild_id,
                                         exclude_channel_id=(
                                             scope.channel_id if guild_id is not None else None
                                         ),
                                     )
-                                    if use_memory
-                                    else []
-                                )
-                                context = (
-                                    self.store.recent_public_context(sources, since=public_since)
-                                    if use_memory
+                                    if use_memory and self.settings.history_max_chars > 0
                                     else []
                                 )
                                 emoji_catalog = await self.emoji_registry.catalog(message.channel)
@@ -1033,7 +1027,7 @@ class HinaClient(discord.Client):
                                     scope,
                                     message.author.display_name,
                                     "\n\n".join(filter(None, (text, message_embed_text(message)))),
-                                    public_context=context,
+                                    history_sources=sources,
                                     channel_context=(
                                         (
                                             list(CURRENT_CHANNEL_CONTEXT.get())

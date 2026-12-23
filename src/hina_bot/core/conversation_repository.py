@@ -95,6 +95,63 @@ class ConversationRepository:
             "SELECT * FROM turns WHERE scope=? ORDER BY id DESC LIMIT ?",
             (scope.conversation, self.history_turns)).fetchall()))
 
+    def personal_history(self, scope: Scope, allowed_scopes):
+        """Newest completed owner turns across the current and authorized public scopes.
+
+        Cross-channel rows must also have their capture-time public projection. The
+        Discord adapter authenticates the live channel before supplying its scope.
+        """
+        allowed = list(dict.fromkeys(
+            source.conversation for source in allowed_scopes
+            if source.guild_id is not None and source.user_id == scope.user_id
+            and (scope.guild_id is None or source.guild_id == scope.guild_id)
+            and source.conversation != scope.conversation
+        ))
+        if not allowed:
+            return self.history(scope)
+        rows = self.db.execute(
+            """SELECT t.* FROM turns t WHERE t.user_id=? AND (
+                t.scope=? OR (
+                    t.scope IN (SELECT value FROM json_each(?))
+                    AND EXISTS (SELECT 1 FROM shared_calls c
+                        WHERE c.scope=t.scope AND c.message_id=t.message_id
+                        AND c.user_id=t.user_id AND c.realm=t.realm)
+                )
+            ) ORDER BY t.created_at DESC,t.id DESC LIMIT ?""",
+            (str(scope.user_id), scope.conversation, json.dumps(allowed), self.history_turns),
+        ).fetchall()
+        return list(reversed(rows))
+
+    def personal_public_candidates(
+        self, user_id: int, guild_id: int | None, *, since: str | None,
+        exclude_channel_id: int | None = None,
+    ) -> list[Scope]:
+        """Find sources with retained completed, capture-public owner turns, not summaries."""
+        conditions = ["t.user_id=?", "t.realm LIKE 'guild:%'"]
+        params: list[object] = [str(user_id)]
+        if since is not None:
+            conditions.append("t.created_at>=?")
+            params.append(since)
+        if guild_id is not None:
+            conditions.append("t.realm=?")
+            params.append(f"guild:{guild_id}")
+            if exclude_channel_id is not None:
+                conditions.append("t.scope<>?")
+                params.append(f"guild:{guild_id}:channel:{exclude_channel_id}:user:{user_id}")
+        rows = self.db.execute(
+            "SELECT scope FROM (SELECT t.scope,t.created_at,t.id, "
+            "ROW_NUMBER() OVER (PARTITION BY t.scope ORDER BY t.created_at DESC,t.id DESC) AS rank "
+            "FROM turns t WHERE " + " AND ".join(conditions) +
+            " AND EXISTS (SELECT 1 FROM shared_calls c WHERE c.scope=t.scope "
+            "AND c.message_id=t.message_id AND c.user_id=t.user_id AND c.realm=t.realm)) "
+            "WHERE rank=1 ORDER BY created_at DESC,id DESC",
+            params,
+        ).fetchall()
+        return [
+            Scope(int(row["scope"].split(":")[1]), int(row["scope"].split(":")[3]), user_id)
+            for row in rows
+        ]
+
     def chat_history_records(self, scope: Scope, message_ids):
         """Read bounded source records; callers must verify live access before disclosure.
 
@@ -379,96 +436,6 @@ class ConversationRepository:
         self.db.execute("INSERT OR REPLACE INTO shared_summaries VALUES (?,?,?,?,?,?)",
                         (scope.conversation, scope.realm, str(scope.user_id), name,
                          text[:1500], through))
-
-    def recent_public_candidates(
-        self,
-        user_id: int,
-        guild_id: int | None,
-        *,
-        since: str,
-        exclude_channel_id: int | None = None,
-    ) -> list[Scope]:
-        """Recent public bot calls by this user, newest source first.
-
-        `created_at` is SQLite's UTC CURRENT_TIMESTAMP; `since` uses the same
-        YYYY-MM-DD HH:MM:SS format. Filter before permission checks to avoid
-        fetching member permissions for inactive/old sources.
-        """
-        conditions = ["user_id=?", "created_at>=?"]
-        params: list[object] = [str(user_id), since]
-        if guild_id is not None:
-            conditions.append("realm=?")
-            params.append(f"guild:{guild_id}")
-            if exclude_channel_id is not None:
-                conditions.append("scope<>?")
-                params.append(
-                    f"guild:{guild_id}:channel:{exclude_channel_id}:user:{user_id}"
-                )
-        rows = self.db.execute(
-            "SELECT scope, user_id, MAX(created_at) AS latest_at, MAX(id) AS latest_id "
-            "FROM shared_calls WHERE " + " AND ".join(conditions) +
-            " GROUP BY scope, user_id ORDER BY latest_at DESC, latest_id DESC LIMIT 30",
-            params,
-        ).fetchall()
-        return [
-            Scope(
-                int(row["scope"].split(":")[1]),
-                int(row["scope"].split(":")[3]),
-                int(row["user_id"]),
-            )
-            for row in rows
-        ]
-
-    def recent_public_context(
-        self,
-        allowed_scopes: list[Scope],
-        *,
-        since: str,
-        max_chars: int = 4000,
-    ) -> list[dict]:
-        """Windowed, owner-only public exchanges; never include undated summaries.
-
-        Recent public calls are joined to completed turns when the reply still
-        exists. Results are limited to four scopes, two exchanges each and a
-        combined character budget (excluding small source metadata).
-        """
-        remaining = max(0, int(max_chars))
-        context = []
-        for source in allowed_scopes[:4]:
-            if remaining <= 0:
-                break
-            rows = self.db.execute(
-                "SELECT c.name, c.content, c.created_at, t.reply "
-                "FROM shared_calls AS c "
-                "LEFT JOIN turns AS t ON t.scope=c.scope AND t.message_id=c.message_id "
-                "WHERE c.scope=? AND c.user_id=? AND c.created_at>=? "
-                "ORDER BY c.id DESC LIMIT 2",
-                (source.conversation, str(source.user_id), since),
-            ).fetchall()
-            exchanges = []
-            # Spend the budget on the newest exchanges first, then restore
-            # chronological ordering for the model.
-            for row in rows:
-                if remaining <= 0:
-                    break
-                user_text = str(row["content"] or "")[:min(800, remaining)]
-                remaining -= len(user_text)
-                if not user_text:
-                    continue
-                hina_text = str(row["reply"] or "")[:min(800, remaining)]
-                remaining -= len(hina_text)
-                exchange = {"at": row["created_at"], "user": user_text}
-                if hina_text:
-                    exchange["hina"] = hina_text
-                exchanges.append(exchange)
-            if exchanges:
-                context.append({
-                    "source": source.conversation,
-                    "user_id": str(source.user_id),
-                    "name": str(rows[0]["name"] or "")[:100],
-                    "recent_exchanges": list(reversed(exchanges)),
-                })
-        return context
 
     def public_candidates(self, user_id: int, guild_id: int | None = None):
         # Server queries include all speakers in this guild. DM queries include only its owner.

@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from hina_bot.core.memory_context import turn_context_provenance
+
 from .contextual_routing import (
     build_query,
     find_anchor,
@@ -159,12 +161,47 @@ def _cross_speaker_bot_interactions(
     return result
 
 
+def _historical_classifier_rows(turns, live_rows, current_user_id) -> list[dict]:
+    """Only authorized stored direct turns; remove exact live copies before sampling."""
+    current = str(current_user_id)
+    requests = {
+        str(row.get("message_id")) for row in live_rows
+        if row.get("role") == "user" and _ownership(row, current) == "self"
+        and not row.get("truncated")
+    }
+    deliveries = {
+        str(row.get("message_id")) for row in live_rows
+        if row.get("role") == "assistant" and not row.get("truncated")
+        and str(row.get("reply_target_user_id") or current) == current
+    }
+    history = []
+    for turn in turns:
+        provenance = turn_context_provenance(turn)
+        if provenance.get("source_implicit_channel_reply"):
+            continue
+        message_id = str(turn["message_id"])
+        base = {"context_kind": "personal_history", "message_id": message_id}
+        if message_id not in requests:
+            history.append({
+                **base, "role": "user", "author_user_id": current,
+                "content": turn["content"], "direct_trigger": True,
+            })
+        ids = provenance.get("assistant_message_ids", [])
+        if not (isinstance(ids, list) and ids and all(str(mid) in deliveries for mid in ids)):
+            history.append({
+                **base, "role": "assistant", "reply_target_user_id": current,
+                "content": turn["reply"],
+            })
+    return history
+
+
 def _classifier_context(
     rows: list[dict],
     *,
     current_user_id: int | str,
     policy: str,
     include_cross_speaker: bool = False,
+    personal_turns=(),
 ) -> tuple[ClassifierContextItem, ...]:
     """Select causal, same-speaker, and conditionally cross-speaker classifier context."""
     safe = filter_channel_context(rows, current_user_id, policy)
@@ -176,6 +213,15 @@ def _classifier_context(
         row for row in safe
         if str(row.get("context_kind") or "") == "speaker_thread"
     ]
+    historical = _historical_classifier_rows(personal_turns, safe, current_user_id)
+    if historical:
+        # Discord snowflakes are globally ordered across channels. Preserve original
+        # relative order for legacy rows without a usable ID.
+        def chronological(row):
+            mid = str(row.get("message_id") or "")
+            return int(mid) if mid.isdecimal() else 0
+
+        speaker = sorted([*historical, *speaker], key=chronological)
     cross_speaker = (
         _cross_speaker_bot_interactions(safe, current_user_id=current_user_id)
         if include_cross_speaker
@@ -233,6 +279,7 @@ def build_routing_plan(
     use_memory: bool = True,
     classifier_context_policy: str = BOT_INTERACTIONS_ONLY,
     session_gap_minutes: int = 240,
+    personal_turns=None,
 ) -> RoutingPlan:
     rows = channel_context or []
     followup = is_followup(content)
@@ -240,6 +287,7 @@ def build_routing_plan(
         find_anchor(
             store, scope, rows, use_memory=use_memory,
             session_gap_minutes=session_gap_minutes,
+            personal_turns=personal_turns,
         )
         if followup
         else None
@@ -248,6 +296,7 @@ def build_routing_plan(
         find_prior_user_request(
             store, scope, rows, use_memory=use_memory,
             session_gap_minutes=session_gap_minutes,
+            personal_turns=personal_turns,
         )
         if followup
         else ""
@@ -291,6 +340,7 @@ def build_routing_plan(
         # An explicit reply already has a higher-quality causal lane.  Only sample the shared bot
         # conversation when the request refers backwards without selecting a concrete message.
         include_cross_speaker=grounding_needed and not has_explicit_reply,
+        personal_turns=(personal_turns or ()) if use_memory and (grounding_needed or followup) else (),
     )
     return RoutingPlan(
         visible_content=content,

@@ -277,3 +277,30 @@ def test_followup_uses_direct_exchange_instead_of_same_authors_channel_reply():
         assert query["recent_own"] == ["공연 추천해 줘"]
     finally:
         store.close()
+
+def test_authorized_personal_snapshot_is_shared_by_followup_and_classifier():
+    store = Store.create(":memory:")
+    try:
+        current = Scope(1, 10, 100)
+        source = Scope(1, 20, 100, True)
+        store.add(current, 100, "이전 주제", "이전 답변")
+        store.record_completed_turn(source, 300, "다른 채널에서 했던 질문", "그 질문에 대한 답변")
+        store.add(Scope(1, 20, 100), 400, "비공개였던 질문", "비공개 답변")
+        turns = store.personal_history(current, [source])
+        rows = [{
+            "role": "user", "user_id": "100", "message_id": "200",
+            "context_kind": "speaker_thread", "content": "오래된 현재 채널 질문",
+        }]
+        plan = build_routing_plan(store, current, "그럼 왜?", rows, personal_turns=turns)
+        assert plan.anchor == "다른 채널에서 했던 질문"
+        assert plan.prior_user_request == plan.anchor
+        assert any(item.text == "그 질문에 대한 답변" for item in plan.classifier_context)
+        assert not any("비공개" in item.text for item in plan.classifier_context)
+        rows.append({"role": "user", "user_id": "100", "message_id": "500",
+                     "context_kind": "replied_message", "content": "명시적 답장 대상"})
+        plan = build_routing_plan(store, current, "그럼 왜?", rows, personal_turns=turns)
+        assert plan.anchor == "명시적 답장 대상"
+        no_history = build_routing_plan(store, current, "그럼 왜?", [], personal_turns=[])
+        assert not no_history.anchor
+    finally:
+        store.close()

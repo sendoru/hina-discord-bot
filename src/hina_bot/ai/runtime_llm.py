@@ -41,6 +41,8 @@ class LLM(InformationPipeline):
         channel_context: list | None = None,
         emoji_catalog: list | None = None,
         use_memory: bool = True,
+        *,
+        history_sources=(),
     ) -> str:
         policy = self.settings.external_context_policy
         raw_channel_context = list(channel_context or ())
@@ -66,12 +68,28 @@ class LLM(InformationPipeline):
         })
         vision_token = VISION_REQUEST_ACTIVE.set(True)
         try:
+            memory_reader = getattr(store, "memory_mode", None)
+            reads = use_memory and (
+                not callable(memory_reader) or memory_reader(scope) in {"normal", "read_only"}
+            )
+            allowed_guilds = self.settings.allowed_guild_ids
+            sources = [
+                source for source in history_sources
+                if (scope.guild_id is not None or self.settings.public_memory_in_dm)
+                and (not allowed_guilds or source.guild_id in allowed_guilds)
+            ]
+            personal_turns = self._recent_complete_turns(
+                store, scope, self.settings.history_max_chars,
+                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                history_sources=sources,
+            ) if reads else []
             plan = build_routing_plan(
                 store,
                 scope,
                 content,
                 safe_channel_context,
-                use_memory=use_memory,
+                use_memory=reads,
+                personal_turns=personal_turns,
                 classifier_context_policy=policy,
                 session_gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
             )
@@ -85,6 +103,7 @@ class LLM(InformationPipeline):
                 emoji_catalog=emoji_catalog,
                 use_memory=use_memory,
                 routing_plan=plan,
+                personal_turns=personal_turns,
             )
         finally:
             VISION_REQUEST_ACTIVE.reset(vision_token)

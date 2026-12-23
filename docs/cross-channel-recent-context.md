@@ -1,63 +1,40 @@
-# Windowed cross-channel recent conversations (#542)
+# Unified recent personal conversations (#696)
 
-## Purpose
-
-A user switching from a public server channel to DM should not lose the
-immediately preceding interaction just because the next message lacks a
-keyword such as "전에" or "기억나". Automatic cross-channel conversation
-context is **time-bound and deterministic**, not selected with lexical
-matching or a second LLM/classifier call.
+A switch between public channels in one guild, or from a public guild channel to the
+owner's DM, is not itself a new conversation session.
 
 ## Read path
 
-1. When persistent memory reading is enabled, select the requesting user's
-   `shared_calls` from the configured recent window
-   (`RECENT_CONTEXT_WINDOW_MINUTES`, default 60, allowed 15–180).
-   The cutoff is calculated once for each request using UTC; SQLite
-   `created_at` is stored as UTC `YYYY-MM-DD HH:MM:SS`.
-2. In DM, consider that user's eligible public text channels across accessible
-   guilds, subject to `public_memory_in_dm`. In a server, consider only the
-   same user's other public text channels from that server. Current-channel
-   conversation already belongs to the normal speaker/channel context.
-3. Filter source candidates by timestamp and owner **before** live Discord
-   permission checks; verify the user's current guild membership and
-   `view_channel`/`read_message_history`, the default role's public
-   visibility, the guild allowlist, chatlog settings, and supported channel
-   type before reading content.
-4. Read at most **4 sources × 2 completed user–Hina exchanges**, limited to
-   **4,000 combined message characters**. A stored assistant reply is included
-   when the completed turn still exists; an absent reply remains absent.
-   Returned context uses `public_server_context[].recent_exchanges` with
-   source, author, UTC time, user text and (when available) Hina reply.
-   Long individual messages are truncated to 800 characters per side.
-5. Apply the usual final egress filtering and realm/owner scope checks. Do not
-   drop otherwise eligible context based on channel-related words. The response
-   policy respects an explicit current-channel request by attributing records to
-   their actual source rather than treating other-channel exchanges as local history.
+1. Keep the existing stored scopes. Discover other-channel candidates from retained
+   completed `turns` backed by an exact matching `shared_calls` record (public at capture).
+   Use the requesting owner and, for a guild reply, that guild only; never discover another
+   DM, private source, or archive. A positive session gap limits candidate discovery to 24h;
+   zero disables the time bound.
+2. Before reading body text, check the live guild allowlist, membership, supported public
+   text-channel type, default-role visibility, requester and bot view/history permissions,
+   source memory reads and chatlog mode. In DM, require `PUBLIC_SERVER_MEMORY_IN_DM`.
+   Current-channel/DM direct history retains its own memory policy. Fail closed on missing
+   channels or members. Auto-discovered threads (even public ones) remain excluded.
+3. Query the newest `HISTORY_TURNS` completed turns across admitted scopes as a single
+   chronological tail (timestamp, ID). There is no per-source quota. Source discovery can
+   stop after admitting HISTORY_TURNS distinct sources, since no older source could
+   contribute to that tail. Recheck the source read policies and capture-public provenance
+   at the repository read. Do not include older shared summaries or orphaned shared calls.
+4. Apply `CONVERSATION_SESSION_GAP_MINUTES` (default 240; positive values also impose the
+   24h absolute limit) and `HISTORY_MAX_CHARS` (default 12000) jointly to the entire tail.
+   Keep complete user/reply pairs; no per-channel character limit or truncation.
+   `RECENT_CONTEXT_WINDOW_MINUTES` controls current-channel ambient context only.
+5. Use the selected turns once per answer in followup routing, classifier context sampling,
+   routing size accounting and final assembly. Explicit replies retain causal priority.
+   Deduplicate already-visible requests and verified assistant delivery IDs against live
+   channel and reply context after the turn/character budget; do not backfill older turns.
+6. The model receives one chronological sequence: `personal_recent_conversation` in a
+   guild or `conversation_history` in DM, projected as historical exchanges with source,
+   scope_relation, time, author/reply target and available reference-derived provenance.
+   Current-channel ambient messages and explicit reply chains remain separate. No
+   automatic `public_server_context` injection is needed; the legacy field may still
+   be read in older traces or supplied by offline evaluation callers.
 
-## Limits and distinct retrieval paths
-
-- This path only reads **public bot-call** records. It is not a raw guild-wide
-  capture, a general chat search, or a means of carrying other users' private
-  or unrelated conversations between spaces.
-- `shared_summaries` have no generation-time timestamp. They therefore do not
-  enter the automatic recent context; an old summary is not treated as a
-  recent exchange merely because the source has a new call.
-- The legacy `_PUBLIC_MEMORY_QUERY`/`_BROAD_SERVER_MEMORY_QUERY` lexical
-  preflight gate no longer decides if this windowed context is read, including
-  for third-party reference questions. Older history must use an explicit
-  authorized retrieval path (e.g., `get_chat_history` where that tool can
-  access the source, or P4 server recall). DM `get_chat_history` cannot search
-  public server channels; restoring explicit cross-space historical lookup
-  would require separate scope/permission design.
-- No new schema, embedding, model decision, search index, or background job is
-  added. Request provenance already records the number/size of public context
-  rows so operating traces can confirm inclusion.
-
-## Regression scenario
-
-- At 20:23 in a public server channel the user and Hina discuss a joke.
-- At 20:31 the same user says in DM "히나야 헛소리는 여기다 하는 게 나았겠네".
-- The DM includes the bounded recent public exchange without the phrase
-  matching any hand-maintained lexical trigger, provided the underlying
-  completed turn and live channel permissions remain available.
+The storage schema, raw retention, explicit history tools, structured memories and reset
+policy are unchanged. Public origin does not permit exposing another server's dialogue in
+a guild. Current-channel questions use source metadata rather than keyword filtering.
