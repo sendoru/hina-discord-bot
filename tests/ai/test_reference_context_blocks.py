@@ -44,10 +44,10 @@ def test_reference_parts_round_trip_all_sections_without_duplication():
     assert '"structured_owner_memory":' in blocks[1]["text"]
     assert '"structured_relation_new_field":' in blocks[1]["text"]
     assert '"active_reply_chain":' in blocks[2]["text"]
-    assert '"channel_recent_messages":' in blocks[3]["text"]
-    assert '"conversation_history":' in blocks[4]["text"]
-    assert '"lore_reference":' in blocks[5]["text"]
-    assert '"available_custom_emojis":' in blocks[6]["text"]
+    assert '"lore_reference":' in blocks[3]["text"]
+    assert '"available_custom_emojis":' in blocks[4]["text"]
+    assert '"conversation_history":' in blocks[5]["text"]
+    assert '"channel_recent_messages":' in blocks[6]["text"]
 
 
 def test_partitioned_reference_is_one_user_step_for_gemini():
@@ -122,6 +122,8 @@ async def test_channel_order_and_historical_roles_survive_pdf_and_native_fallbac
     original = build_context_input(context, current)
     blocks = original[0]["content"]
     reconstructed = read_reference_context(blocks)
+    assert '"personal_recent_conversation":' in blocks[-2]["text"]
+    assert '"channel_recent_messages":' in blocks[-1]["text"]
     assert [row["message_id"] for row in reconstructed["channel_recent_messages"]] == ["8", "9", "10"]
     assert reconstructed["channel_recent_messages"][1]["reply_target_user_id"] == "100"
     [history] = reconstructed["personal_recent_conversation"]
@@ -154,5 +156,6 @@ async def test_channel_order_and_historical_roles_survive_pdf_and_native_fallbac
     fallback, has_pdf = await prepare_answer_references(original, native_only=True)
     assert not has_pdf
     assert read_reference_context(fallback[0]["content"]) == reconstructed
+    assert fallback[0]["content"] == blocks
     assert _gemini_input(fallback)[-1]["content"][-1] == {"type": "text", "text": current}
     assert read_reference_context(fallback[-1]["content"]) == read_reference_context(original[-1]["content"])
