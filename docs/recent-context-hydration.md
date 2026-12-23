@@ -29,6 +29,11 @@ request and its automatic Hina response both stay `speaker_related`; retained pr
 this distinction after restart. `speaker_related` also covers a participant replying to the current
 author. Ambient chat keeps a smaller reservation so that other participants can carry a topic
 forward. The selected channel messages are restored to Discord order before serialization.
+The provider input serializes authorized background context in purpose-scoped reference blocks,
+placing stored conversation history after other background data and the current channel stream
+last, near the current utterance. Current speaker/interaction metadata and the explicit reply
+chain remain adjacent to that utterance in a separate current-turn message. This is a presentation
+order only: selection, budgets, deduplication, row ordering and egress policies are unchanged.
 
 The final provider-only dialogue projection adds `reply_target_name` to Hina's channel replies
 when the known recipient ID matches a display name in the admitted current speaker, channel rows,
