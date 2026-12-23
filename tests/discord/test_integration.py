@@ -538,8 +538,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(row["content"] == "히나야 /서버메모 override" for row in recent))
 
     async def test_current_visibility_and_membership_rechecked(self):
-        with self.store.db:
-            self.store._conversations.write_shared_call(Scope(1, 10, 100, True), 500, "speaker", "공개")
+        self.store.record_completed_turn(Scope(1, 10, 100, True), 500, "공개", "응", name="speaker")
         member = NS(id=100)
         self.guild.get_channel = MagicMock(return_value=self.channel)
         self.guild.fetch_member = AsyncMock(return_value=member)
@@ -548,12 +547,55 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.channel.permissions_for.return_value = NS(view_channel=False, read_message_history=False)
         self.assertEqual(await self.bot.public_sources(100), [])
         self.channel.permissions_for.return_value = NS(view_channel=True, read_message_history=True)
+        self.channel.permissions_for.side_effect = lambda role: NS(
+            view_channel=role is not self.guild.me, read_message_history=True,
+        )
+        self.assertEqual(await self.bot.public_sources(100), [])
+        self.channel.permissions_for.side_effect = None
         self.guild.fetch_member.return_value = None
         self.assertEqual(await self.bot.public_sources(100), [])
 
+    async def test_public_source_revoked_while_fetching_member(self):
+        source = Scope(1, 10, 100, True)
+        self.store.record_completed_turn(source, 500, "public before revoke", "응")
+        public = True
+
+        def permissions(role):
+            allowed = public if role is self.guild.default_role else True
+            return NS(view_channel=allowed, read_message_history=allowed)
+
+        async def fetch_member(user_id):
+            nonlocal public
+            public = False
+            return NS(id=user_id)
+
+        self.channel.permissions_for.side_effect = permissions
+        self.guild.get_channel = MagicMock(return_value=self.channel)
+        self.guild.fetch_member = AsyncMock(side_effect=fetch_member)
+        self.bot.get_guild = MagicMock(return_value=self.guild)
+        self.assertEqual(await self.bot.public_sources(100), [])
+
+    async def test_other_guild_fetch_rechecks_previously_admitted_channel(self):
+        first, second = Scope(1, 10, 100, True), Scope(2, 20, 100, True)
+        self.store.record_completed_turn(second, 500, "older public", "응")
+        self.store.record_completed_turn(first, 501, "newer public", "응")
+        self.guild.get_channel = MagicMock(return_value=self.channel)
+        self.guild.fetch_member = AsyncMock(return_value=NS(id=100))
+        other = MagicMock(spec=discord.TextChannel)
+        other.id = 20
+        other.permissions_for.return_value = NS(view_channel=True, read_message_history=True)
+
+        async def fetch_other(user_id):
+            self.channel.permissions_for.return_value = NS(view_channel=False, read_message_history=False)
+            return NS(id=user_id)
+
+        other_guild = NS(id=2, unavailable=False, me=NS(), default_role=NS(),
+                         get_channel=MagicMock(return_value=other), fetch_member=AsyncMock(side_effect=fetch_other))
+        self.bot.get_guild = MagicMock(side_effect=lambda gid: {1: self.guild, 2: other_guild}.get(gid))
+        self.assertEqual([scope.guild_id for scope in await self.bot.public_sources(100)], [2])
+
     async def test_threads_excluded(self):
-        with self.store.db:
-            self.store._conversations.write_shared_call(Scope(1, 10, 100, True), 500, "speaker", "공개")
+        self.store.record_completed_turn(Scope(1, 10, 100, True), 500, "공개", "응", name="speaker")
         self.guild.get_channel = MagicMock(return_value=MagicMock(spec=discord.Thread))
         self.bot.get_guild = MagicMock(return_value=self.guild)
         self.assertEqual(await self.bot.public_sources(100), [])
@@ -575,14 +617,10 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_server_to_dm_recent_context_is_injected_without_lexical_match(self):
         """Regression: a server conversation eight minutes ago informs an ordinary DM."""
         source = Scope(1, 10, 100, True)
-        self.store.add(source, 601, "서버에서 했던 헛소리", "이제 그만해", name="A")
+        self.store.record_completed_turn(source, 601, "서버에서 했던 헛소리", "이제 그만해", name="A")
         with self.store.db:
-            self.store._conversations.write_shared_call(
-                source, 601, "A", "서버에서 했던 헛소리",
-            )
             self.store.db.execute(
-                "UPDATE shared_calls SET created_at=datetime('now', '-8 minutes') "
-                "WHERE message_id='601'"
+                "UPDATE turns SET created_at=datetime('now', '-8 minutes') WHERE message_id='601'"
             )
         self.guild.get_channel = MagicMock(return_value=self.channel)
         self.guild.fetch_member = AsyncMock(return_value=NS(id=100))
@@ -599,24 +637,23 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             mentions=[], webhook_id=None,
         )
         await self.bot.on_message(dm_message)
-        submitted = self.llm.answer.call_args.kwargs["public_context"]
+        sources = self.llm.answer.call_args.kwargs["history_sources"]
+        self.assertEqual([s.conversation for s in sources], [source.conversation])
+        submitted = [row for row in self.store.personal_history(Scope(None, 90, 100), sources)
+                     if row["message_id"] != "602"]
         self.assertEqual(len(submitted), 1)
-        self.assertIn("서버에서 했던 헛소리", str(submitted))
-        self.assertIn("이제 그만해", str(submitted))
-        self.assertNotIn("summary", str(submitted))
+        self.assertIn("서버에서 했던 헛소리", str([dict(row) for row in submitted]))
+        self.assertIn("이제 그만해", str([dict(row) for row in submitted]))
+        self.assertNotIn("summary", str([dict(row) for row in submitted]))
 
     async def test_public_sources_include_only_owner_other_channels(self):
-        with self.store.db:
-            self.store._conversations.write_shared_call(
-                Scope(1, 10, 200, True), 500, "B", "다른 사람의 대화",
-            )
-            self.store._conversations.write_shared_call(
-                Scope(1, 10, 100, True), 501, "A", "현재 채널",
-            )
-            self.store._conversations.write_shared_call(
-                Scope(1, 20, 100, True), 502, "A", "본인의 다른 채널",
-            )
-        self.guild.get_channel = MagicMock(return_value=self.channel)
+        self.store.record_completed_turn(Scope(1, 10, 200, True), 500, "다른 사람의 대화", "응", name="B")
+        self.store.record_completed_turn(Scope(1, 10, 100, True), 501, "현재 채널", "응", name="A")
+        self.store.record_completed_turn(Scope(1, 20, 100, True), 502, "본인의 다른 채널", "응", name="A")
+        other = MagicMock(spec=discord.TextChannel)
+        other.id = 20
+        other.permissions_for.return_value = NS(view_channel=True, read_message_history=True)
+        self.guild.get_channel = MagicMock(side_effect=lambda cid: {10: self.channel, 20: other}.get(cid))
         self.guild.fetch_member = AsyncMock(return_value=NS(id=100))
         self.bot.get_guild = MagicMock(return_value=self.guild)
         sources = await self.bot.public_sources(100, 1, exclude_channel_id=10)
@@ -628,9 +665,11 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_recent_public_sources_respect_chatlog_and_dm_switch(self):
         source = Scope(1, 20, 100, True)
-        with self.store.db:
-            self.store._conversations.write_shared_call(source, 503, "A", "본인 대화")
-        self.guild.get_channel = MagicMock(return_value=self.channel)
+        self.store.record_completed_turn(source, 503, "본인 대화", "응", name="A")
+        other = MagicMock(spec=discord.TextChannel)
+        other.id = 20
+        other.permissions_for.return_value = NS(view_channel=True, read_message_history=True)
+        self.guild.get_channel = MagicMock(return_value=other)
         self.guild.fetch_member = AsyncMock(return_value=NS(id=100))
         self.bot.get_guild = MagicMock(return_value=self.guild)
         self.assertEqual(len(await self.bot.public_sources(100)), 1)

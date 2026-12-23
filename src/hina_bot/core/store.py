@@ -226,6 +226,21 @@ class Store:
     def history(self, scope: Scope):
         return self._conversations.history(scope)
 
+    def personal_history(self, scope: Scope, allowed_scopes=()):
+        if self.memory_mode(scope) not in {"normal", "read_only"}:
+            return []
+        sources = [
+            source for source in allowed_scopes
+            if self.memory_mode(source) in {"normal", "read_only"}
+            and self.chat_log_enabled(source)
+        ]
+        return self._conversations.personal_history(scope, sources)
+
+    def personal_public_candidates(self, user_id, guild_id, *, since, exclude_channel_id=None):
+        return self._conversations.personal_public_candidates(
+            user_id, guild_id, since=since, exclude_channel_id=exclude_channel_id,
+        )
+
     def interaction_history(self, scope: Scope) -> dict | None:
         from .interaction_chronology import read_history
 
@@ -958,19 +973,6 @@ class Store:
         except BaseException:
             self.db.rollback()
             raise
-
-    def recent_public_candidates(
-        self, user_id: int, guild_id: int | None, *, since: str,
-        exclude_channel_id: int | None = None,
-    ):
-        return self._conversations.recent_public_candidates(
-            user_id, guild_id, since=since, exclude_channel_id=exclude_channel_id,
-        )
-
-    def recent_public_context(self, allowed_scopes, *, since: str, max_chars: int = 4000):
-        return self._conversations.recent_public_context(
-            allowed_scopes, since=since, max_chars=max_chars,
-        )
 
     def public_candidates(self, user_id: int, guild_id: int | None = None):
         return self._conversations.public_candidates(user_id, guild_id)

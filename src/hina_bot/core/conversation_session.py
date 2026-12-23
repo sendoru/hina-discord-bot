@@ -69,3 +69,16 @@ def active_session_turns(
         selected.append(turn)
         next_time = timestamp
     return list(reversed(selected))
+
+
+def budgeted_session_turns(turns, max_chars: int, *, gap_minutes=240, now=None) -> list:
+    """Bound the contiguous session before deduplicating against live context."""
+    used = 0
+    selected = []
+    for turn in reversed(active_session_turns(turns, gap_minutes=gap_minutes, now=now)):
+        size = len(turn["content"]) + len(turn["reply"])
+        if used + size > max(0, int(max_chars)):
+            break
+        selected.append(turn)
+        used += size
+    return list(reversed(selected))

@@ -188,88 +188,95 @@ class ContextBudgetTests(unittest.TestCase):
         self.assertTrue(any(row.get("context_kind") == "speaker_thread" for row in rows))
 
 
-class PublicRecentContextTests(unittest.TestCase):
+class UnifiedPersonalHistoryTests(unittest.TestCase):
     def setUp(self):
-        self.store = Store.create(":memory:")
+        self.store = Store.create(":memory:", history_turns=12)
         self.now = datetime(2026, 11, 22, 11, 31, tzinfo=UTC)
-        self.since = (self.now - timedelta(minutes=60)).strftime("%Y-%m-%d %H:%M:%S")
+        self.since = (self.now - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
 
     def tearDown(self):
         self.store.close()
 
-    def add_call(self, guild, channel, user, message_id, text, reply, *, minutes):
-        scope = Scope(guild, channel, user, True)
-        self.store.add(scope, message_id, text, reply, name=f"user-{user}")
+    def add_call(self, guild, channel, user, message_id, text, reply="응", *, minutes, public=True):
+        scope = Scope(guild, channel, user, public)
+        self.store.record_completed_turn(scope, message_id, text, reply, name=f"user-{user}")
         at = (self.now - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
         with self.store.db:
-            # Store.add writes turns only; the completed Discord delivery path
-            # also records the public call in shared_calls.
-            self.store._conversations.write_shared_call(
-                scope, message_id, f"user-{user}", text,
-            )
-            self.store.db.execute(
-                "UPDATE shared_calls SET created_at=? WHERE message_id=?",
-                (at, str(message_id)),
-            )
+            self.store.db.execute("UPDATE turns SET created_at=? WHERE message_id=?", (at, str(message_id)))
         return scope
 
-    def test_recent_own_calls_are_selected_without_query_keywords(self):
-        own = self.add_call(1, 10, 100, 101, "서버의 헛소리", "그만해", minutes=8)
-        self.add_call(1, 20, 200, 102, "다른 사람 이야기", "응", minutes=2)
-        self.add_call(1, 30, 100, 103, "오래된 말", "오래된 대답", minutes=61)
-        self.add_call(2, 40, 100, 104, "다른 서버 본인", "응", minutes=5)
-        with self.store.db:
-            self.store._conversations.write_shared_summary(
-                own, "speaker", "시간 확인 불가능한 오래된 요약", 1,
-            )
-
-        sources = self.store.recent_public_candidates(100, None, since=self.since)
-        self.assertEqual(
-            [source.channel_id for source in sources], [40, 10],
-        )
-        context = self.store.recent_public_context(sources, since=self.since)
-        self.assertEqual(len(context), 2)
-        self.assertIn("서버의 헛소리", str(context))
-        self.assertIn("그만해", str(context))
-        self.assertNotIn("오래된 말", str(context))
-        self.assertNotIn("다른 사람 이야기", str(context))
-        self.assertNotIn("시간 확인 불가능한 오래된 요약", str(context))
-        self.assertNotIn("summary", str(context))
-
-    def test_server_scope_excludes_current_channel_and_other_guild(self):
-        self.add_call(1, 10, 100, 201, "현재 채널", "여기 답변", minutes=4)
-        self.add_call(1, 20, 100, 202, "다른 채널", "저기 답변", minutes=5)
-        self.add_call(1, 30, 200, 203, "다른 사용자", "응", minutes=3)
-        self.add_call(2, 40, 100, 204, "다른 서버", "응", minutes=2)
-
-        sources = self.store.recent_public_candidates(
-            100, 1, since=self.since, exclude_channel_id=10,
-        )
+    def test_scope_and_capture_privacy(self):
+        current = self.add_call(1, 10, 100, 201, "현재 채널", minutes=4, public=False)
+        own = self.add_call(1, 20, 100, 202, "다른 채널", minutes=5)
+        self.add_call(1, 20, 100, 203, "공개 전 기록", minutes=6, public=False)
+        other_user = self.add_call(1, 30, 200, 204, "다른 사용자", minutes=3)
+        other_guild = self.add_call(2, 40, 100, 205, "다른 서버", minutes=2)
+        private = self.add_call(1, 50, 100, 206, "비공개 채널", minutes=1, public=False)
+        dm = self.add_call(None, 90, 100, 207, "DM", minutes=0, public=False)
+        sources = self.store.personal_public_candidates(100, 1, since=self.since, exclude_channel_id=10)
         self.assertEqual([source.channel_id for source in sources], [20])
-        context = self.store.recent_public_context(sources, since=self.since)
-        self.assertIn("다른 채널", str(context))
-        self.assertNotIn("현재 채널", str(context))
+        # Even mistaken authorizations cannot cross owner, realm, or capture boundary.
+        sources += [private, other_user, other_guild, dm, own]
+        self.assertEqual([r["content"] for r in self.store.personal_history(current, sources)],
+                         ["다른 채널", "현재 채널"])
+        self.assertEqual([r["content"] for r in self.store.personal_history(dm, sources)],
+                         ["다른 채널", "다른 서버", "DM"])
+        self.store.set_chat_log_mode_override(own.channel, "off")
+        self.assertEqual([r["content"] for r in self.store.personal_history(current, sources)], ["현재 채널"])
+        self.store.set_chat_log_mode_override(own.channel, "on")
+        self.store.set_memory_mode_override(own.channel, "off")
+        self.assertEqual([r["content"] for r in self.store.personal_history(current, sources)], ["현재 채널"])
+        self.store.set_memory_mode_override(current.channel, "off")
+        self.assertEqual(self.store.personal_history(current, sources), [])
 
-    def test_per_source_two_exchanges_and_total_character_budget(self):
+    def test_global_turn_budget_no_per_channel_quota_or_truncation(self):
+        self.store.history_turns = 7
+        for i in range(8):
+            self.add_call(1, 10 + i, 100, 400 + i, f"channel-{i}", minutes=20-i)
         for i in range(3):
-            self.add_call(1, 10, 100, 301 + i, f"user-{i}", f"reply-{i}", minutes=3 - i)
-        sources = self.store.recent_public_candidates(100, None, since=self.since)
-        context = self.store.recent_public_context(sources, since=self.since, max_chars=23)
-        self.assertEqual(len(context), 1)
-        exchanges = context[0]["recent_exchanges"]
-        self.assertEqual([row["user"] for row in exchanges], ["user-1", "user-2"])
-        self.assertLessEqual(
-            sum(len(row["user"]) + len(row.get("hina", "")) for row in exchanges),
-            23,
-        )
+            self.add_call(1, 17, 100, 500 + i, "x" * 1100, minutes=5-i)
+        dm = Scope(None, 90, 100)
+        sources = self.store.personal_public_candidates(100, None, since=self.since)
+        self.assertEqual(len(sources), 8)
+        rows = self.store.personal_history(dm, sources)
+        self.assertEqual(len(rows), 7)
+        self.assertEqual([r["message_id"] for r in rows], ["404", "405", "406", "407", "500", "501", "502"])
+        self.assertEqual(len(rows[-1]["content"]), 1100)
+        self.assertEqual(len({r["scope"] for r in rows}), 4)
+        self.store.history_turns = 12
+        self.assertEqual(len(self.store.personal_history(dm, sources)), 11)
 
-    def test_public_window_caps_source_count_at_four(self):
-        for i in range(5):
-            self.add_call(1, 10 + i, 100, 401 + i, f"channel-{i}", "응", minutes=10 - i)
-        sources = self.store.recent_public_candidates(100, None, since=self.since)
-        context = self.store.recent_public_context(sources, since=self.since)
-        self.assertEqual(len(sources), 5)
-        self.assertEqual(len(context), 4)
+    def test_shared_session_and_full_exchange_character_budget(self):
+        from hina_bot.core.conversation_session import budgeted_session_turns
+
+        old = self.add_call(1, 10, 100, 301, "old", minutes=800)
+        a = self.add_call(1, 20, 100, 302, "aaaa", minutes=420)
+        b = self.add_call(1, 30, 100, 303, "bbbb", minutes=210)
+        current = self.add_call(1, 40, 100, 304, "cccc", minutes=10)
+        turns = self.store.personal_history(current, [old, a, b])
+        self.assertEqual([r["content"] for r in budgeted_session_turns(turns, 30, now=self.now)],
+                         ["aaaa", "bbbb", "cccc"])
+        self.assertEqual([r["content"] for r in budgeted_session_turns(turns, 10, now=self.now)],
+                         ["bbbb", "cccc"])
+        self.assertEqual(budgeted_session_turns(turns, 4, now=self.now), [])
+        self.assertEqual(len(budgeted_session_turns(turns, 30, gap_minutes=0, now=self.now)), 4)
+
+    def test_completion_order_uses_utc_not_timestamp_string_format(self):
+        first = self.add_call(1, 10, 100, 201, "earlier", minutes=10)
+        second = self.add_call(1, 20, 100, 202, "later", minutes=5)
+        with self.store.db:
+            self.store.db.execute("UPDATE turns SET created_at=? WHERE message_id='201'",
+                                  ("2026-11-22T20:21:00+09:00",))
+        self.assertEqual([scope.channel_id for scope in self.store.personal_public_candidates(
+            100, 1, since=self.since)], [20, 10])
+        self.assertEqual([row["content"] for row in self.store.personal_history(first, [second])],
+                         ["earlier", "later"])
+
+    def test_orphaned_public_calls_are_not_candidates(self):
+        source = Scope(1, 10, 100, True)
+        with self.store.db:
+            self.store._conversations.write_shared_call(source, 123, "A", "orphan")
+        self.assertEqual(self.store.personal_public_candidates(100, None, since=None), [])
 
 
 class FakeHistoryChannel:

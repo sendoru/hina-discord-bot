@@ -9,7 +9,7 @@ import httpx
 from openai import APIStatusError
 
 from hina_bot.core.config import DECISION_MODES
-from hina_bot.core.conversation_session import active_session_turns
+from hina_bot.core.conversation_session import budgeted_session_turns
 from hina_bot.core.interaction_context import CURRENT_INTERACTION_CONTEXT
 from hina_bot.core.memory_context import (
     CURRENT_CONTEXT_PROVENANCE,
@@ -31,7 +31,7 @@ from .delegated_code_execution import (
     delegated_model_settings,
 )
 from .discord_emoji_input import normalize_custom_emoji_text, normalized_message_context
-from .egress_policy import apply_context_policy
+from .egress_policy import apply_context_policy, filter_channel_context
 from .freshness import FreshnessMode
 from .information_plan import InformationPlan
 from .llm import LLM as BaseLLM
@@ -283,38 +283,56 @@ class RequestAssembler(BaseLLM):
         return bound
 
     @staticmethod
-    def _recent_complete_turns(store, scope, max_chars: int, *, gap_minutes=240, now=None):
-        """Select the latest contiguous complete turns within the shared text budget."""
-        turns = []
-        used = 0
-        session = active_session_turns(store.history(scope), gap_minutes=gap_minutes, now=now)
-        for turn in reversed(session):
-            size = len(turn["content"]) + len(turn["reply"])
-            if used + size > max(0, int(max_chars)):
-                break
-            turns.append(turn)
-            used += size
-        return list(reversed(turns))
+    def _recent_complete_turns(
+        store, scope, max_chars: int, *, gap_minutes=240, now=None, history_sources=(),
+    ):
+        reader = getattr(store, "personal_history", None)
+        rows = reader(scope, history_sources) if callable(reader) else store.history(scope)
+        return budgeted_session_turns(rows, max_chars, gap_minutes=gap_minutes, now=now)
 
     @staticmethod
-    def _dm_conversation_history(store, scope, max_chars: int, *, gap_minutes=240, now=None):
+    def _history_source(turn, scope) -> dict:
+        # Canonical keys come from the store, never from the model or channel text.
+        try:
+            source = turn["scope"]
+        except (KeyError, IndexError):
+            source = scope.conversation
+        if source == scope.conversation:
+            relation = "current_channel"
+        elif scope.guild_id is None:
+            relation = "public_server_in_dm"
+        else:
+            relation = "same_server_other_channel"
+        return {"source": source, "scope_relation": relation}
+
+    @staticmethod
+    def _dm_conversation_history(
+        store, scope, max_chars: int, *, gap_minutes=240, now=None, personal_turns=None,
+        channel_context=(),
+    ):
         if scope.guild_id is not None:
             return [], []
-        turns = RequestAssembler._recent_complete_turns(
-            store, scope, max_chars, gap_minutes=gap_minutes, now=now,
+        turns = (
+            personal_turns if personal_turns is not None else RequestAssembler._recent_complete_turns(
+                store, scope, max_chars, gap_minutes=gap_minutes, now=now,
+            )
         )
 
         history = []
         message_ids = []
-        for turn in turns:
-            message_ids.append(str(turn["message_id"]))
-            at = _context_timestamp(turn["created_at"])
-            history.extend((
-                {"role": "user", "at": at, "content": turn["content"]},
-                {"role": "assistant", "at": at, "content": turn["reply"],
-                 **({"provenance_class": "reference_derived"}
-                    if history_lookup_provenance(turn) else {})},
-            ))
+        for row in RequestAssembler._personal_recent_rows(scope, channel_context, turns):
+            mid = row["message_id"]
+            message_ids.append(mid)
+            origin = {key: row[key] for key in ("source", "scope_relation", "at", "source_implicit_channel_reply")
+                      if key in row}
+            if "user" in row:
+                history.append({"role": "user", "message_id": mid, "content": row["user"], **origin})
+            if "hina" in row:
+                history.append({
+                    "role": "assistant", "turn_message_id": mid, "content": row["hina"], **origin,
+                    **{key: row[key] for key in ("provenance_class", "overlapping_delivery_message_ids")
+                       if key in row},
+                })
         return history, message_ids
 
     @staticmethod
@@ -326,10 +344,24 @@ class RequestAssembler(BaseLLM):
         *,
         gap_minutes=240,
         now=None,
+        personal_turns=None,
     ) -> list[dict]:
         """Keep a bounded exact tail independent of long-term summary advancement."""
         if scope.guild_id is None:
             return []
+        # Bound the stored tail before deduplicating against live channel context. Otherwise each
+        # live duplicate makes us walk farther into history and resurrect older, potentially stale
+        # topics just to refill the personal-recent quota.
+        candidates = (
+            personal_turns if personal_turns is not None else RequestAssembler._recent_complete_turns(
+                store, scope, max_chars, gap_minutes=gap_minutes, now=now,
+            )
+        )
+
+        return RequestAssembler._personal_recent_rows(scope, channel_context, candidates)
+
+    @staticmethod
+    def _personal_recent_rows(scope, channel_context, candidates):
         current_user = str(scope.user_id)
         requests = {
             str(row["message_id"]) for row in channel_context
@@ -342,13 +374,6 @@ class RequestAssembler(BaseLLM):
             if row.get("message_id") and row.get("role") == "assistant"
             and str(row.get("reply_target_user_id") or current_user) == current_user
         }
-
-        # Bound the stored tail before deduplicating against live channel context. Otherwise each
-        # live duplicate makes us walk farther into history and resurrect older, potentially stale
-        # topics just to refill the personal-recent quota.
-        candidates = RequestAssembler._recent_complete_turns(
-            store, scope, max_chars, gap_minutes=gap_minutes, now=now,
-        )
 
         selected = []
         for turn in candidates:
@@ -367,7 +392,12 @@ class RequestAssembler(BaseLLM):
             request_covered = message_id in requests
             if request_covered and reply_covered:
                 continue
-            row = {"message_id": message_id, "at": _context_timestamp(turn["created_at"])}
+            row = {
+                "message_id": message_id, "at": _context_timestamp(turn["created_at"]),
+                **RequestAssembler._history_source(turn, scope),
+                **({"source_implicit_channel_reply": True}
+                   if provenance.get("source_implicit_channel_reply") else {}),
+            }
             if not request_covered:
                 row["user"] = turn["content"]
             if not reply_covered:
@@ -393,6 +423,7 @@ class RequestAssembler(BaseLLM):
         use_memory: bool = True,
         information_plan: InformationPlan | None = None,
         model_plan: ModelPlan | None = None,
+        personal_turns=None,
     ) -> str:
         if information_plan is None:
             raise ValueError("Request assembly requires an InformationPlan")
@@ -405,6 +436,13 @@ class RequestAssembler(BaseLLM):
         if callable(memory_reader):
             use_memory = use_memory and memory_reader(scope) not in {"off", "write_only"}
 
+        if personal_turns is None:
+            personal_turns = (
+                self._recent_complete_turns(
+                    store, scope, self.settings.history_max_chars,
+                    gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                ) if use_memory else []
+            )
         routing = information_plan.routing
         # Normalize only the provider-facing text; routing and stored messages retain IDs.
         visible_content = normalize_custom_emoji_text(routing.visible_content)
@@ -426,7 +464,8 @@ class RequestAssembler(BaseLLM):
                 store,
                 scope,
                 self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                personal_turns=personal_turns,
+                channel_context=filter_channel_context(channel_context, scope.user_id, self.settings.external_context_policy),
             )
             if use_memory
             else ([], [])
@@ -552,7 +591,7 @@ class RequestAssembler(BaseLLM):
         context["personal_recent_conversation"] = (
             self._server_recent_conversation(
                 store, scope, [*recent, *active_reply], self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                personal_turns=personal_turns,
             )
             if use_memory else []
         )

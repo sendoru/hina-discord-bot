@@ -158,6 +158,18 @@ def build_context_provenance(
         if str(value)
     ]
     personal_recent = list(context.get("personal_recent_conversation", ()) or ())
+    history_origins = {
+        str(row.get("message_id") or row.get("turn_message_id")): row
+        for row in context.get("conversation_history", ()) or ()
+        if row.get("message_id") or row.get("turn_message_id")
+    }
+
+    def history_origin(row):
+        return {
+            field: str(row[field])[:160]
+            for field in ("source", "scope_relation")
+            if row.get(field)
+        }
     structured = dict(structured or {})
     all_structured_items = list(structured.get("items", ()) or ())
     structured_items = all_structured_items[-_MAX_STRUCTURED_ITEMS:]
@@ -208,6 +220,7 @@ def build_context_provenance(
             {
                 "source_type": "personal_recent_conversation",
                 "message_id": str(row.get("message_id") or "")[:160],
+                **history_origin(row),
                 "owner_relation": "self",
                 "access": "full",
                 "is_reference": False,
@@ -218,6 +231,7 @@ def build_context_provenance(
             {
                 "source_type": "conversation_history",
                 "message_id": message_id[:160],
+                **history_origin(history_origins.get(message_id, {})),
                 "owner_relation": "self",
                 "access": "full",
                 "is_reference": False,
