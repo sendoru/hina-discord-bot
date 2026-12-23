@@ -261,6 +261,17 @@ class UnifiedPersonalHistoryTests(unittest.TestCase):
         self.assertEqual(budgeted_session_turns(turns, 4, now=self.now), [])
         self.assertEqual(len(budgeted_session_turns(turns, 30, gap_minutes=0, now=self.now)), 4)
 
+    def test_completion_order_uses_utc_not_timestamp_string_format(self):
+        first = self.add_call(1, 10, 100, 201, "earlier", minutes=10)
+        second = self.add_call(1, 20, 100, 202, "later", minutes=5)
+        with self.store.db:
+            self.store.db.execute("UPDATE turns SET created_at=? WHERE message_id='201'",
+                                  ("2026-11-22T20:21:00+09:00",))
+        self.assertEqual([scope.channel_id for scope in self.store.personal_public_candidates(
+            100, 1, since=self.since)], [20, 10])
+        self.assertEqual([row["content"] for row in self.store.personal_history(first, [second])],
+                         ["earlier", "later"])
+
     def test_orphaned_public_calls_are_not_candidates(self):
         source = Scope(1, 10, 100, True)
         with self.store.db:

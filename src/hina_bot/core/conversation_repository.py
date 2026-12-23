@@ -107,8 +107,6 @@ class ConversationRepository:
             and (scope.guild_id is None or source.guild_id == scope.guild_id)
             and source.conversation != scope.conversation
         ))
-        if not allowed:
-            return self.history(scope)
         rows = self.db.execute(
             """SELECT t.* FROM turns t WHERE t.user_id=? AND (
                 t.scope=? OR (
@@ -117,7 +115,7 @@ class ConversationRepository:
                         WHERE c.scope=t.scope AND c.message_id=t.message_id
                         AND c.user_id=t.user_id AND c.realm=t.realm)
                 )
-            ) ORDER BY t.created_at DESC,t.id DESC LIMIT ?""",
+            ) ORDER BY julianday(t.created_at) DESC,t.id DESC LIMIT ?""",
             (str(scope.user_id), scope.conversation, json.dumps(allowed), self.history_turns),
         ).fetchall()
         return list(reversed(rows))
@@ -130,7 +128,7 @@ class ConversationRepository:
         conditions = ["t.user_id=?", "t.realm LIKE 'guild:%'"]
         params: list[object] = [str(user_id)]
         if since is not None:
-            conditions.append("t.created_at>=?")
+            conditions.append("julianday(t.created_at)>=julianday(?)")
             params.append(since)
         if guild_id is not None:
             conditions.append("t.realm=?")
@@ -139,12 +137,12 @@ class ConversationRepository:
                 conditions.append("t.scope<>?")
                 params.append(f"guild:{guild_id}:channel:{exclude_channel_id}:user:{user_id}")
         rows = self.db.execute(
-            "SELECT scope FROM (SELECT t.scope,t.created_at,t.id, "
-            "ROW_NUMBER() OVER (PARTITION BY t.scope ORDER BY t.created_at DESC,t.id DESC) AS rank "
+            "SELECT scope FROM (SELECT t.scope,julianday(t.created_at) AS completed_at,t.id, "
+            "ROW_NUMBER() OVER (PARTITION BY t.scope ORDER BY julianday(t.created_at) DESC,t.id DESC) AS rank "
             "FROM turns t WHERE " + " AND ".join(conditions) +
             " AND EXISTS (SELECT 1 FROM shared_calls c WHERE c.scope=t.scope "
             "AND c.message_id=t.message_id AND c.user_id=t.user_id AND c.realm=t.realm)) "
-            "WHERE rank=1 ORDER BY created_at DESC,id DESC",
+            "WHERE rank=1 ORDER BY completed_at DESC,id DESC",
             params,
         ).fetchall()
         return [

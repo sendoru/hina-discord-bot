@@ -307,3 +307,28 @@ def test_dm_history_dedup_never_pairs_different_turns_at_same_timestamp():
         assert projected[0]["author_user_id"] == projected[1]["reply_target_user_id"] == "100"
     finally:
         store.close()
+
+
+def test_cross_channel_side_reply_keeps_context_and_origin_in_server_and_dm():
+    from hina_bot.ai.dialogue_context import project_historical_context
+
+    store = Store.create(":memory:")
+    source = Scope(1, 20, 100, True)
+    try:
+        store.record_completed_turn(source, 1, "다른 사용자에 대한 답장", "히나의 반응",
+                                    context_provenance={"source_implicit_channel_reply": True})
+        for scope in (Scope(1, 10, 100), Scope(None, 90, 100)):
+            turns = store.personal_history(scope, [source])
+            field = "conversation_history" if scope.guild_id is None else "personal_recent_conversation"
+            if scope.guild_id is None:
+                rows, _ids = RequestAssembler._dm_conversation_history(store, scope, 12000, personal_turns=turns)
+            else:
+                rows = RequestAssembler._server_recent_conversation(store, scope, [], 12000, personal_turns=turns)
+            context = project_historical_context({"current_speaker": {"user_id": "100"}, field: rows})
+            [row] = context[field]
+            assert row["source_implicit_channel_reply"] is True
+            assert row["source"] == source.conversation
+            assert row["user_message"]["content"] == "다른 사용자에 대한 답장"
+            assert row["assistant_reply"]["content"] == "히나의 반응"
+    finally:
+        store.close()

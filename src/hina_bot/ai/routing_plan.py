@@ -12,6 +12,7 @@ from .contextual_routing import (
     needs_context_grounding,
 )
 from .egress_policy import BOT_INTERACTIONS_ONLY, filter_channel_context
+from .personal_history_order import PersonalHistoryOrder, assistant_delivery_ids
 
 _CLASSIFIER_CONTEXT_BUDGET = 4000
 _CLASSIFIER_CAUSAL_BUDGET = 2800
@@ -66,9 +67,10 @@ def _take_context(
     current_user_id: int | str,
     budget: int,
     slots: int,
-) -> tuple[list[ClassifierContextItem], int]:
-    """Take newest useful rows within a text budget, then restore chronological order."""
+) -> tuple[list[ClassifierContextItem], int, list[dict]]:
+    """Return sampled items, spare budget, and rows actually covered in full."""
     selected: list[ClassifierContextItem] = []
+    fully_selected = []
     remaining = max(0, budget)
     slots = max(0, slots)
     for row in reversed(rows):
@@ -77,6 +79,8 @@ def _take_context(
         text = str(row.get("content") or "").strip()
         if not text:
             continue
+        if len(text) <= remaining and not row.get("truncated"):
+            fully_selected.append(row)
         text = text[-remaining:]
         selected.append(ClassifierContextItem(
             kind=str(row.get("context_kind") or "context"),
@@ -86,7 +90,7 @@ def _take_context(
         ))
         remaining -= len(text)
     selected.reverse()
-    return selected, remaining
+    return selected, remaining, fully_selected
 
 
 def _cross_speaker_bot_interactions(
@@ -161,38 +165,52 @@ def _cross_speaker_bot_interactions(
     return result
 
 
-def _historical_classifier_rows(turns, live_rows, current_user_id) -> list[dict]:
-    """Only authorized stored direct turns; remove exact live copies before sampling."""
+def _owned_message_key(row, current):
+    mid = str(row.get("message_id") or "")
+    role = row.get("role")
+    if not mid:
+        return None
+    if role == "user" and _ownership(row, current) == "self":
+        return ("user", mid)
+    if role == "assistant" and str(row.get("reply_target_user_id") or current) == current:
+        return ("assistant", mid)
+    return None
+
+
+def _historical_classifier_rows(turns, selected_causal, current_user_id, order) -> tuple[list[dict], set]:
+    """Only deduplicate with full causal rows selected for actual classifier input.
+
+    Use the complete stored exchange instead of duplicating live speaker fragments.
+    Retain side replies as contextual evidence, never as direct prior requests.
+    """
     current = str(current_user_id)
-    requests = {
-        str(row.get("message_id")) for row in live_rows
-        if row.get("role") == "user" and _ownership(row, current) == "self"
-        and not row.get("truncated")
-    }
-    deliveries = {
-        str(row.get("message_id")) for row in live_rows
-        if row.get("role") == "assistant" and not row.get("truncated")
-        and str(row.get("reply_target_user_id") or current) == current
+    covered = {
+        key for row in selected_causal
+        if (key := _owned_message_key(row, current)) is not None
     }
     history = []
     for turn in turns:
         provenance = turn_context_provenance(turn)
-        if provenance.get("source_implicit_channel_reply"):
-            continue
+        side_reply = bool(provenance.get("source_implicit_channel_reply"))
         message_id = str(turn["message_id"])
-        base = {"context_kind": "personal_history", "message_id": message_id}
-        if message_id not in requests:
+        base = {"context_kind": "personal_side_reply" if side_reply else "personal_history",
+                "message_id": message_id}
+        request = ("user", message_id)
+        if request not in covered and str(turn["content"]).strip():
             history.append({
                 **base, "role": "user", "author_user_id": current,
-                "content": turn["content"], "direct_trigger": True,
+                "content": turn["content"], "direct_trigger": not side_reply,
+                "_order": order.stored(turn),
             })
-        ids = provenance.get("assistant_message_ids", [])
-        if not (isinstance(ids, list) and ids and all(str(mid) in deliveries for mid in ids)):
+            covered.add(request)
+        deliveries = {("assistant", mid) for mid in assistant_delivery_ids(turn)}
+        if not (deliveries and deliveries <= covered) and str(turn["reply"]).strip():
             history.append({
                 **base, "role": "assistant", "reply_target_user_id": current,
-                "content": turn["reply"],
+                "content": turn["reply"], "_order": order.stored(turn, "assistant"),
             })
-    return history
+            covered.update(deliveries)
+    return history, covered
 
 
 def _classifier_context(
@@ -213,15 +231,6 @@ def _classifier_context(
         row for row in safe
         if str(row.get("context_kind") or "") == "speaker_thread"
     ]
-    historical = _historical_classifier_rows(personal_turns, safe, current_user_id)
-    if historical:
-        # Discord snowflakes are globally ordered across channels. Preserve original
-        # relative order for legacy rows without a usable ID.
-        def chronological(row):
-            mid = str(row.get("message_id") or "")
-            return int(mid) if mid.isdecimal() else 0
-
-        speaker = sorted([*historical, *speaker], key=chronological)
     cross_speaker = (
         _cross_speaker_bot_interactions(safe, current_user_id=current_user_id)
         if include_cross_speaker
@@ -230,15 +239,32 @@ def _classifier_context(
 
     causal_budget = (
         _CLASSIFIER_CAUSAL_BUDGET
-        if speaker or cross_speaker
+        if speaker or personal_turns or cross_speaker
         else _CLASSIFIER_CONTEXT_BUDGET
     )
-    causal_selected, causal_unused = _take_context(
+    causal_selected, causal_unused, causal_full = _take_context(
         causal,
         current_user_id=current_user_id,
         budget=causal_budget,
         slots=min(4, _CLASSIFIER_CONTEXT_ITEMS),
     )
+
+    if personal_turns:
+        order = PersonalHistoryOrder(personal_turns)
+        historical, covered = _historical_classifier_rows(
+            personal_turns, causal_full, current_user_id, order,
+        )
+        # Non-sampled ambient rows cannot stand in for a stored direct exchange.
+        # Within the speaker lane prefer the whole stored reply over live chunks,
+        # so a later slot/budget cut doesn't silently hide the rest of a reply.
+        speaker = [
+            row for row in speaker
+            if _owned_message_key(row, str(current_user_id)) not in covered
+        ]
+        speaker = sorted(
+            [*historical, *speaker],
+            key=lambda row: row["_order"] if "_order" in row else order.live(row),
+        )
 
     remaining_budget = _CLASSIFIER_CONTEXT_BUDGET - (causal_budget - causal_unused)
     remaining_slots = _CLASSIFIER_CONTEXT_ITEMS - len(causal_selected)
@@ -249,7 +275,7 @@ def _classifier_context(
     )
     cross_slot_reserve = min(2, remaining_slots) if cross_speaker else 0
 
-    speaker_selected, speaker_unused = _take_context(
+    speaker_selected, speaker_unused, _ = _take_context(
         speaker,
         current_user_id=current_user_id,
         budget=max(0, remaining_budget - cross_reserve),
@@ -258,7 +284,7 @@ def _classifier_context(
     remaining_budget = cross_reserve + speaker_unused
     remaining_slots -= len(speaker_selected)
 
-    cross_selected, _ = _take_context(
+    cross_selected, _, _ = _take_context(
         cross_speaker,
         current_user_id=current_user_id,
         budget=remaining_budget,

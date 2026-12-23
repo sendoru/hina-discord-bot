@@ -15,8 +15,11 @@ owner's DM, is not itself a new conversation session.
    source memory reads and chatlog mode. In DM, require `PUBLIC_SERVER_MEMORY_IN_DM`.
    Current-channel/DM direct history retains its own memory policy. Fail closed on missing
    channels or members. Auto-discovered threads (even public ones) remain excluded.
+   Re-resolve the guild/channel and check permissions again after asynchronous membership
+   reads, including previously admitted sources. Run other context I/O before permission
+   discovery, so history selection begins without an intervening await.
 3. Query the newest `HISTORY_TURNS` completed turns across admitted scopes as a single
-   chronological tail (timestamp, ID). There is no per-source quota. Source discovery can
+   chronological tail (UTC completion timestamp, DB row ID). There is no per-source quota. Source discovery can
    stop after admitting HISTORY_TURNS distinct sources, since no older source could
    contribute to that tail. Recheck the source read policies and capture-public provenance
    at the repository read. Do not include older shared summaries or orphaned shared calls.
@@ -28,9 +31,17 @@ owner's DM, is not itself a new conversation session.
    routing size accounting and final assembly. Explicit replies retain causal priority.
    Deduplicate already-visible requests and verified assistant delivery IDs against live
    channel and reply context after the turn/character budget; do not backfill older turns.
+   Routing and classifier speaker history use the same exchange completion-time order,
+   including live copies; unmatched live messages use their own timestamps.
+   Only fully selected causal rows can stand in for stored classifier context. Prefer
+   complete stored exchanges to duplicate speaker-lane fragments.
 6. The model receives one chronological sequence: `personal_recent_conversation` in a
    guild or `conversation_history` in DM, projected as historical exchanges with source,
    scope_relation, time, author/reply target and available reference-derived provenance.
+   Preserve implicit channel side replies with their originating scope and
+   `source_implicit_channel_reply` marker; the classifier can use them as context
+   (`personal_side_reply`), but they are not deterministic direct-request anchors.
+   Do not automatically expand this timeline to previously quoted third-party sources.
    Current-channel ambient messages and explicit reply chains remain separate. No
    automatic `public_server_context` injection is needed; the legacy field may still
    be read in older traces or supplied by offline evaluation callers.

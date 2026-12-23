@@ -555,6 +555,45 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.guild.fetch_member.return_value = None
         self.assertEqual(await self.bot.public_sources(100), [])
 
+    async def test_public_source_revoked_while_fetching_member(self):
+        source = Scope(1, 10, 100, True)
+        self.store.record_completed_turn(source, 500, "public before revoke", "응")
+        public = True
+
+        def permissions(role):
+            allowed = public if role is self.guild.default_role else True
+            return NS(view_channel=allowed, read_message_history=allowed)
+
+        async def fetch_member(user_id):
+            nonlocal public
+            public = False
+            return NS(id=user_id)
+
+        self.channel.permissions_for.side_effect = permissions
+        self.guild.get_channel = MagicMock(return_value=self.channel)
+        self.guild.fetch_member = AsyncMock(side_effect=fetch_member)
+        self.bot.get_guild = MagicMock(return_value=self.guild)
+        self.assertEqual(await self.bot.public_sources(100), [])
+
+    async def test_other_guild_fetch_rechecks_previously_admitted_channel(self):
+        first, second = Scope(1, 10, 100, True), Scope(2, 20, 100, True)
+        self.store.record_completed_turn(second, 500, "older public", "응")
+        self.store.record_completed_turn(first, 501, "newer public", "응")
+        self.guild.get_channel = MagicMock(return_value=self.channel)
+        self.guild.fetch_member = AsyncMock(return_value=NS(id=100))
+        other = MagicMock(spec=discord.TextChannel)
+        other.id = 20
+        other.permissions_for.return_value = NS(view_channel=True, read_message_history=True)
+
+        async def fetch_other(user_id):
+            self.channel.permissions_for.return_value = NS(view_channel=False, read_message_history=False)
+            return NS(id=user_id)
+
+        other_guild = NS(id=2, unavailable=False, me=NS(), default_role=NS(),
+                         get_channel=MagicMock(return_value=other), fetch_member=AsyncMock(side_effect=fetch_other))
+        self.bot.get_guild = MagicMock(side_effect=lambda gid: {1: self.guild, 2: other_guild}.get(gid))
+        self.assertEqual([scope.guild_id for scope in await self.bot.public_sources(100)], [2])
+
     async def test_threads_excluded(self):
         self.store.record_completed_turn(Scope(1, 10, 100, True), 500, "공개", "응", name="speaker")
         self.guild.get_channel = MagicMock(return_value=MagicMock(spec=discord.Thread))

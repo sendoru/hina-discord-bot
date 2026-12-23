@@ -629,56 +629,86 @@ class HinaClient(discord.Client):
             return
         self.recent.mark_hydrated(scope)
 
+    def _public_source_channel(self, scope):
+        """Resolve current cache objects and fail closed for nonpublic sources."""
+        if (not self.store.chat_log_enabled(scope)
+                or not MemoryMode(self.store.memory_mode(scope)).reads):
+            return None
+        if (self.settings.allowed_guild_ids
+                and scope.guild_id not in self.settings.allowed_guild_ids):
+            return None
+        guild = self.get_guild(scope.guild_id)
+        if guild is None or guild.unavailable or guild.id != scope.guild_id or guild.me is None:
+            return None
+        channel = guild.get_channel(scope.channel_id)
+        if not isinstance(channel, discord.TextChannel) or channel.id != scope.channel_id:
+            return None
+        public = channel.permissions_for(guild.default_role)
+        bot_permissions = channel.permissions_for(guild.me)
+        if not (public.view_channel and public.read_message_history
+                and bot_permissions.view_channel and bot_permissions.read_message_history):
+            return None
+        return guild, channel
+
     async def public_sources(
         self, user_id: int, guild_id: int | None = None, *,
         since: str | None = None, exclude_channel_id: int | None = None,
     ):
-        """Recent owner-only public sources, with live channel and member checks."""
+        """Recent owner-only public sources; revalidate after asynchronous membership reads."""
         if guild_id is None and not self.settings.public_memory_in_dm:
             return []
         if since is None and self.settings.conversation_session_gap_minutes:
             since = (datetime.now(UTC) - MAX_AUTOMATIC_SESSION_AGE).strftime("%Y-%m-%d %H:%M:%S")
         allowed, members = [], {}
+
+        def admitted(scope):
+            # Re-resolve the guild/channel after awaits: the object could have been
+            # updated, deleted, or replaced while another member was being fetched.
+            source = self._public_source_channel(scope)
+            if source is None:
+                return False
+            guild, channel = source
+            member_guild, member, was_cached = members.get(scope.guild_id, (None, None, False))
+            if guild is not member_guild or member is None or member.id != user_id:
+                return False
+            cached = guild.get_member(user_id) if isinstance(guild, discord.Guild) else None
+            if was_cached and cached is None:
+                return False
+            # REST is the membership proof. A more recent Gateway denial also blocks
+            # admission; a missing cache alone is not proof of absence.
+            for candidate in (member, cached):
+                if candidate is None:
+                    continue
+                permissions = channel.permissions_for(candidate)
+                if not (permissions.view_channel and permissions.read_message_history):
+                    return False
+            return True
+
         for scope in self.store.personal_public_candidates(
             user_id, guild_id, since=since, exclude_channel_id=exclude_channel_id,
         ):
-            if (not self.store.chat_log_enabled(scope)
-                    or not MemoryMode(self.store.memory_mode(scope)).reads):
+            source = self._public_source_channel(scope)
+            if source is None:
                 continue
-            if (self.settings.allowed_guild_ids
-                    and scope.guild_id not in self.settings.allowed_guild_ids):
-                continue
-            guild = self.get_guild(scope.guild_id)
-            if guild is None or guild.unavailable or guild.id != scope.guild_id:
-                continue
-            # Keep the existing cross-space boundary: only public text channels.
-            channel = guild.get_channel(scope.channel_id)
-            if not isinstance(channel, discord.TextChannel) or channel.id != scope.channel_id:
-                continue
-            if guild.me is None:
-                continue
-            public = channel.permissions_for(guild.default_role)
-            bot_permissions = channel.permissions_for(guild.me)
-            if not (public.view_channel and public.read_message_history
-                    and bot_permissions.view_channel and bot_permissions.read_message_history):
-                continue
+            guild, _channel = source
             if scope.guild_id not in members:
+                was_cached = isinstance(guild, discord.Guild) and guild.get_member(user_id) is not None
                 try:
-                    members[scope.guild_id] = await guild.fetch_member(user_id)
+                    member = await guild.fetch_member(user_id)
                 except discord.HTTPException:
-                    members[scope.guild_id] = None
-            member = members[scope.guild_id]
-            if member is None or member.id != user_id:
-                continue
-            permissions = channel.permissions_for(member)
-            if not (permissions.view_channel and permissions.read_message_history):
-                continue
-            allowed.append(scope)
-            # Every candidate has at least one retained completed turn. No fixed
-            # per-channel allocation: older sources cannot outrank N newer sources.
-            if len(allowed) == self.store.history_turns:
-                break
-        return allowed
+                    member = None
+                members[scope.guild_id] = (guild, member, was_cached)
+                # A later guild's await may also invalidate previously admitted sources.
+                allowed = [candidate for candidate in allowed if admitted(candidate)]
+            if admitted(scope):
+                allowed.append(scope)
+                # Each candidate has at least one completed turn. No fixed per-source quota.
+                if len(allowed) >= self.store.history_turns:
+                    break
+        if guild_id is None and not self.settings.public_memory_in_dm:
+            return []
+        # No suspension point between this check and returning the sources.
+        return [scope for scope in allowed if admitted(scope)][:self.store.history_turns]
 
     @pin_provider_route
     async def on_message(self, message):
@@ -1005,6 +1035,7 @@ class HinaClient(discord.Client):
                             ):
                                 stage = "context"
                                 context_started = time.perf_counter()
+                                emoji_catalog = await self.emoji_registry.catalog(message.channel)
                                 sources = (
                                     await self.public_sources(
                                         scope.user_id, guild_id,
@@ -1015,7 +1046,6 @@ class HinaClient(discord.Client):
                                     if use_memory and self.settings.history_max_chars > 0
                                     else []
                                 )
-                                emoji_catalog = await self.emoji_registry.catalog(message.channel)
                                 timings["context_ms"] = round(
                                     (time.perf_counter() - context_started) * 1000
                                 )

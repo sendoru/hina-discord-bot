@@ -323,7 +323,8 @@ class RequestAssembler(BaseLLM):
         for row in RequestAssembler._personal_recent_rows(scope, channel_context, turns):
             mid = row["message_id"]
             message_ids.append(mid)
-            origin = {key: row[key] for key in ("source", "scope_relation", "at")}
+            origin = {key: row[key] for key in ("source", "scope_relation", "at", "source_implicit_channel_reply")
+                      if key in row}
             if "user" in row:
                 history.append({"role": "user", "message_id": mid, "content": row["user"], **origin})
             if "hina" in row:
@@ -394,6 +395,8 @@ class RequestAssembler(BaseLLM):
             row = {
                 "message_id": message_id, "at": _context_timestamp(turn["created_at"]),
                 **RequestAssembler._history_source(turn, scope),
+                **({"source_implicit_channel_reply": True}
+                   if provenance.get("source_implicit_channel_reply") else {}),
             }
             if not request_covered:
                 row["user"] = turn["content"]

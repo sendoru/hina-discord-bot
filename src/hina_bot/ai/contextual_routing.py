@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from hina_bot.core.conversation_session import active_session_turns
 from hina_bot.core.memory_context import turn_context_provenance
 
+from .personal_history_order import PersonalHistoryOrder
 from .rp_output_policy import FACTUAL_CHALLENGE_QUERY
 
 _FOLLOWUP = re.compile(
@@ -97,40 +98,48 @@ def _latest_direct_request(
     store, scope, rows, *, use_memory, session_gap_minutes, personal_turns,
 ) -> RoutingAnchor:
     speaker = str(scope.user_id)
-    live = RoutingAnchor()
-    live_id = ""
-    for row in reversed(rows):
-        if row.get("role") != "user" or row.get("context_kind") in {
+    live_rows = [
+        row for row in rows
+        if row.get("role") == "user" and row.get("context_kind") not in {
             "target_user_history", "speaker_related", "channel_ambient", "prior_reply_source",
-        }:
-            continue
-        author = row.get("author_user_id") or row.get("user_id")
-        if str(author or "") == speaker:
-            value = str(row.get("content", "")).strip()
-            if value:
-                live = RoutingAnchor(value[:800], "own_prior_turn", "user", speaker)
-                live_id = str(row.get("message_id") or "")
-                break
+        }
+        and str(row.get("author_user_id") or row.get("user_id") or "") == speaker
+        and str(row.get("content", "")).strip()
+    ]
+    # Preserve the legacy non-snapshot call contract.
+    if not use_memory or (personal_turns is None and live_rows):
+        if live_rows:
+            return RoutingAnchor(str(live_rows[-1]["content"]).strip()[:800],
+                                 "own_prior_turn", "user", speaker)
+        return RoutingAnchor()
 
-    # Older callers without a precomputed snapshot retain their original local lookup.
-    if not use_memory or (personal_turns is None and live.text):
-        return live
     turns = personal_turns if personal_turns is not None else active_session_turns(
         store.history(scope), gap_minutes=session_gap_minutes,
     )
-    for turn in reversed(turns):
+    order = PersonalHistoryOrder(turns)
+    candidates = []
+    direct_ids = set()
+    side_ids = set()
+    for turn in turns:
+        mid = str(turn["message_id"])
         if turn_context_provenance(turn).get("source_implicit_channel_reply"):
+            side_ids.add(mid)
             continue
         value = str(turn["content"]).strip()
-        if not value:
+        if value:
+            direct_ids.add(mid)
+            candidates.append((order.stored(turn), RoutingAnchor(
+                value[:800], "conversation_history", "user", speaker,
+            )))
+    for row in live_rows:
+        mid = str(row.get("message_id") or "")
+        # Prefer the complete stored request for an already represented exchange.
+        if mid in direct_ids or mid in side_ids:
             continue
-        stored_id = str(turn["message_id"])
-        if live.text and (
-            not live_id.isdecimal() or not stored_id.isdecimal() or int(live_id) >= int(stored_id)
-        ):
-            return live
-        return RoutingAnchor(value[:800], "conversation_history", "user", speaker)
-    return live
+        candidates.append((order.live(row), RoutingAnchor(
+            str(row["content"]).strip()[:800], "own_prior_turn", "user", speaker,
+        )))
+    return max(reversed(candidates), key=lambda item: item[0])[1] if candidates else RoutingAnchor()
 
 
 def find_anchor(
