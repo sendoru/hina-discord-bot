@@ -9,6 +9,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
+DEFAULT_HISTORY_TURNS = 20
+DEFAULT_HISTORY_MAX_CHARS = 16000
+DEFAULT_SESSION_GAP_MINUTES = 480
+
 # With a positive gap, do not automatically carry indefinitely old sessions.
 # A zero gap skips both time limits, retaining the caller's history budgets.
 MAX_AUTOMATIC_SESSION_AGE = timedelta(hours=24)
@@ -39,7 +43,7 @@ def _turn_time(value: object) -> datetime | None:
 def active_session_turns(
     turns: Iterable,
     *,
-    gap_minutes: int = 240,
+    gap_minutes: int = DEFAULT_SESSION_GAP_MINUTES,
     now: datetime | None = None,
 ) -> list:
     """Return the newest contiguous completed-turn session, oldest first.
@@ -68,4 +72,17 @@ def active_session_turns(
             break
         selected.append(turn)
         next_time = timestamp
+    return list(reversed(selected))
+
+
+def budgeted_session_turns(turns, max_chars: int, *, gap_minutes=DEFAULT_SESSION_GAP_MINUTES, now=None) -> list:
+    """Bound the contiguous session before deduplicating against live context."""
+    used = 0
+    selected = []
+    for turn in reversed(active_session_turns(turns, gap_minutes=gap_minutes, now=now)):
+        size = len(turn["content"]) + len(turn["reply"])
+        if used + size > max(0, int(max_chars)):
+            break
+        selected.append(turn)
+        used += size
     return list(reversed(selected))

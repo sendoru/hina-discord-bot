@@ -91,6 +91,7 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
         "CHANNEL_CONTEXT_CHARS",
         "RECENT_CONTEXT_WINDOW_MINUTES",
         "CONVERSATION_SESSION_GAP_MINUTES",
+        "HISTORY_TURNS",
         "HISTORY_MAX_CHARS",
         "LORE_MAX_ITEMS",
         "LORE_MAX_CHARS",
@@ -132,8 +133,9 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
     assert settings.channel_related_context_max_chars == 900
     assert settings.channel_related_context_max_messages == 4
     assert settings.recent_context_window_minutes == 60
-    assert settings.conversation_session_gap_minutes == 240
-    assert settings.history_max_chars == 12000
+    assert settings.conversation_session_gap_minutes == 480
+    assert settings.history_turns == 20
+    assert settings.history_max_chars == 16000
     assert settings.lore_max_items == 6
     assert settings.lore_max_chars == 3200
     assert settings.runtime_default_location == ""
@@ -520,7 +522,8 @@ def test_runtime_settings_fall_back_to_code_defaults_without_db_override():
         assert settings.model_routing_smart_threshold == pytest.approx(2.0)
         assert settings.memory_routing_smart_threshold == pytest.approx(2.0)
         assert settings.channel_context_chars == 6000
-        assert settings.history_max_chars == 12000
+        assert settings.history_turns == 20
+        assert settings.history_max_chars == 16000
         assert settings.lore_max_items == 6
         assert settings.lore_max_chars == 3200
         assert settings.runtime_default_location == ""

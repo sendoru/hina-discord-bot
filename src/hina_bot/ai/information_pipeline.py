@@ -6,6 +6,7 @@ import re
 from dataclasses import replace
 
 from hina_bot.core.config import DECISION_MODES
+from hina_bot.core.conversation_session import DEFAULT_SESSION_GAP_MINUTES
 from hina_bot.core.evidence_sufficiency import (
     assess_local_evidence,
     selected_evidence_bundle,
@@ -13,7 +14,7 @@ from hina_bot.core.evidence_sufficiency import (
 from hina_bot.core.memory_context import CURRENT_MEMORY_CONTEXT, build_memory_context
 
 from .ambient_weather import CURRENT_AMBIENT_WEATHER, AmbientWeatherCache
-from .egress_policy import apply_context_policy
+from .egress_policy import apply_context_policy, filter_channel_context
 from .freshness import FreshnessMode, is_live_domain
 from .information_evidence import SearchDecision, search_decision
 from .information_plan import InformationPlan
@@ -290,22 +291,24 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
         public_context,
         channel_context,
         use_memory: bool,
+        personal_turns=None,
     ) -> tuple[int, int]:
         """Measure strong and ambient dynamic text admitted by the answer egress policy."""
         channel_rows = self._bind_current_speaker(channel_context or [], scope.user_id)
-        current_channel_only = self._current_channel_scope_only(scope, routing_content)
 
         history, _history_message_ids = (
             self._dm_conversation_history(
                 store,
                 scope,
                 self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", DEFAULT_SESSION_GAP_MINUTES),
+                personal_turns=personal_turns,
+                channel_context=filter_channel_context(channel_rows, scope.user_id, self.settings.external_context_policy),
             )
             if use_memory
             else ([], [])
         )
-        cross_channel_memory = use_memory and not current_channel_only
+        cross_channel_memory = use_memory
         structured_memory = personal_memory_fields(
             store,
             scope,
@@ -339,7 +342,8 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
         if use_memory:
             context["personal_recent_conversation"] = self._server_recent_conversation(
                 store, scope, channel_rows, self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", DEFAULT_SESSION_GAP_MINUTES),
+                personal_turns=personal_turns,
             )
         ambient_rows = [
             row for row in channel_rows
@@ -362,6 +366,7 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
         emoji_catalog: list | None = None,
         use_memory: bool = True,
         routing_plan: RoutingPlan | None = None,
+        personal_turns=None,
     ) -> str:
         routing = routing_plan or RoutingPlan(content, content)
         rag_mode = getattr(self.settings, "rag_mode", "full")
@@ -385,6 +390,13 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
             assembly_public_context = []
             assembly_use_memory = True
 
+        if not use_memory or memory_mode in {"off", "write_only"}:
+            personal_turns = []
+        elif personal_turns is None:
+            personal_turns = self._recent_complete_turns(
+                store, scope, self.settings.history_max_chars,
+                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", DEFAULT_SESSION_GAP_MINUTES),
+            )
         channel_rows = channel_context or ()
         CURRENT_MEMORY_CONTEXT.set(tuple(build_memory_context(channel_rows, scope.user_id)))
         visual_inputs = CURRENT_VISUAL_INPUTS.get()
@@ -395,6 +407,7 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
             public_context=assembly_public_context,
             channel_context=channel_rows,
             use_memory=assembly_use_memory,
+            personal_turns=personal_turns,
         )
         # With no semantic classifier, let the answer model choose whether to search.
         if self.settings.routing_classifier_mode == "off" and self.settings.chat_web_search:
@@ -485,6 +498,7 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
                 use_memory=assembly_use_memory,
                 information_plan=information,
                 model_plan=model_plan,
+                personal_turns=personal_turns,
             )
         finally:
             CURRENT_AMBIENT_WEATHER.reset(token)

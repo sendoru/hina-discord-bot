@@ -9,7 +9,7 @@ import httpx
 from openai import APIStatusError
 
 from hina_bot.core.config import DECISION_MODES
-from hina_bot.core.conversation_session import active_session_turns
+from hina_bot.core.conversation_session import DEFAULT_SESSION_GAP_MINUTES, budgeted_session_turns
 from hina_bot.core.interaction_context import CURRENT_INTERACTION_CONTEXT
 from hina_bot.core.memory_context import (
     CURRENT_CONTEXT_PROVENANCE,
@@ -31,7 +31,7 @@ from .delegated_code_execution import (
     delegated_model_settings,
 )
 from .discord_emoji_input import normalize_custom_emoji_text, normalized_message_context
-from .egress_policy import apply_context_policy
+from .egress_policy import apply_context_policy, filter_channel_context
 from .freshness import FreshnessMode
 from .information_plan import InformationPlan
 from .llm import LLM as BaseLLM
@@ -216,16 +216,9 @@ WORLD_WEB_SEARCH_POLICY = load_prompt("world_web_search.md")
 
 WORLD_FACT_DETAIL_POLICY = load_prompt("world_fact.md")
 
-CURRENT_CHANNEL_SCOPE_POLICY = load_prompt("current_channel_scope.md")
-
 TARGET_HISTORY_POLICY = load_prompt("target_history.md")
 
 STRUCTURED_MEMORY_POLICY = load_prompt("structured_memory.md")
-
-_CURRENT_CHANNEL_SCOPE_QUERY = re.compile(
-    r"(?:이|현재|지금)\s*(?:채널|방)(?=\s|$|에서|에|의|은|는|이|가|을|를|만|으로|부터|내|안|[,.!?])",
-    re.IGNORECASE,
-)
 
 
 _SELECTION_EXCLUSIONS = (
@@ -260,10 +253,6 @@ class RequestAssembler(BaseLLM):
         )
 
     @staticmethod
-    def _current_channel_scope_only(scope, content: str) -> bool:
-        return scope.guild_id is not None and bool(_CURRENT_CHANNEL_SCOPE_QUERY.search(content))
-
-    @staticmethod
     def _bind_current_speaker(
         channel_context: list[dict] | tuple[dict, ...],
         current_user_id: int | str,
@@ -294,38 +283,56 @@ class RequestAssembler(BaseLLM):
         return bound
 
     @staticmethod
-    def _recent_complete_turns(store, scope, max_chars: int, *, gap_minutes=240, now=None):
-        """Select the latest contiguous complete turns within the shared text budget."""
-        turns = []
-        used = 0
-        session = active_session_turns(store.history(scope), gap_minutes=gap_minutes, now=now)
-        for turn in reversed(session):
-            size = len(turn["content"]) + len(turn["reply"])
-            if used + size > max(0, int(max_chars)):
-                break
-            turns.append(turn)
-            used += size
-        return list(reversed(turns))
+    def _recent_complete_turns(
+        store, scope, max_chars: int, *, gap_minutes=DEFAULT_SESSION_GAP_MINUTES, now=None, history_sources=(),
+    ):
+        reader = getattr(store, "personal_history", None)
+        rows = reader(scope, history_sources) if callable(reader) else store.history(scope)
+        return budgeted_session_turns(rows, max_chars, gap_minutes=gap_minutes, now=now)
 
     @staticmethod
-    def _dm_conversation_history(store, scope, max_chars: int, *, gap_minutes=240, now=None):
+    def _history_source(turn, scope) -> dict:
+        # Canonical keys come from the store, never from the model or channel text.
+        try:
+            source = turn["scope"]
+        except (KeyError, IndexError):
+            source = scope.conversation
+        if source == scope.conversation:
+            relation = "current_channel"
+        elif scope.guild_id is None:
+            relation = "public_server_in_dm"
+        else:
+            relation = "same_server_other_channel"
+        return {"source": source, "scope_relation": relation}
+
+    @staticmethod
+    def _dm_conversation_history(
+        store, scope, max_chars: int, *, gap_minutes=DEFAULT_SESSION_GAP_MINUTES, now=None, personal_turns=None,
+        channel_context=(),
+    ):
         if scope.guild_id is not None:
             return [], []
-        turns = RequestAssembler._recent_complete_turns(
-            store, scope, max_chars, gap_minutes=gap_minutes, now=now,
+        turns = (
+            personal_turns if personal_turns is not None else RequestAssembler._recent_complete_turns(
+                store, scope, max_chars, gap_minutes=gap_minutes, now=now,
+            )
         )
 
         history = []
         message_ids = []
-        for turn in turns:
-            message_ids.append(str(turn["message_id"]))
-            at = _context_timestamp(turn["created_at"])
-            history.extend((
-                {"role": "user", "at": at, "content": turn["content"]},
-                {"role": "assistant", "at": at, "content": turn["reply"],
-                 **({"provenance_class": "reference_derived"}
-                    if history_lookup_provenance(turn) else {})},
-            ))
+        for row in RequestAssembler._personal_recent_rows(scope, channel_context, turns):
+            mid = row["message_id"]
+            message_ids.append(mid)
+            origin = {key: row[key] for key in ("source", "scope_relation", "at", "source_implicit_channel_reply")
+                      if key in row}
+            if "user" in row:
+                history.append({"role": "user", "message_id": mid, "content": row["user"], **origin})
+            if "hina" in row:
+                history.append({
+                    "role": "assistant", "turn_message_id": mid, "content": row["hina"], **origin,
+                    **{key: row[key] for key in ("provenance_class", "overlapping_delivery_message_ids")
+                       if key in row},
+                })
         return history, message_ids
 
     @staticmethod
@@ -335,12 +342,26 @@ class RequestAssembler(BaseLLM):
         channel_context: list[dict],
         max_chars: int,
         *,
-        gap_minutes=240,
+        gap_minutes=DEFAULT_SESSION_GAP_MINUTES,
         now=None,
+        personal_turns=None,
     ) -> list[dict]:
         """Keep a bounded exact tail independent of long-term summary advancement."""
         if scope.guild_id is None:
             return []
+        # Bound the stored tail before deduplicating against live channel context. Otherwise each
+        # live duplicate makes us walk farther into history and resurrect older, potentially stale
+        # topics just to refill the personal-recent quota.
+        candidates = (
+            personal_turns if personal_turns is not None else RequestAssembler._recent_complete_turns(
+                store, scope, max_chars, gap_minutes=gap_minutes, now=now,
+            )
+        )
+
+        return RequestAssembler._personal_recent_rows(scope, channel_context, candidates)
+
+    @staticmethod
+    def _personal_recent_rows(scope, channel_context, candidates):
         current_user = str(scope.user_id)
         requests = {
             str(row["message_id"]) for row in channel_context
@@ -353,13 +374,6 @@ class RequestAssembler(BaseLLM):
             if row.get("message_id") and row.get("role") == "assistant"
             and str(row.get("reply_target_user_id") or current_user) == current_user
         }
-
-        # Bound the stored tail before deduplicating against live channel context. Otherwise each
-        # live duplicate makes us walk farther into history and resurrect older, potentially stale
-        # topics just to refill the personal-recent quota.
-        candidates = RequestAssembler._recent_complete_turns(
-            store, scope, max_chars, gap_minutes=gap_minutes, now=now,
-        )
 
         selected = []
         for turn in candidates:
@@ -378,7 +392,12 @@ class RequestAssembler(BaseLLM):
             request_covered = message_id in requests
             if request_covered and reply_covered:
                 continue
-            row = {"message_id": message_id, "at": _context_timestamp(turn["created_at"])}
+            row = {
+                "message_id": message_id, "at": _context_timestamp(turn["created_at"]),
+                **RequestAssembler._history_source(turn, scope),
+                **({"source_implicit_channel_reply": True}
+                   if provenance.get("source_implicit_channel_reply") else {}),
+            }
             if not request_covered:
                 row["user"] = turn["content"]
             if not reply_covered:
@@ -404,6 +423,7 @@ class RequestAssembler(BaseLLM):
         use_memory: bool = True,
         information_plan: InformationPlan | None = None,
         model_plan: ModelPlan | None = None,
+        personal_turns=None,
     ) -> str:
         if information_plan is None:
             raise ValueError("Request assembly requires an InformationPlan")
@@ -416,10 +436,16 @@ class RequestAssembler(BaseLLM):
         if callable(memory_reader):
             use_memory = use_memory and memory_reader(scope) not in {"off", "write_only"}
 
+        if personal_turns is None:
+            personal_turns = (
+                self._recent_complete_turns(
+                    store, scope, self.settings.history_max_chars,
+                    gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", DEFAULT_SESSION_GAP_MINUTES),
+                ) if use_memory else []
+            )
         routing = information_plan.routing
         # Normalize only the provider-facing text; routing and stored messages retain IDs.
         visible_content = normalize_custom_emoji_text(routing.visible_content)
-        routing_content = routing.routing_query
 
         channel_context = self._bind_current_speaker(channel_context or [], scope.user_id)
         reply_metadata = getattr(store, 'chat_history_reply_metadata', None)
@@ -433,13 +459,13 @@ class RequestAssembler(BaseLLM):
                 if str(row.get('message_id')) in derived else row
                 for row in channel_context
             ]
-        current_channel_only = self._current_channel_scope_only(scope, routing_content)
         history, history_message_ids = (
             self._dm_conversation_history(
                 store,
                 scope,
                 self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                personal_turns=personal_turns,
+                channel_context=filter_channel_context(channel_context, scope.user_id, self.settings.external_context_policy),
             )
             if use_memory
             else ([], [])
@@ -454,7 +480,7 @@ class RequestAssembler(BaseLLM):
         # Always offer enabled URL lookup; the model decides whether to call it.
         url_context_enabled = url_backend != "off"
         provenance = information_plan.provenance
-        cross_channel_memory = use_memory and not current_channel_only
+        cross_channel_memory = use_memory
         structured_cross_space_memory = use_memory
         interaction = CURRENT_INTERACTION_CONTEXT.get() or {
             "speaker": {
@@ -565,7 +591,7 @@ class RequestAssembler(BaseLLM):
         context["personal_recent_conversation"] = (
             self._server_recent_conversation(
                 store, scope, [*recent, *active_reply], self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                personal_turns=personal_turns,
             )
             if use_memory else []
         )
@@ -584,7 +610,6 @@ class RequestAssembler(BaseLLM):
             adapter_egress=CURRENT_EGRESS_DECISION.get(),
             provider_boundary=provider_boundary,
             use_memory=use_memory,
-            current_channel_only=current_channel_only,
             cross_channel_memory=cross_channel_memory,
             structured_cross_space_memory=structured_cross_space_memory,
             structured=structured_trace,
@@ -630,7 +655,6 @@ class RequestAssembler(BaseLLM):
                 int(provider_egress.get("channel_blocked") or 0)
                 + int(provider_egress.get("public_blocked") or 0)
             ),
-            context_current_channel_only=current_channel_only,
             context_cross_channel_memory=cross_channel_memory,
             context_structured_cross_space_memory=structured_cross_space_memory,
         )
@@ -831,11 +855,6 @@ class RequestAssembler(BaseLLM):
         if memory_policy:
             instruction_parts.append(memory_policy)
             instruction_group_chars["instruction_memory_chars"] += len(memory_policy)
-        if current_channel_only:
-            instruction_parts.append(CURRENT_CHANNEL_SCOPE_POLICY)
-            instruction_group_chars["instruction_context_policy_chars"] += len(
-                CURRENT_CHANNEL_SCOPE_POLICY
-            )
         if any(
             row.get("context_kind") == "target_user_history"
             for row in context.get("channel_recent_messages", ())

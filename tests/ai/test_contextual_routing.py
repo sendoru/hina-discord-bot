@@ -195,7 +195,7 @@ def test_stale_sqlite_history_is_not_a_routing_anchor_or_previous_request():
     scope = Scope(None, 10, 100)
     try:
         store.add(scope, 1, "몇 시간 전 화제", "옛날 대답")
-        _age_turn(store, 1, hours=5)
+        _age_turn(store, 1, hours=9)
         plan = build_routing_plan(store, scope, "왜?", [])
         assert plan.anchor == ""
         assert plan.anchor_source == ""
@@ -225,7 +225,7 @@ def test_explicit_reply_stays_available_after_automatic_session_expiry():
     scope = Scope(1, 10, 100)
     try:
         store.add(scope, 1, "예전 대화", "오래된 답변")
-        _age_turn(store, 1, hours=6)
+        _age_turn(store, 1, hours=9)
         rows = [{
             "role": "assistant", "context_kind": "replied_message",
             "user_id": "999", "author_user_id": "999",
@@ -275,5 +275,116 @@ def test_followup_uses_direct_exchange_instead_of_same_authors_channel_reply():
         assert own == ("공연 추천해 줘",)
         query = decision_query("그건 왜?", rows, user_id=100, policy="full", recent_own=own)
         assert query["recent_own"] == ["공연 추천해 줘"]
+    finally:
+        store.close()
+
+def test_authorized_personal_snapshot_is_shared_by_followup_and_classifier():
+    store = Store.create(":memory:")
+    try:
+        current = Scope(1, 10, 100)
+        source = Scope(1, 20, 100, True)
+        store.add(current, 100, "이전 주제", "이전 답변")
+        store.record_completed_turn(source, 300, "다른 채널에서 했던 질문", "그 질문에 대한 답변")
+        store.add(Scope(1, 20, 100), 400, "비공개였던 질문", "비공개 답변")
+        turns = store.personal_history(current, [source])
+        rows = [{
+            "role": "user", "user_id": "100", "message_id": "200",
+            "context_kind": "speaker_thread", "content": "오래된 현재 채널 질문",
+        }]
+        plan = build_routing_plan(store, current, "그럼 왜?", rows, personal_turns=turns)
+        assert plan.anchor == "다른 채널에서 했던 질문"
+        assert plan.prior_user_request == plan.anchor
+        assert any(item.text == "그 질문에 대한 답변" for item in plan.classifier_context)
+        assert not any("비공개" in item.text for item in plan.classifier_context)
+        rows.append({"role": "user", "user_id": "100", "message_id": "500",
+                     "context_kind": "replied_message", "content": "명시적 답장 대상"})
+        plan = build_routing_plan(store, current, "그럼 왜?", rows, personal_turns=turns)
+        assert plan.anchor == "명시적 답장 대상"
+        no_history = build_routing_plan(store, current, "그럼 왜?", [], personal_turns=[])
+        assert not no_history.anchor
+    finally:
+        store.close()
+
+
+def test_snapshot_completion_order_is_independent_of_request_and_live_duplicate_order():
+    store = Store.create(":memory:")
+    current = Scope(1, 10, 100)
+    source = Scope(1, 20, 100, True)
+    try:
+        # The earlier request completed last, as can happen across channels.
+        store.record_completed_turn(source, 100, "A completed last", "A response")
+        store.add(current, 200, "B completed first", "B response")
+        _age_turn(store, 100, minutes=1)
+        _age_turn(store, 200, minutes=2)
+        turns = store.personal_history(current, [source])
+        assert [row["message_id"] for row in turns] == ["200", "100"]
+        live = [{"role": "user", "user_id": "100", "message_id": "200",
+                 "context_kind": "speaker_thread", "content": "B live duplicate"}]
+        for rows in ([], live):
+            plan = build_routing_plan(store, current, "그럼 왜?", rows, personal_turns=turns)
+            assert plan.anchor == plan.prior_user_request == "A completed last"
+            assert [item.text for item in plan.classifier_context] == [
+                "B completed first", "B response", "A completed last", "A response",
+            ]
+        # A genuinely newer unmatched live request can still become the anchor.
+        live.append({"role": "user", "user_id": "100", "message_id": "300",
+                     "context_kind": "speaker_thread", "content": "C live", "direct_trigger": True,
+                     "at": datetime.now(UTC).isoformat()})
+        plan = build_routing_plan(store, current, "그럼 왜?", live, personal_turns=turns)
+        assert plan.anchor == plan.prior_user_request == "C live"
+        assert plan.classifier_context[-1].text == "C live"
+    finally:
+        store.close()
+
+
+def test_classifier_keeps_stored_question_when_live_copy_is_not_sampled():
+    store = Store.create(":memory:")
+    current = Scope(1, 10, 100)
+    try:
+        store.add(current, 100, "stored question", "stored answer",
+                  context_provenance={"assistant_message_ids": ["101", "102"]})
+        turns = store.personal_history(current)
+        # Neither speaker_related nor a causal row excluded by its four-slot
+        # limit can replace the stored request in the classifier.
+        related = {"role": "user", "user_id": "100", "message_id": "100",
+                   "context_kind": "speaker_related", "content": "unsampled copy"}
+        fragment = {"role": "assistant", "reply_target_user_id": "100", "message_id": "101",
+                    "context_kind": "speaker_thread", "content": "stored"}
+        causal = [{**related, "context_kind": "reply_origin_request"}]
+        causal.extend({"role": "assistant", "reply_target_user_id": "100", "message_id": str(i),
+                       "context_kind": "reply_origin_source", "content": f"causal-{i}"}
+                      for i in range(500, 504))
+        for rows in ([related, fragment], [*causal, fragment]):
+            plan = build_routing_plan(store, current, "그럼 왜?", rows, personal_turns=turns,
+                                      classifier_context_policy="full")
+            texts = [item.text for item in plan.classifier_context]
+            assert texts.count("stored question") == 1
+            assert texts.count("stored answer") == 1
+            assert "unsampled copy" not in texts
+            assert "stored" not in texts
+        # A complete *selected* causal copy may replace the stored question.
+        plan = build_routing_plan(store, current, "그럼 왜?", [
+            {**related, "context_kind": "replied_message", "content": "stored question"},
+        ], personal_turns=turns, classifier_context_policy="full")
+        assert [item.text for item in plan.classifier_context].count("stored question") == 1
+    finally:
+        store.close()
+
+
+def test_side_reply_is_context_but_not_a_direct_prior_request():
+    store = Store.create(":memory:")
+    current = Scope(1, 10, 100)
+    source = Scope(1, 20, 100, True)
+    try:
+        store.add(current, 100, "direct request", "direct answer")
+        store.record_completed_turn(source, 200, "reply to another person", "Hina's side reply",
+                                    context_provenance={"source_implicit_channel_reply": True})
+        turns = store.personal_history(current, [source])
+        plan = build_routing_plan(store, current, "그럼 왜?", [], personal_turns=turns)
+        assert plan.anchor == plan.prior_user_request == "direct request"
+        assert [(item.kind, item.text) for item in plan.classifier_context][-2:] == [
+            ("personal_side_reply", "reply to another person"),
+            ("personal_side_reply", "Hina's side reply"),
+        ]
     finally:
         store.close()

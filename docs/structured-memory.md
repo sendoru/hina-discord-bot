@@ -232,9 +232,10 @@ another user's memory to enter the DM.
 | `implicit` | full | implicit | implicit | full |
 | `global` | full | full | full | full |
 
-`PUBLIC_SERVER_MEMORY_IN_DM` remains relevant to the legacy summary path while migration is in
-progress, but it no longer controls structured-memory access: the owner's DM aggregates all of that
-owner's structured memory.
+`PUBLIC_SERVER_MEMORY_IN_DM` controls automatic recent public conversation history in DM
+(see [recent personal conversations](cross-channel-recent-context.md)) and the public-server
+sources eligible for interaction-history lookup. It does not control structured-memory access:
+the owner's DM aggregates all of that owner's structured memory.
 
 ### Reviewed disclosure backfill (#554)
 
@@ -420,10 +421,9 @@ reconstructing concrete past events, locations, names, or conversation content f
   `current_channel`, `same_server_other_channel`, or `cross_space`. Raw guild/channel ids are not
   needed by the model for relevance decisions.
 - A current-channel-only request is a relevance constraint, not a new privacy boundary. Privacy-safe
-  FULL memory and implicit relationship projection remain available so stable preferences, boundaries,
-  and relationship tone do not disappear because of a scope-classifier false positive. The response
-  policy uses `scope_relation` to prevent other-channel fact/event/task memory from being presented as
-  current-channel history.
+  FULL memory, implicit relationship projection and eligible recent cross-channel context remain
+  available regardless of channel-related wording. The response policy uses `scope_relation` to
+  prevent other-channel fact/event/task memory from being presented as current-channel history.
 - The structured-memory fields are included in routing context-size accounting so model routing sees the
   same dynamic context that request assembly will serialize.
 

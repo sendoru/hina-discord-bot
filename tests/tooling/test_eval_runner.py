@@ -148,6 +148,16 @@ class EvalRunnerTests(unittest.TestCase):
         self.assertEqual(settings.gemini_thinking_level, "minimal")
         self.assertFalse(settings.chat_web_search)
 
+    def test_eval_settings_uses_personal_history_defaults(self):
+        args = SimpleNamespace(
+            provider="gemini", model="gemini-3.5-flash-lite", usage_log="",
+            gemini_thinking_level="minimal", routing_mode="fixed",
+        )
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}, clear=True):
+            settings = eval_settings(args)
+        self.assertEqual(settings.history_turns, 20)
+        self.assertEqual(settings.history_max_chars, 16000)
+
     def test_eval_settings_honors_context_budget_overrides(self):
         args = SimpleNamespace(
             provider="gemini",
