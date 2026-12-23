@@ -420,10 +420,9 @@ reconstructing concrete past events, locations, names, or conversation content f
   `current_channel`, `same_server_other_channel`, or `cross_space`. Raw guild/channel ids are not
   needed by the model for relevance decisions.
 - A current-channel-only request is a relevance constraint, not a new privacy boundary. Privacy-safe
-  FULL memory and implicit relationship projection remain available so stable preferences, boundaries,
-  and relationship tone do not disappear because of a scope-classifier false positive. The response
-  policy uses `scope_relation` to prevent other-channel fact/event/task memory from being presented as
-  current-channel history.
+  FULL memory, implicit relationship projection and eligible recent cross-channel context remain
+  available regardless of channel-related wording. The response policy uses `scope_relation` to
+  prevent other-channel fact/event/task memory from being presented as current-channel history.
 - The structured-memory fields are included in routing context-size accounting so model routing sees the
   same dynamic context that request assembly will serialize.
 

@@ -293,7 +293,6 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
     ) -> tuple[int, int]:
         """Measure strong and ambient dynamic text admitted by the answer egress policy."""
         channel_rows = self._bind_current_speaker(channel_context or [], scope.user_id)
-        current_channel_only = self._current_channel_scope_only(scope, routing_content)
 
         history, _history_message_ids = (
             self._dm_conversation_history(
@@ -305,7 +304,7 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
             if use_memory
             else ([], [])
         )
-        cross_channel_memory = use_memory and not current_channel_only
+        cross_channel_memory = use_memory
         structured_memory = personal_memory_fields(
             store,
             scope,

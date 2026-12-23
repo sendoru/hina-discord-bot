@@ -7,7 +7,6 @@ from hina_bot.ai.memory_extraction import (
 )
 from hina_bot.ai.prompts import load_prompt
 from hina_bot.ai.request_assembly import (
-    CURRENT_CHANNEL_SCOPE_POLICY,
     DIALOGUE_CONTEXT_POLICY,
     DM_SPACE_POLICY,
     FINAL_OUTPUT_CHECK_POLICY,
@@ -43,7 +42,6 @@ def test_static_answer_policies_are_loaded_from_named_resources():
         "web_search.md": WEB_SEARCH_POLICY,
         "world_web_search.md": WORLD_WEB_SEARCH_POLICY,
         "world_fact.md": WORLD_FACT_DETAIL_POLICY,
-        "current_channel_scope.md": CURRENT_CHANNEL_SCOPE_POLICY,
         "target_history.md": TARGET_HISTORY_POLICY,
         "structured_memory.md": STRUCTURED_MEMORY_POLICY,
         "code_execution.md": CODE_EXECUTION_POLICY,

@@ -137,7 +137,6 @@ def build_context_provenance(
     adapter_egress: dict | None,
     provider_boundary: dict | None,
     use_memory: bool,
-    current_channel_only: bool,
     cross_channel_memory: bool,
     structured_cross_space_memory: bool | None = None,
     structured: dict | None = None,
@@ -238,7 +237,6 @@ def build_context_provenance(
         "egress_policy": str(egress_policy),
         "decisions": {
             "use_memory": bool(use_memory),
-            "current_channel_only": bool(current_channel_only),
             "cross_channel_memory": bool(cross_channel_memory),
             "structured_cross_space_memory": bool(
                 cross_channel_memory

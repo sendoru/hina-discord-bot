@@ -30,9 +30,10 @@ matching or a second LLM/classifier call.
    Returned context uses `public_server_context[].recent_exchanges` with
    source, author, UTC time, user text and (when available) Hina reply.
    Long individual messages are truncated to 800 characters per side.
-5. Apply the usual final egress filtering and realm/owner scope checks. The
-   existing current-channel-only policy still excludes other channels when the
-   user explicitly asks about *this* channel.
+5. Apply the usual final egress filtering and realm/owner scope checks. Do not
+   drop otherwise eligible context based on channel-related words. The response
+   policy respects an explicit current-channel request by attributing records to
+   their actual source rather than treating other-channel exchanges as local history.
 
 ## Limits and distinct retrieval paths
 
