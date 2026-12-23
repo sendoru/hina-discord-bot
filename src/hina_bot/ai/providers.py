@@ -16,6 +16,7 @@ from hina_bot.core.config import (
     validate_openrouter_request_options,
 )
 
+from .local_tools import HISTORY_MEDIA_TOOL_NAME, supports_history_media
 from .openrouter_capabilities import (
     EndpointCatalog,
     bounded_model,
@@ -177,7 +178,11 @@ def _gemini_content(value):
                 header, data = audio_url.split(",", 1)
                 mime_type = header[5:].split(";", 1)[0]
                 if data:
-                    blocks.append({"type": "audio", "data": data, "mime_type": mime_type})
+                    block = {"type": "audio", "data": data, "mime_type": mime_type}
+                    duration = item.get("_hina_audio_limit")
+                    if type(duration) is int and 0 < duration <= 300:
+                        block["processing"] = {"type": "static", "end_offset": f"{duration}s"}
+                    blocks.append(block)
             continue
         if block_type == "input_image":
             image_url = item.get("image_url")
@@ -263,7 +268,8 @@ def _gemini_input(value):
             result = {
                 "type": "function_result",
                 "call_id": call_id,
-                "result": [{"type": "text", "text": output}],
+                "result": [{"type": "text", "text": output},
+                           *_gemini_content(item.get("_hina_media", []))],
             }
             name = item.get("name")
             if not isinstance(name, str) or not name:
@@ -962,6 +968,12 @@ class _GeminiResponses:
         url_context_tools: list[dict],
         **kwargs,
     ):
+        # Historical native result blocks are deliberately scoped to the
+        # Interactions API. Do not advertise this tool after a search fallback.
+        if kwargs.get("_hina_history_media"):
+            raise ValueError("Historical media continuation requires Gemini Interactions")
+        function_tools = [tool for tool in function_tools
+                          if tool.get("name") != HISTORY_MEDIA_TOOL_NAME]
         model = str(kwargs["model"]).removeprefix("models/")
         thinking_level = kwargs.get("thinking_level", self.thinking_level)
         if thinking_level not in {"minimal", "low", "medium", "high"}:
@@ -1109,6 +1121,8 @@ class _GeminiResponses:
         except httpx.HTTPStatusError as exc:
             error = (ProviderAPIError("gemini", response.status_code, code="document_request_failed")
                      if any(item["transport"] == "pdf" for item in metrics)
+                     else ProviderAPIError("gemini", response.status_code, code="history_media_request_failed")
+                     if kwargs.get("_hina_history_media")
                      else _gemini_http_error(response))
             error.gemini_api = "interactions"
             error.reference_transport = metrics
@@ -1170,6 +1184,9 @@ class _GeminiResponses:
         web_tools = [tool for tool in tools if tool.get("type") == "web_search"]
         url_context_tools = [tool for tool in tools if tool.get("type") == "url_context"]
         function_tools = [tool for tool in tools if tool.get("type") == "function"]
+        if not supports_history_media("gemini", kwargs.get("model", "")):
+            function_tools = [tool for tool in function_tools
+                              if tool.get("name") != HISTORY_MEDIA_TOOL_NAME]
         code_execution_tools = [
             tool for tool in tools if tool.get("type") == "code_execution"
         ]

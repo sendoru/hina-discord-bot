@@ -38,11 +38,13 @@ from .llm import LLM as BaseLLM
 from .llm import POLICY
 from .local_tools import (
     CURRENT_LOCAL_TOOLS,
+    HISTORY_MEDIA_TOOL_NAME,
     LocalToolExecutor,
     ToolRoundLimitError,
     extract_local_tool_calls,
     final_answer_request,
     fresh_gemini_final_request,
+    supports_history_media,
 )
 from .local_web_tools import attach_local_web_tools, resolve_web_backends
 from .lore_tool import LORE_TOOL_POLICY, LoreToolTrace, attach_lore_search
@@ -790,9 +792,15 @@ class RequestAssembler(BaseLLM):
                 messages, native_only=code_mode == "native",
                 instruction_parts=[part for part in document_instructions if part.source],
             )
+        history_media_available = (
+            local_tool_registry is not None
+            and supports_history_media(self.settings.provider, model_plan.model)
+            and any(s["name"] == HISTORY_MEDIA_TOOL_NAME for s in local_tool_registry.schemas())
+        )
         code_backend = code_execution_backend(
             self.settings.provider, mode=code_mode,
-            has_audio=bool(CURRENT_AUDIO_INPUTS.get()), has_pdf=has_pdf, pdf_requested=pdf_active,
+            has_audio=bool(CURRENT_AUDIO_INPUTS.get()) or history_media_available,
+            has_pdf=has_pdf, pdf_requested=pdf_active,
         )
         if code_backend == "delegated":
             worker_model, worker_thinking_level = delegated_model_settings(self.settings)
@@ -805,7 +813,8 @@ class RequestAssembler(BaseLLM):
                 thinking_level=worker_thinking_level,
             )
         local_tool_schemas = (
-            local_tool_registry.schemas()
+            [s for s in local_tool_registry.schemas()
+             if s["name"] != HISTORY_MEDIA_TOOL_NAME or history_media_available]
             if local_tool_registry is not None
             else []
         )
@@ -1019,6 +1028,7 @@ class RequestAssembler(BaseLLM):
                 transient_retry_used = True
                 fallback_to_fast = (
                     self.settings.model_routing_mode == "adaptive"
+                    and not current_request.get("_hina_history_media")
                     and current_request["model"] != self.settings.fast_model
                     and (self.settings.provider != "openai" or not any(
                         isinstance(item, dict) and item.get("type") == "function_call_output"

@@ -210,3 +210,69 @@ privileged intent가 필요하며 DM에는 guild 검색 endpoint가 없어 기�
 따릅니다. `history.lookup` telemetry는 backend 유형만 추가하며 검색어·원문·첨부 URL은 기록하지 않습니다.
 실제 봇의 공식 endpoint 권한/인덱스 가용성과 응답 지연은 운영 smoke test에서 확인합니다. 정확한 집계와
 멀티모달 원본 조회는 각각 #497 및 #535의 후속 범위입니다.
+
+## P2: exact bounded aggregation
+
+`count_chat_history` is a separate on-demand operation for date-range statistics.
+It reads live Discord history, not the index's approximate total. Both
+`start_at` (inclusive) and `end_at` (exclusive) must include a timezone; the
+maximum window is 31 days. The current channel is the default; up to five
+explicit channels and five authors may be specified. Cross-channel reads
+require public, caller- and bot-readable channels. The current message,
+unverified bot replies under direct capture, other bots/webhooks, and
+reset-excluded messages are not counted.
+
+An optional literal, case-insensitive `query` counts matching messages and
+non-overlapping occurrences separately. With no query, all eligible messages
+(including attachment-only messages) count and occurrence_count is null.
+`group_by` supports none, day, author, day_author; day uses the fixed UTC
+offset supplied in start_at. Up to 100 groups are returned.
+
+The separate request-scoped budget is two calls, 2,000 Discord messages/explicit
+reply-origin reads and 15 seconds (plus bounded final permission rechecks).
+Only complete=true means the requested range was fully traversed at lookup time,
+under the active visibility policy. A reset/current-message boundary, budget,
+inconsistent history, or failed request produces incomplete results or a safe
+error. groups_complete is separate; the counts are never a historical snapshot
+of deleted/edited messages. No raw message content or index hit count is
+returned. A permission or cutoff change discards the entire result.
+
+## P2: on-demand historical attachments
+
+Use indexed search in a server; legacy bounded history also supports a
+`has` array containing image, sound, or file (including in DMs).
+An attachment-only message can match without a query. Text query semantics
+remain literal substring matching when no mode is selected. At most four
+metadata records per message are exposed, including attachment ID, MIME,
+filename, size and known duration. No external URL or file bytes are returned.
+
+`get_message_media` is separately opt-in (`HISTORY_MEDIA_TOOL_ENABLED=off` by
+default). It is advertised only for Gemini 3/4 Interactions answer models.
+Pass a confirmed message_id, channel_id (defaults to current), and one to
+three attachment_ids. Obtain IDs from accessible context or get_chat_history
+first. The source message and direct-interaction evidence are fetched live
+before and again after download. A reset, revoked permission, removed
+attachment, unknown ID or changed metadata fails closed. Only the exact
+original Discord CDN attachment URL is accepted; no redirects or arbitrary
+URL parameters from the model. PNG/JPEG/static WebP and WAV/MP3/OGG/FLAC with a
+verifiable duration are supported; unsupported formats/GIF/video/embeds remain
+metadata-only. The native audio block also requests a bounded playback clip.
+
+The runtime config dashboard and .env.example expose a separate request-wide
+budget: at most two calls, three images, 300 seconds of audio, 12 MiB total
+download and 15 seconds elapsed; a single image is at most 5 MiB. All settings
+can lower but not exceed these caps. Duplicate attachment IDs in subsequent
+calls never download again; failed attempts count toward the download/call
+budget. Existing automatic image/audio quotas are unaffected.
+
+The result is native image/audio content associated with JSON reference metadata,
+not a base64 string in the JSON response. It remains request-local; logging
+contains only status, safe errors, count, duration, bytes and elapsed time.
+Existing provider input/cached token and latency metrics apply to continuations.
+With stateless replay or fresh answer recovery, media can be sent again, so
+inference cost is not equivalent to unique file download size.
+Gemini stored interactions follow the existing provider storage setting.
+When this tool is enabled, the answer's code execution backend is selected as
+for audio input (auto uses delegated execution, explicit native is unavailable).
+The generateContent fallback and other providers do not offer/execute the raw
+media tool. A live provider smoke test is still required before enabling it.

@@ -246,10 +246,20 @@ class LiveReads:
 
 
 def _attachments(message):
-    return [{'attachment_id': str(item.id), 'filename': str(item.filename)[:160],
-             'content_type': str(getattr(item, 'content_type', None) or '')[:80],
-             'size': item.size}
-            for item in getattr(message, 'attachments', ())[:4]]
+    rows = []
+    for item in getattr(message, 'attachments', ())[:4]:
+        mime = str(getattr(item, 'content_type', None) or '')[:80]
+        duration = getattr(item, 'duration_secs', None)
+        rows.append({
+            'attachment_id': str(item.id), 'filename': str(item.filename)[:160],
+            'content_type': mime, 'size': item.size,
+            'media_kind': ('image' if mime.startswith('image/') else 'audio'
+                           if mime.startswith('audio/') or mime == 'application/ogg'
+                           or type(duration) in (float, int) else 'file'),
+            **({'duration_seconds': float(duration)} if type(duration) in (float, int)
+               and math.isfinite(duration) and 0 < duration < 86400 else {}),
+        })
+    return rows
 
 
 def _row(lookup, channel, old, origin, cutoff, *, match, remaining):
@@ -435,7 +445,7 @@ def _live_matches(args, old, hit, origin):
                 'file': bool(attachments), 'image': 'image' in media or any(
                     getattr(e, 'type', '') in ('image', 'gifv') or
                     bool(getattr(getattr(e, 'image', None), 'url', None)) for e in embeds),
-                'sound': 'audio' in media or any(getattr(a, 'duration', None) is not None
+                'sound': 'audio' in media or any(getattr(a, 'duration_secs', None) is not None
                                                  for a in attachments),
                 'video': 'video' in media or any(getattr(e, 'type', '') in ('video', 'gifv')
                                                 for e in embeds),

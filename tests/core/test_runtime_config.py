@@ -37,6 +37,26 @@ def test_settings_requires_keyword_only_construction():
         Settings("key", "token")
 
 
+def test_history_media_runtime_opt_in_and_bounded_settings(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "token")
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.setenv("HISTORY_MEDIA_TOOL_ENABLED", "on")
+    assert not _base().history_media_tool_enabled
+    base = Settings.load()
+    assert base.history_media_tool_enabled and base.history_media_max_audio_seconds == 300
+    with closing(Store.create(":memory:")) as store:
+        settings = RuntimeSettings(base, store)
+        settings.set_text("HISTORY_MEDIA_TOOL_ENABLED", "off")
+        settings.set_text("HISTORY_MEDIA_MAX_AUDIO_SECONDS", "60")
+        assert not settings.history_media_tool_enabled and settings.history_media_max_audio_seconds == 60
+        with pytest.raises(ValueError):
+            settings.set_text("HISTORY_MEDIA_MAX_CALLS", "3")
+    monkeypatch.setenv("HISTORY_MEDIA_MAX_TOTAL_MB", "13")
+    with pytest.raises(ValueError):
+        Settings.load()
+
+
 def test_settings_api_keys_are_provider_specific():
     settings = Settings(
         discord_token="token",

@@ -6,6 +6,7 @@ import pytest
 
 from hina_bot.ai.local_tools import (
     CURRENT_LOCAL_TOOLS,
+    LocalMediaOutput,
     LocalToolCall,
     LocalToolError,
     LocalToolExecutor,
@@ -13,7 +14,9 @@ from hina_bot.ai.local_tools import (
     LocalToolSpec,
     ToolRoundLimitError,
     extract_local_tool_calls,
+    fresh_gemini_final_request,
 )
+from hina_bot.ai.providers import _gemini_input
 from hina_bot.ai.runtime_llm import LLM
 from hina_bot.core.config import Settings
 from hina_bot.core.routing import Scope
@@ -50,6 +53,58 @@ def function_response(call_id="call_1", arguments='{"value":"hello"}'):
 
 def final_response(text="done"):
     return NS(status="completed", output_text=text, output=[])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored", [False, True])
+async def test_gemini_media_tool_native_result_and_fresh_recovery(stored):
+    registry = LocalToolRegistry()
+    media = ({"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+             {"type": "input_audio", "audio_url": "data:audio/wav;base64,BBBB", "_hina_audio_limit": 2})
+    registry.register(
+        LocalToolSpec("get_message_media", "media", {"type": "object", "properties": {}}),
+        lambda _: LocalMediaOutput({"message_id": "20"}, media),
+    )
+    call = function_response()
+    call.output[0].name = "get_message_media"
+    call._hina_gemini_api = "interactions"
+    if stored:
+        call._hina_interaction_id = "stored"
+    requests = []
+    async def send(request):
+        requests.append(request)
+        return call if len(requests) == 1 else final_response()
+    initial = {"model": "gemini-3.8-flash", "input": [{"role": "user", "content": "question"}],
+               "tools": registry.schemas(), "tool_choice": "auto"}
+    result = await LocalToolExecutor(registry).run(send, initial, provider="gemini")
+    steps = _gemini_input(requests[1]["input"])
+    native = next(step for step in steps if step["type"] == "function_result")
+    assert native["result"][1] == {"type": "image", "mime_type": "image/png", "data": "AAAA"}
+    assert native["result"][2] == {"type": "audio", "mime_type": "audio/wav", "data": "BBBB",
+                                    "processing": {"type": "static", "end_offset": "2s"}}
+    assert "AAAA" not in native["result"][0]["text"]
+    recovery = fresh_gemini_final_request(initial, requests[1], result.response,
+                                          result.recovery_evidence)
+    assert "previous_interaction_id" not in recovery
+    blocks = _gemini_input(recovery["input"])[0]["content"]
+    assert any(block["type"] == "image" and block["data"] == "AAAA" for block in blocks)
+    assert "AAAA" not in blocks[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_generate_content_media_call_never_runs_handler():
+    registry = LocalToolRegistry()
+    handler = AsyncMock(return_value={"unexpected": True})
+    registry.register(LocalToolSpec("get_message_media", "media", {"type": "object"}), handler)
+    call = function_response()
+    call.output[0].name = "get_message_media"
+    call._hina_gemini_api = "generate_content"
+    send = AsyncMock(side_effect=[call, final_response()])
+    await LocalToolExecutor(registry).run(
+        send, {"model": "gemini-3.8-flash", "input": [], "tools": registry.schemas()}, provider="gemini",
+    )
+    handler.assert_not_awaited()
+    assert "unsupported_provider" in str(send.await_args_list[1].args[0]["input"])
 
 
 def test_registry_exposes_only_explicit_function_schemas():
