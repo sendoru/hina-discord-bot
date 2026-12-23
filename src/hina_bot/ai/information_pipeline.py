@@ -6,6 +6,7 @@ import re
 from dataclasses import replace
 
 from hina_bot.core.config import DECISION_MODES
+from hina_bot.core.conversation_session import DEFAULT_SESSION_GAP_MINUTES
 from hina_bot.core.evidence_sufficiency import (
     assess_local_evidence,
     selected_evidence_bundle,
@@ -300,7 +301,7 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
                 store,
                 scope,
                 self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", DEFAULT_SESSION_GAP_MINUTES),
                 personal_turns=personal_turns,
                 channel_context=filter_channel_context(channel_rows, scope.user_id, self.settings.external_context_policy),
             )
@@ -341,7 +342,7 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
         if use_memory:
             context["personal_recent_conversation"] = self._server_recent_conversation(
                 store, scope, channel_rows, self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", DEFAULT_SESSION_GAP_MINUTES),
                 personal_turns=personal_turns,
             )
         ambient_rows = [
@@ -394,7 +395,7 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
         elif personal_turns is None:
             personal_turns = self._recent_complete_turns(
                 store, scope, self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", DEFAULT_SESSION_GAP_MINUTES),
             )
         channel_rows = channel_context or ()
         CURRENT_MEMORY_CONTEXT.set(tuple(build_memory_context(channel_rows, scope.user_id)))

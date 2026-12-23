@@ -2,10 +2,11 @@
 
 ## Policy
 
-`HISTORY_TURNS` still selects the latest automatic prompt history (default 12), with
-the existing character budgets, ordering and disclosure rules. It no longer deletes
-raw data. Public context still returns at most four scopes and two recent user
-messages per scope. No P4 server shared-memory feature is introduced.
+`HISTORY_TURNS` (default 20) limits the unified automatic personal-history timeline across the
+current and authorized public channels (see [recent personal conversations](cross-channel-recent-context.md)).
+`HISTORY_MAX_CHARS` and `CONVERSATION_SESSION_GAP_MINUTES` also bound this timeline.
+These prompt limits do not delete raw data. Retention and server shared-memory
+extraction are separate policies.
 
 `RAW_RETENTION_TURNS` is a startup-only setting, default **1000**, valid from
 `HISTORY_TURNS` through 100000. It is a target for the latest rows **per scope, per

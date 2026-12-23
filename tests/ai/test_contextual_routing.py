@@ -195,7 +195,7 @@ def test_stale_sqlite_history_is_not_a_routing_anchor_or_previous_request():
     scope = Scope(None, 10, 100)
     try:
         store.add(scope, 1, "몇 시간 전 화제", "옛날 대답")
-        _age_turn(store, 1, hours=5)
+        _age_turn(store, 1, hours=9)
         plan = build_routing_plan(store, scope, "왜?", [])
         assert plan.anchor == ""
         assert plan.anchor_source == ""
@@ -225,7 +225,7 @@ def test_explicit_reply_stays_available_after_automatic_session_expiry():
     scope = Scope(1, 10, 100)
     try:
         store.add(scope, 1, "예전 대화", "오래된 답변")
-        _age_turn(store, 1, hours=6)
+        _age_turn(store, 1, hours=9)
         rows = [{
             "role": "assistant", "context_kind": "replied_message",
             "user_id": "999", "author_user_id": "999",

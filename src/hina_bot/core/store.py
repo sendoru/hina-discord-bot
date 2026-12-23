@@ -12,6 +12,7 @@ from .admin_commands import (
     mark_interrupted_admin_commands,
 )
 from .conversation_repository import ConversationRepository
+from .conversation_session import DEFAULT_HISTORY_TURNS
 from .db_connections import open_existing
 from .db_schema import initialize_connection, require_current
 from .memory_annotations import MemoryAnnotation
@@ -60,7 +61,7 @@ class Store:
     def __init__(
         self,
         db: sqlite3.Connection,
-        history_turns: int = 12,
+        history_turns: int = DEFAULT_HISTORY_TURNS,
         pending_visuals: PendingVisualStore | None = None,
         *,
         pending_audio: PendingAudioStore | None = None,
@@ -91,7 +92,7 @@ class Store:
         )
 
     @classmethod
-    def open_existing(cls, path: str, history_turns: int = 12, *, raw_retention_turns: int = 1000):
+    def open_existing(cls, path: str, history_turns: int = DEFAULT_HISTORY_TURNS, *, raw_retention_turns: int = 1000):
         db = open_existing(path)
         try:
             require_current(db, ('store', 'settings'))
@@ -107,7 +108,7 @@ class Store:
             raise
 
     @classmethod
-    def create(cls, path: str, history_turns: int = 12, *, raw_retention_turns: int = 1000):
+    def create(cls, path: str, history_turns: int = DEFAULT_HISTORY_TURNS, *, raw_retention_turns: int = 1000):
         """Explicit bootstrap for a new file or isolated test DB.
 
         Existing files must be prepared with the backed-up preparation CLI first.

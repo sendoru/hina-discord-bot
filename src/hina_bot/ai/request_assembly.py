@@ -9,7 +9,7 @@ import httpx
 from openai import APIStatusError
 
 from hina_bot.core.config import DECISION_MODES
-from hina_bot.core.conversation_session import budgeted_session_turns
+from hina_bot.core.conversation_session import DEFAULT_SESSION_GAP_MINUTES, budgeted_session_turns
 from hina_bot.core.interaction_context import CURRENT_INTERACTION_CONTEXT
 from hina_bot.core.memory_context import (
     CURRENT_CONTEXT_PROVENANCE,
@@ -284,7 +284,7 @@ class RequestAssembler(BaseLLM):
 
     @staticmethod
     def _recent_complete_turns(
-        store, scope, max_chars: int, *, gap_minutes=240, now=None, history_sources=(),
+        store, scope, max_chars: int, *, gap_minutes=DEFAULT_SESSION_GAP_MINUTES, now=None, history_sources=(),
     ):
         reader = getattr(store, "personal_history", None)
         rows = reader(scope, history_sources) if callable(reader) else store.history(scope)
@@ -307,7 +307,7 @@ class RequestAssembler(BaseLLM):
 
     @staticmethod
     def _dm_conversation_history(
-        store, scope, max_chars: int, *, gap_minutes=240, now=None, personal_turns=None,
+        store, scope, max_chars: int, *, gap_minutes=DEFAULT_SESSION_GAP_MINUTES, now=None, personal_turns=None,
         channel_context=(),
     ):
         if scope.guild_id is not None:
@@ -342,7 +342,7 @@ class RequestAssembler(BaseLLM):
         channel_context: list[dict],
         max_chars: int,
         *,
-        gap_minutes=240,
+        gap_minutes=DEFAULT_SESSION_GAP_MINUTES,
         now=None,
         personal_turns=None,
     ) -> list[dict]:
@@ -440,7 +440,7 @@ class RequestAssembler(BaseLLM):
             personal_turns = (
                 self._recent_complete_turns(
                     store, scope, self.settings.history_max_chars,
-                    gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                    gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", DEFAULT_SESSION_GAP_MINUTES),
                 ) if use_memory else []
             )
         routing = information_plan.routing

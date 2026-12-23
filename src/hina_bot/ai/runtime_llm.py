@@ -1,3 +1,4 @@
+from hina_bot.core.conversation_session import DEFAULT_SESSION_GAP_MINUTES
 from hina_bot.core.memory_context import CURRENT_EGRESS_DECISION
 from hina_bot.core.runtime_config import pin_provider_route
 
@@ -80,7 +81,7 @@ class LLM(InformationPipeline):
             ]
             personal_turns = self._recent_complete_turns(
                 store, scope, self.settings.history_max_chars,
-                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", DEFAULT_SESSION_GAP_MINUTES),
                 history_sources=sources,
             ) if reads else []
             plan = build_routing_plan(
@@ -91,7 +92,7 @@ class LLM(InformationPipeline):
                 use_memory=reads,
                 personal_turns=personal_turns,
                 classifier_context_policy=policy,
-                session_gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", 240),
+                session_gap_minutes=getattr(self.settings, "conversation_session_gap_minutes", DEFAULT_SESSION_GAP_MINUTES),
             )
             return await super().answer(
                 store,

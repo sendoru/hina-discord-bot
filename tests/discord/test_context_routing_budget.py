@@ -254,7 +254,7 @@ class UnifiedPersonalHistoryTests(unittest.TestCase):
         b = self.add_call(1, 30, 100, 303, "bbbb", minutes=210)
         current = self.add_call(1, 40, 100, 304, "cccc", minutes=10)
         turns = self.store.personal_history(current, [old, a, b])
-        self.assertEqual([r["content"] for r in budgeted_session_turns(turns, 30, now=self.now)],
+        self.assertEqual([r["content"] for r in budgeted_session_turns(turns, 30, gap_minutes=240, now=self.now)],
                          ["aaaa", "bbbb", "cccc"])
         self.assertEqual([r["content"] for r in budgeted_session_turns(turns, 10, now=self.now)],
                          ["bbbb", "cccc"])

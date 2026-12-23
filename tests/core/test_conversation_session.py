@@ -116,3 +116,11 @@ def test_negative_gap_is_invalid():
 
     with pytest.raises(ValueError, match="non-negative"):
         active_session_turns([row(1, NOW)], gap_minutes=-1, now=NOW)
+
+
+def test_default_eight_hour_gap_retains_24_hour_absolute_cap():
+    assert active_session_turns([row(1, NOW - timedelta(hours=8))], now=NOW)
+    assert active_session_turns([row(1, NOW - timedelta(hours=8, seconds=1))], now=NOW) == []
+    turns = [row(1, NOW - timedelta(hours=25)), row(2, NOW - timedelta(hours=24)),
+             row(3, NOW - timedelta(hours=16)), row(4, NOW - timedelta(hours=8))]
+    assert [r["message_id"] for r in active_session_turns(turns, now=NOW)] == ["2", "3", "4"]
