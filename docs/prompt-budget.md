@@ -24,7 +24,7 @@ Python 모듈은 상수 이름과 조건부 조립 로직만 유지하고, `load
 - `integration/continuity.md`: 최근 대화의 연결성 및 암묵적 지칭 해석, 과거 답변의 근거와 감정 재평가, 다른 공간·시점의 문맥 해석
 - `integration/reply_continuity.md`: 명시적 답장 체인이 있을 때만 연결된 인과관계 보강
 - `integration/turn_response.md`: 현재 의도에 맞는 질문·호의·놀이 응답, 사실 판단과 필요한 경계 표현, 답변 분량·후속 대화·도구 판단
-- `integration/final_output.md`: Discord 최종 출력 표현, 대본식 형식 기본값 억제(행동형 역할극은 허용)
+- `integration/final_output.md`: Discord 최종 출력 표현(수학·기술 설명의 평문/인라인 코드 수식 포함), 대본식 형식 기본값 억제(행동형 역할극은 허용)
 - `integration/admin_instructions.md`: 활성 관리자 지정 지침의 적용 우선순위와 고정 경계(활성 항목이 있을 때만 주입)
 - `integration/conversation_dm.md` / `integration/conversation_guild.md`: 일대일·다자 대화에서 표현의 수위와 대화 참여 방식을 조절. 두 파일 중 하나만 주입
 - `ordinary_relationship.md` / `special_dm.md`: 앱이 확인한 현재 관계 모드와 호칭, 관계 표현의 공간 범위
