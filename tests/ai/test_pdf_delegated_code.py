@@ -8,7 +8,7 @@ import pytest
 
 from hina_bot.ai import pdf_transport, providers
 from hina_bot.ai.information_pipeline import InformationPipeline
-from hina_bot.ai.pdf_transport import GeminiInlinePDF, PreparedPDFReference
+from hina_bot.ai.pdf_transport import InlinePDF, PreparedPDFReference
 from hina_bot.ai.prompts import load_prompt
 from hina_bot.ai.reference_context_blocks import PDFReferenceText
 from hina_bot.core.config import Settings
@@ -18,7 +18,7 @@ from hina_bot.core.store import Store
 
 def mock_encoder(monkeypatch, success):
     async def encode(source):
-        document = GeminiInlinePDF(source.encode(), 1) if success else None
+        document = InlinePDF(source.encode(), 1) if success else None
         observation = pdf_transport.text_reference_observation(
             source, "" if success else "unsupported_glyph",
         )

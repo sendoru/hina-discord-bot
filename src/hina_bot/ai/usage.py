@@ -92,15 +92,16 @@ def _response_diagnostic_fields(response, *, has_visible_text: bool | None = Non
         has_visible_text = bool(_visible_text(response).strip())
     from .pdf_transport import transport_coverage
 
-    observations = getattr(response, "_hina_reference_transport", ()) or ()
+    reference_transport = getattr(response, "_hina_reference_transport", None)
+    observations = reference_transport or ()
     return {
         **({"pdf_coverage": transport_coverage(observations)} if observations else {}),
         **({"provider_modality_tokens": response._hina_modality_tokens}
            if getattr(response, "_hina_modality_tokens", None) else {}),
-        **({"gemini_api": response._hina_gemini_api,
-            "context_transport": "pdf" if any(
-                item["transport"] == "pdf" for item in getattr(response, "_hina_reference_transport", ())
-            ) else "text"} if getattr(response, "_hina_gemini_api", None) else {}),
+        **({"gemini_api": response._hina_gemini_api}
+           if getattr(response, "_hina_gemini_api", None) else {}),
+        **({"context_transport": "pdf" if any(item["transport"] == "pdf" for item in observations)
+            else "text"} if reference_transport is not None or getattr(response, "_hina_gemini_api", None) else {}),
         **({"reference_transport": response._hina_reference_transport}
            if getattr(response, "_hina_reference_transport", None) else {}),
         "response_has_visible_text": bool(has_visible_text),
@@ -118,7 +119,9 @@ def _provider_error_fields(exc: BaseException) -> dict:
     fields = {}
     if getattr(exc, "gemini_api", None) in {"generate_content", "interactions"}:
         fields["gemini_api"] = exc.gemini_api
-        observations = getattr(exc, "reference_transport", ())
+    reference_transport = getattr(exc, "reference_transport", None)
+    observations = reference_transport or ()
+    if reference_transport is not None or "gemini_api" in fields:
         fields["context_transport"] = "pdf" if any(o["transport"] == "pdf" for o in observations) else "text"
         if observations:
             from .pdf_transport import transport_coverage
@@ -422,7 +425,7 @@ class UsageLogger:
                 "semantic_web_need", "semantic_web_codes", "semantic_web_uncertain",
             }
             row.update({key: value for key, value in route_metadata.items() if key in allowed})
-        if provider == "gemini" and operation in {
+        if provider in {"gemini", "openrouter"} and operation in {
             "extract_memory_items_shadow", "summarize_shared", "knowledge_ingest",
         }:
             kwargs["_hina_operation_reference"] = "knowledge" if operation == "knowledge_ingest" else "memory"

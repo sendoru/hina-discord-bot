@@ -1,12 +1,12 @@
 import base64
 
-from hina_bot.ai.providers import GeminiInlinePDF, _gemini_generate_content_contents, _gemini_input
+from hina_bot.ai.providers import InlinePDF, _gemini_generate_content_contents, _gemini_input
 
 
 def test_document_stays_between_reference_and_current_turn():
     pdf = b"%PDF-1.4 synthetic adapter fixture"
     messages = [{"role": "assistant", "content": "previous"},
-                {"role": "user", "content": ["before", GeminiInlinePDF(pdf), "after"]}]
+                {"role": "user", "content": ["before", InlinePDF(pdf), "after"]}]
     steps = _gemini_input(messages)
     assert [step["type"] for step in steps] == ["model_output", "user_input"]
     before, document, after = steps[1]["content"]

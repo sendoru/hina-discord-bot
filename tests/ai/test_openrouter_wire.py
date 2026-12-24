@@ -1,3 +1,4 @@
+import base64
 import json
 from dataclasses import replace
 from types import SimpleNamespace as NS
@@ -6,7 +7,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from hina_bot.ai import local_web_tools
+from hina_bot.ai import local_web_tools, pdf_transport, providers
 from hina_bot.ai.audio import CURRENT_AUDIO_INPUTS, AudioInput
 from hina_bot.ai.local_tools import (
     CURRENT_LOCAL_TOOLS,
@@ -23,8 +24,10 @@ from hina_bot.ai.openrouter_capabilities import (
     parameter_support,
 )
 from hina_bot.ai.output_repair import OutputRepair
+from hina_bot.ai.pdf_transport import InlinePDF, InstructionReferenceText, prepare_answer_references
 from hina_bot.ai.provider_contract import operation_options
 from hina_bot.ai.providers import OpenRouterClient, ProviderAPIError
+from hina_bot.ai.reference_context_blocks import PDFReferenceText
 from hina_bot.ai.request_assembly import LOCAL_WEB_SEARCH_REQUIRED_POLICY, URL_CONTEXT_POLICY
 from hina_bot.ai.runtime_llm import LLM
 from hina_bot.ai.semantic_model_routing import SemanticModelRouter
@@ -45,7 +48,8 @@ GLM_TOOL_TEXT = (
 
 
 @pytest.fixture
-def wire(monkeypatch):
+def wire(monkeypatch, request):
+    model, modalities = getattr(request, "param", (MODEL, ["text", "image", "audio"]))
     posts, gets, outputs = [], [], []
 
     async def transport(self, req):
@@ -55,15 +59,15 @@ def wire(monkeypatch):
                 assert "authorization" not in req.headers
                 return httpx.Response(200, json={"data": [{"name": "Wafer", "slug": "wafer"}]})
             if req.url.path == "/api/v1/models":
-                assert req.url.params["q"] == MODEL and "authorization" not in req.headers
-                return httpx.Response(200, json={"data": [{"id": MODEL, "reasoning": {
+                assert req.url.params["q"] == model and "authorization" not in req.headers
+                return httpx.Response(200, json={"data": [{"id": model, "reasoning": {
                     "mandatory": False, "supported_efforts": ["low", "high"],
                 }}]})
-            assert req.url.path == "/api/v1/models/fixture/model/endpoints"
+            assert req.url.path == f"/api/v1/models/{model}/endpoints"
             assert "Authorization" not in req.headers
             gets.append(req.url)
             return httpx.Response(200, json={"data": {
-                "id": MODEL, "architecture": {"input_modalities": ["text", "image", "audio"]},
+                "id": model, "architecture": {"input_modalities": modalities},
                 "endpoints": [{"tag": "fixture", "provider_name": "Fixture", "supported_parameters": [
                     "reasoning", "structured_outputs", "tools",
                 ]}],
@@ -598,3 +602,217 @@ async def test_continuation_cross_provider_name_collision_stops():
 
     with pytest.raises(ValueError, match="unknown or ambiguous"):
         await continuation_preferences(Catalog(), MODEL, {}, "Wafer")
+
+
+PDF_MODEL = "google/gemini-fixture"
+NATIVE_PDF_PLUGIN = [{"id": "file-parser", "pdf": {"engine": "native"}}]
+
+
+def pdf_wire_parts(body):
+    return [
+        part for item in body["input"] if isinstance(item, dict)
+        for part in item.get("content", []) if isinstance(part, dict)
+        and part.get("type") == "input_file"
+    ]
+
+
+def fixture_pdf_encoder(source):
+    doc = InlinePDF(source.encode(), 1)
+    obs = pdf_transport.text_reference_observation(source, "")
+    obs.update(transport="pdf", pages=1, pdf_bytes=len(doc.pdf))
+    return doc, obs
+
+
+@pytest.mark.parametrize("wire", [(PDF_MODEL, ["text", "file", "image", "audio"])], indirect=True)
+async def test_native_pdf_answer_and_stateless_tool_continuation(wire, monkeypatch, tmp_path):
+    posts, gets, outputs = wire
+    encoder = AsyncMock(side_effect=fixture_pdf_encoder)
+    monkeypatch.setattr(pdf_transport, "encode_reference", encoder)
+    monkeypatch.setattr(providers, "encode_reference", encoder)
+    registry = LocalToolRegistry()
+    registry.register(LocalToolSpec("echo", "Echo", {"type": "object", "properties": {}}), lambda _: {})
+    outputs.append([
+        {"type": "reasoning", "id": "rs", "encrypted_content": "opaque", "summary": []},
+        {"type": "function_call", "id": "fc", "call_id": "call", "name": "echo", "arguments": "{}"},
+    ])
+    settings = Settings(discord_token="fixture", provider="openrouter", model=PDF_MODEL,
+                        gemini_pdf_transport="pdf", code_execution_backend="native",
+                        chat_web_search=False, usage_log_path=str(tmp_path / "usage.jsonl"))
+    client = OpenRouterClient("fixture", settings=settings)
+    store = Store.create(":memory:")
+    bot = LLM(settings, client=client)
+    token = CURRENT_LOCAL_TOOLS.set(registry)
+    try:
+        await bot.answer(store, Scope(None, 123456, 456789), "fixture", "current-fixture-utterance")
+    finally:
+        CURRENT_LOCAL_TOOLS.reset(token)
+        await bot.close()
+        store.close()
+
+    assert len(posts) == 2 and len(gets) == 1
+    assert encoder.await_count == 1, "stateless replay must reuse the prepared PDF"
+    for body in posts:
+        assert body["plugins"] == NATIVE_PDF_PLUGIN
+        files = pdf_wire_parts(body)
+        assert len(files) == 1 and files[0]["filename"] == "context.pdf"
+        assert files[0]["file_data"].startswith("data:application/pdf;base64,")
+        source = base64.b64decode(files[0]["file_data"].split(",", 1)[1]).decode()
+        assert '"app_guidance":{"character":' in source
+        assert "current-fixture-utterance" not in source
+        assert "current-fixture-utterance" in json.dumps(body)
+        assert bot.character not in body["instructions"]
+        assert "app_guidance" in body["instructions"]
+        assert not any(key.startswith("_hina_") for key in body)
+    assert pdf_wire_parts(posts[0]) == pdf_wire_parts(posts[1])
+    assert posts[1]["provider"]["only"] == ["fixture"]
+    assert any(item.get("type") == "function_call_output" and item["call_id"] == "call"
+               for item in posts[1]["input"])
+    rows = [json.loads(line) for line in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    rows = [row for row in rows if row.get("operation") == "answer" and "generation_id" in row]
+    assert len(rows) == 2 and all(row["context_transport"] == "pdf"
+                                  and row["pdf_coverage"]["documents"] == 1 for row in rows)
+    assert all("file_data" not in json.dumps(row) and "current-fixture-utterance" not in json.dumps(row)
+               for row in rows)
+
+
+@pytest.mark.parametrize(("wire", "mode", "expected"), [
+    ((PDF_MODEL, ["text", "file"]), "boundary", "instruction_boundary"),
+    ((PDF_MODEL, ["text", "file"]), "size", "request_size_limit"),
+    ((PDF_MODEL, ["text", "file"]), "disabled", None),
+    ((PDF_MODEL, ["text", "file"]), "scope", None),
+    ((PDF_MODEL, ["text"]), "normal", "native_pdf_unsupported"),
+    ((PDF_MODEL, None), "normal", "native_pdf_unknown"),
+    ], indirect=["wire"])
+async def test_openrouter_native_pdf_restores_original_text(wire, mode, expected, monkeypatch):
+    posts, _, _ = wire
+    model = PDF_MODEL
+    original = [{"role": "user", "content": [
+        PDFReferenceText(type="input_text", text="reference-fixture"),
+        {"type": "input_text", "text": "current-fixture"},
+    ]}]
+    persona = "private persona fixture"
+    encoder = AsyncMock(side_effect=fixture_pdf_encoder)
+    messages, _ = await prepare_answer_references(
+        original, encoder=encoder, instruction_parts=[InstructionReferenceText("character", persona)],
+    )
+    monkeypatch.setattr(providers, "encode_reference", AsyncMock(side_effect=AssertionError("re-encoded")))
+    if mode == "size":
+        monkeypatch.setattr(pdf_transport, "MAX_REFERENCE_WIRE_BYTES", 100)
+    settings = Settings(discord_token="fixture", gemini_pdf_transport="text" if mode == "disabled" else "pdf",
+                        gemini_pdf_scope="memory" if mode == "scope" else "all")
+    client = OpenRouterClient("fixture", settings=settings)
+    instructions = "native policy\n" + (persona if mode != "boundary" else "different")
+    try:
+        response = await client.responses.create(model=model, input=messages, instructions=instructions)
+    finally:
+        await client.close()
+    assert len(posts) == 1
+    assert "plugins" not in posts[0] and posts[0]["input"] == original
+    assert posts[0]["instructions"] == instructions
+    if expected:
+        assert expected in {obs["fallback"] for obs in response._hina_reference_transport}
+        assert pdf_transport.transport_coverage(response._hina_reference_transport)["documents"] == 0
+
+
+@pytest.mark.parametrize("wire", [(PDF_MODEL, ["text", "file"])], indirect=True)
+async def test_openrouter_pdf_operation_scope_and_unmarked_input(wire, monkeypatch, tmp_path):
+    posts, _, _ = wire
+    settings = Settings(discord_token="fixture", gemini_pdf_transport="pdf", gemini_pdf_scope="memory,knowledge")
+    client = OpenRouterClient("fixture", settings=settings)
+    usage = UsageLogger(str(tmp_path / "usage.jsonl"))
+    encoder = AsyncMock(side_effect=fixture_pdf_encoder)
+    monkeypatch.setattr(providers, "encode_reference", encoder)
+    try:
+        for op in ("summarize_shared", "extract_memory_items_shadow", "knowledge_ingest", "answer", "extract_server_memory"):
+            await usage.request(client, op, model=PDF_MODEL, input="operation-fixture", instructions="native")
+        with pytest.raises(ValueError, match="file transport"):
+            await client.responses.create(model=PDF_MODEL, input=[{"role": "user", "content": [
+                {"type": "input_file", "filename": "arbitrary.pdf", "file_data": "data:application/pdf;base64,AA=="},
+            ]}])
+    finally:
+        await client.close()
+        usage.close()
+    assert len(posts) == 5 and encoder.await_count == 3
+    assert [bool(p.get("plugins")) for p in posts] == [True, True, True, False, False]
+    assert all(p["instructions"] == "native" for p in posts)
+    assert all(p["input"] == "operation-fixture" for p in posts[3:])
+    rows = [json.loads(line) for line in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    assert [row["context_transport"] for row in rows] == ["pdf", "pdf", "pdf", "text", "text"]
+
+
+@pytest.mark.parametrize("wire", [(PDF_MODEL, ["text", "file"])], indirect=True)
+async def test_openrouter_pdf_rejection_is_not_replayed_as_text(wire, monkeypatch, tmp_path):
+    posts, _, outputs = wire
+    outputs.append(400)
+    monkeypatch.setattr(providers, "encode_reference", AsyncMock(side_effect=fixture_pdf_encoder))
+    settings = Settings(discord_token="fixture", gemini_pdf_transport="pdf")
+    client = OpenRouterClient("fixture", settings=settings)
+    usage = UsageLogger(str(tmp_path / "usage.jsonl"))
+    try:
+        with pytest.raises(ProviderAPIError) as error:
+            await usage.request(client, "answer", model=PDF_MODEL, input=[{"role": "user", "content": [
+                PDFReferenceText(type="input_text", text="private-reference"),
+            ]}])
+        assert error.value.status_code == 400
+        assert error.value.reference_transport[0]["transport"] == "pdf"
+    finally:
+        await client.close()
+        usage.close()
+    assert len(posts) == 1 and posts[0]["plugins"] == NATIVE_PDF_PLUGIN
+    log = (tmp_path / "usage.jsonl").read_text()
+    assert all(secret not in log for secret in ("private-reference", "file_data", "private fixture text"))
+    assert json.loads(log.splitlines()[-1])["context_transport"] == "pdf"
+
+
+@pytest.mark.parametrize("wire", [(MODEL, ["text", "file"])], indirect=True)
+async def test_non_gemini_file_capability_does_not_enable_pdf(wire, monkeypatch):
+    posts, gets, _ = wire
+    encoder = AsyncMock(side_effect=AssertionError("unsupported model must not encode"))
+    monkeypatch.setattr(providers, "encode_reference", encoder)
+    settings = Settings(discord_token="fixture", gemini_pdf_transport="pdf")
+    client = OpenRouterClient("fixture", settings=settings)
+    messages = [{"role": "user", "content": [PDFReferenceText(type="input_text", text="old")]}]
+    try:
+        response = await client.responses.create(model=MODEL, input=messages)
+    finally:
+        await client.close()
+    assert not gets and not encoder.await_count
+    assert posts[0]["input"] == messages and "plugins" not in posts[0]
+    assert response._hina_reference_transport[0]["fallback"] == "native_pdf_unsupported"
+
+
+@pytest.mark.parametrize("wire", [(PDF_MODEL, ["text", "file", "image"])], indirect=True)
+async def test_real_pdf_bytes_keep_native_media_and_current_text(wire):
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
+    posts, _, _ = wire
+    settings = Settings(discord_token="fixture", gemini_pdf_transport="pdf")
+    client = OpenRouterClient("fixture", settings=settings)
+    native = [
+        {"type": "input_text", "text": "current text"},
+        {"type": "input_image", "image_url": "data:image/png;base64,AA==", "detail": "auto"},
+    ]
+    try:
+        response = await client.responses.create(model=PDF_MODEL, input=[{"role": "user", "content": [
+            PDFReferenceText(type="input_text", text="previous reference"), *native,
+        ]}])
+        # Plain user content is not eligible even if PDF mode is enabled.
+        await client.responses.create(model=PDF_MODEL, input=[{"role": "user", "content": native}])
+        # An unsupported glyph preserves the exact original.
+        failed = [{"role": "user", "content": [
+            PDFReferenceText(type="input_text", text="unsupported\x00glyph"), *native,
+        ]}]
+        result = await client.responses.create(model=PDF_MODEL, input=failed)
+    finally:
+        await client.close()
+    assert len(posts) == 3
+    file = pdf_wire_parts(posts[0])[0]
+    pdf = PdfReader(BytesIO(base64.b64decode(file["file_data"].split(",", 1)[1])))
+    assert "previous reference" in "".join(page.extract_text() for page in pdf.pages)
+    assert posts[0]["input"][0]["content"][1:] == native
+    assert response._hina_reference_transport[0]["transport"] == "pdf"
+    assert "plugins" not in posts[1] and posts[1]["input"][0]["content"] == native
+    assert "plugins" not in posts[2] and posts[2]["input"] == failed
+    assert result._hina_reference_transport[0]["fallback"] == "unsupported_glyph"

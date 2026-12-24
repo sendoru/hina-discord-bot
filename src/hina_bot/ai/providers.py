@@ -22,24 +22,22 @@ from .openrouter_capabilities import (
     bounded_model,
     continuation_preferences,
     modality_support,
+    native_pdf_support,
     reject_model_router,
     request_requirements,
     validate_request,
 )
 from .openrouter_request import record_openrouter_options
 from .pdf_transport import (
-    GeminiInlinePDF,
+    InlinePDF,
     PreparedPDFReference,
     encode_reference,
+    has_reference_parts,
     instruction_original,
-    native_reference_observation,
-    original_observation,
+    original_reference_messages,
     pdf_enabled,
-    prepare_answer_references,
-    strip_document_instructions,
-    text_reference_observation,
+    project_reference_transport,
 )
-from .reference_context_blocks import PDFReferenceText
 
 GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 GEMINI_GENERATE_CONTENT_URL = (
@@ -161,7 +159,7 @@ def _gemini_content(value):
             if item:
                 blocks.append({"type": "text", "text": item})
             continue
-        if isinstance(item, GeminiInlinePDF):
+        if isinstance(item, InlinePDF):
             blocks.append({"type": "document", "mime_type": "application/pdf", "data": item.data})
             continue
         if not isinstance(item, dict):
@@ -868,96 +866,29 @@ class _GeminiResponses:
         domain = kwargs.get("_hina_operation_reference", "answer")
         if not pdf_enabled(self.settings, domain):
             return []
-        messages = kwargs.get("input")
-        if kwargs.get("_hina_operation_reference") and isinstance(messages, str):
-            messages = [{"role": "user", "content": [PDFReferenceText(type="input_text", text=messages)]}]
-        elif kwargs.get("_hina_operation_reference") and isinstance(messages, list) and len(messages) == 1:
-            content = messages[0].get("content")
-            if isinstance(content, list) and content and content[0].get("type") == "input_text":
-                messages = [{**messages[0], "content": [PDFReferenceText(content[0]), *content[1:]]}]
-        if not isinstance(messages, list):
-            return []
         code_execution = any(
             tool.get("type") == "code_execution" or "code_execution" in tool
             for tool in payload.get("tools", ())
         )
-        messages, _ = await prepare_answer_references(
-            messages, native_only=code_execution, encoder=encode_reference,
-        )
-        projected = []
-        metrics = []
-        sources = []
-        instruction_chars = 0
-        for message in messages:
-            if not isinstance(message, dict):
-                projected.append(message)
-                continue
-            content = message.get("content")
-            if message.get("role") != "user" or not isinstance(content, list):
-                if isinstance(content, str):
-                    obs = text_reference_observation(content, "native_role_text")
-                    metrics.append({**obs, "section": "native_role_text", "eligible": False})
-                projected.append(message)
-                continue
-            parts = []
-            for part in content:
-                if isinstance(part, PreparedPDFReference):
-                    instruction = instruction_original(part)
-                    if instruction is not None:
-                        instruction_chars += len(instruction.source)
-                    if code_execution and part.document is not None:
-                        obs = original_observation(part, "code_execution_incompatible")
-                        metrics.append(obs)
-                        parts.append(part.original)
-                        continue
-                    if instruction is not None and part.document is not None:
-                        sources.append(instruction.source)
-                    for source_part, document, observation in part.segments:
-                        metrics.append(dict(observation))
-                        if document is not None:
-                            parts.append(document)
-                        elif source_part is not None:
-                            parts.append(source_part)
-                else:
-                    observation = native_reference_observation(part)
-                    if observation:
-                        metrics.append(observation)
-                    parts.append(part)
-            projected.append({**message, "content": parts})
         instructions = payload.get("system_instruction", "")
         if isinstance(instructions, dict):
             instructions = instructions["parts"][0]["text"]
-        if not isinstance(instructions, str):
-            instructions = ""
-        native_chars = max(0, len(instructions) - instruction_chars)
-        if instructions:
-            obs = text_reference_observation(instructions, "trusted_instruction")
-            obs.update(section="system_instruction", eligible=False, source_chars=native_chars)
-            metrics.append(obs)
-        if any(item["transport"] == "pdf" for item in metrics):
-            candidate = {**payload, field: convert(projected)}
-            reduced = strip_document_instructions(instructions, sources)
-            if reduced is not None and sources:
+        projection = await project_reference_transport(
+            kwargs.get("input"), instructions if isinstance(instructions, str) else "",
+            operation_reference=kwargs.get("_hina_operation_reference"),
+            native_reason="code_execution_incompatible" if code_execution else "",
+            encoder=encode_reference,
+        )
+        if projection.has_pdf:
+            candidate = {**payload, field: convert(projection.messages)}
+            if projection.instructions is not None and projection.instructions != instructions:
                 candidate["system_instruction"] = (
-                    {"parts": [{"text": reduced}]} if field == "contents" else reduced
+                    {"parts": [{"text": projection.instructions}]} if field == "contents"
+                    else projection.instructions
                 )
-            # Use the actual HTTP JSON body (including media, schemas and Base64).
-            reason = "instruction_boundary" if reduced is None else ""
-            if not reason:
-                body_bytes = len(httpx.Request("POST", GEMINI_INTERACTIONS_URL, json=candidate).content)
-                if body_bytes > 8_000_000:
-                    reason = "request_size_limit"
-            if not reason:
+            if projection.accept_wire(candidate):
                 payload.update(candidate)
-            else:
-                for item in metrics:
-                    if item["transport"] == "pdf":
-                        item.update(
-                            transport="text", fallback=reason, documents=0,
-                            attempted_pages=item["pages"], attempted_pdf_bytes=item["pdf_bytes"],
-                            pages=0, pdf_bytes=0,
-                        )
-        return metrics
+        return projection.observations
 
     async def _generate_content(
         self,
@@ -1279,6 +1210,24 @@ class GeminiClient:
         await self._http.aclose()
 
 
+def _openrouter_pdf_input(messages):
+    """Serialize only the locally generated document, preserving the replay envelope."""
+    result = []
+    for message in messages:
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            result.append(message)
+            continue
+        parts = [
+            {"type": "input_file", "filename": "context.pdf",
+             "file_data": "data:application/pdf;base64," + part.data}
+            if isinstance(part, InlinePDF) else part
+            for part in content
+        ]
+        result.append({**message, "content": parts})
+    return result
+
+
 class _OpenRouterResponses:
     def __init__(self, responses, settings=None, catalog=None):
         self._catalog = catalog
@@ -1290,6 +1239,9 @@ class _OpenRouterResponses:
         data = await bounded_model(self._catalog, model)
         return {kind: modality_support(data, kind) for kind in ("image", "audio")}
 
+    async def native_pdf_support(self, model):
+        return await native_pdf_support(self._catalog, model)
+
     async def create(self, **kwargs):
         request = dict(kwargs)
         reject_model_router(request.get("model"))
@@ -1297,6 +1249,8 @@ class _OpenRouterResponses:
         validate_openrouter_request_options(options)
         selected = request.pop("_hina_openrouter_selected_provider", None)
         preserve_output = request.pop("_hina_openrouter_preserve_output", False)
+        operation_reference = request.pop("_hina_operation_reference", None)
+        request.pop("_hina_vision_policy_prepared", None)
         if preserve_output or request.get("tools") or "structured_outputs" in request_requirements(request):
             # Global stop strings can truncate tool calls and required output.
             options.pop("stop", None)
@@ -1344,15 +1298,49 @@ class _OpenRouterResponses:
                     "type": "allowed_tools", "mode": "required",
                     "tools": [{"type": "openrouter:web_search"}],
                 }
+        messages = request.get("input")
+        marked_references = has_reference_parts(messages)
+        metrics = []
+        if (pdf_enabled(self._settings, operation_reference or "answer")
+                and (operation_reference or marked_references)):
+            support = await self.native_pdf_support(request.get("model"))
+            reason = "" if support is True else (
+                "native_pdf_unsupported" if support is False else "native_pdf_unknown"
+            )
+            projection = await project_reference_transport(
+                messages, request.get("instructions") or "",
+                operation_reference=operation_reference, native_reason=reason,
+                encoder=encode_reference,
+            )
+            metrics = projection.observations
+            if projection.has_pdf:
+                candidate = {**request, "input": _openrouter_pdf_input(projection.messages)}
+                if projection.instructions is not None and projection.instructions != (request.get("instructions") or ""):
+                    candidate["instructions"] = projection.instructions
+                native_extra = {**extra_body, "plugins": [
+                    {"id": "file-parser", "pdf": {"engine": "native"}},
+                ]}
+                # Check the merged wire body, not the SDK's extra_body wrapper.
+                wire = {key: value for key, value in candidate.items() if key != "extra_body"}
+                if projection.accept_wire({**wire, **native_extra}):
+                    extra_body = native_extra
+                    request = {**candidate, "extra_body": extra_body}
+        if not any(item["transport"] == "pdf" for item in metrics) and marked_references:
+            request["input"] = original_reference_messages(messages)
         record_openrouter_options({**request, **extra_body}, options.keys())
         try:
-            return await self._responses.create(**request)
-        except APITimeoutError:
-            raise ProviderAPIError("openrouter", 408, code="timeout") from None
-        except APIConnectionError:
-            raise ProviderAPIError("openrouter", 502, code="connection_error") from None
-        except APIStatusError as exc:
-            raise ProviderAPIError("openrouter", exc.status_code, code="upstream_error") from None
+            response = await self._responses.create(**request)
+        except (APITimeoutError, APIConnectionError, APIStatusError) as exc:
+            if isinstance(exc, APITimeoutError):
+                error = ProviderAPIError("openrouter", 408, code="timeout")
+            elif isinstance(exc, APIConnectionError):
+                error = ProviderAPIError("openrouter", 502, code="connection_error")
+            else:
+                error = ProviderAPIError("openrouter", exc.status_code, code="upstream_error")
+            error.reference_transport = metrics
+            raise error from None
+        response._hina_reference_transport = metrics
+        return response
 
 
 class OpenAIClient(AsyncOpenAI):
@@ -1376,6 +1364,9 @@ class OpenRouterClient:
         self.responses = _OpenRouterResponses(
             self._client.responses, settings, EndpointCatalog(self._metadata_http),
         )
+
+    async def native_pdf_support(self, model):
+        return await self.responses.native_pdf_support(model)
 
     async def close(self):
         await self._metadata_http.aclose()
