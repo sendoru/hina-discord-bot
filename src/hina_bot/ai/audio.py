@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 
 from .prompts import load_prompt
+from .reference_context_blocks import is_web_media_reference
 
 OPENROUTER_AUDIO_FORMATS = {"audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/wav": "wav", "audio/x-wav": "wav"}
 
@@ -81,6 +82,7 @@ def augment_audio_input(value, inputs: tuple[AudioInput, ...], *, provider="gemi
     target = next((
         i for i in range(len(messages) - 1, -1, -1)
         if isinstance(messages[i], dict) and messages[i].get("role") == "user"
+        and not is_web_media_reference(messages[i])
     ), None)
     if target is None:
         return value

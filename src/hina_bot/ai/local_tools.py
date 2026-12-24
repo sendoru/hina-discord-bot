@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 from collections.abc import Awaitable, Callable
@@ -13,13 +14,14 @@ from openai.types.responses import Response
 
 from hina_bot.core.config import DEFAULT_LOCAL_TOOL_MAX_ROUNDS, LOCAL_TOOL_ROUND_LIMIT
 
+from .openai_capabilities import supports_reference_image
 from .openrouter_capabilities import selected_provider
 from .prompts import load_prompt
 from .provider_contract import stored_interaction_id
-from .reference_context_blocks import REFERENCE_PREFIX
+from .reference_context_blocks import REFERENCE_PREFIX, WEB_MEDIA_REFERENCE_PREFIX
 
 JsonObject = dict[str, Any]
-ToolHandler = Callable[[JsonObject], Any | Awaitable[Any]]
+ToolHandler = Callable[..., Any | Awaitable[Any]]
 HISTORY_MEDIA_TOOL_NAME = "get_message_media"
 
 
@@ -28,6 +30,14 @@ def supports_history_media(provider: str, model: str) -> bool:
     return provider == "gemini" and str(model).removeprefix("models/").startswith(
         ("gemini-3", "gemini-4")
     )
+
+
+@dataclass(frozen=True)
+class ToolMediaSupport:
+    """Actual continuation's supported public-web media, not a global setting."""
+
+    images: bool = False
+    video: bool = False
 
 
 class LocalToolError(RuntimeError):
@@ -80,7 +90,7 @@ class LocalToolResult:
     is_error: bool = False
     media: tuple[dict, ...] = field(default=(), repr=False)
 
-    def provider_input(self, *, include_name: bool = False) -> dict:
+    def provider_input(self, *, include_name: bool = False, native_media: bool = True) -> dict:
         payload = {"ok": not self.is_error, "result": self.output}
         item = {
             "type": "function_call_output",
@@ -89,7 +99,7 @@ class LocalToolResult:
         }
         if include_name:
             item["name"] = self.name
-        if self.media:
+        if self.media and native_media:
             item["_hina_media"] = list(self.media)
         return item
 
@@ -117,6 +127,7 @@ class _RegisteredTool:
     spec: LocalToolSpec
     handler: ToolHandler
     unavailable_error: Callable[[], str | None] | None
+    media_aware: bool = False
 
 
 class LocalToolRegistry:
@@ -128,10 +139,11 @@ class LocalToolRegistry:
     def register(
         self, spec: LocalToolSpec, handler: ToolHandler, *,
         unavailable_error: Callable[[], str | None] | None = None,
+        media_aware: bool = False,
     ) -> None:
         if spec.name in self._tools:
             raise ValueError(f"Duplicate local tool: {spec.name}")
-        self._tools[spec.name] = _RegisteredTool(spec, handler, unavailable_error)
+        self._tools[spec.name] = _RegisteredTool(spec, handler, unavailable_error, media_aware)
 
     def copy(self) -> LocalToolRegistry:
         """Request-local registry copy: never mutate shared Discord tool handlers."""
@@ -156,7 +168,9 @@ class LocalToolRegistry:
     def __bool__(self) -> bool:
         return bool(self._tools)
 
-    async def execute(self, call: LocalToolCall, *, allow_media: bool = False) -> LocalToolResult:
+    async def execute(self, call: LocalToolCall, *, allow_media: bool = False,
+                      web_media: ToolMediaSupport | None = None) -> LocalToolResult:
+        web_media = web_media or ToolMediaSupport()
         registered = self._tools.get(call.name)
         if registered is None:
             return LocalToolResult(call.call_id, call.name, {"error": "unknown_tool"}, True)
@@ -173,11 +187,20 @@ class LocalToolRegistry:
                 True,
             )
         try:
-            output = registered.handler(dict(call.arguments))
+            output = (registered.handler(dict(call.arguments), web_media)
+                      if registered.media_aware else registered.handler(dict(call.arguments)))
             if inspect.isawaitable(output):
                 output = await output
             if isinstance(output, LocalMediaOutput):
-                if not allow_media or call.name != HISTORY_MEDIA_TOOL_NAME:
+                if call.name == HISTORY_MEDIA_TOOL_NAME:
+                    if not allow_media:
+                        raise LocalToolError("unsupported_provider")
+                elif not registered.media_aware or not all(
+                    part.get("type") == "input_text"
+                    or part.get("type") == "input_image" and web_media.images
+                    or part.get("type") == "input_video" and web_media.video
+                    for part in output.media
+                ):
                     raise LocalToolError("unsupported_provider")
                 json.dumps(output.output, ensure_ascii=False)
                 return LocalToolResult(call.call_id, call.name, output.output, media=output.media)
@@ -279,7 +302,8 @@ def continuation_request(
         next_input = [{"role": "user", "content": str(previous_input)}]
     interaction_id = stored_interaction_id(response)
     followup = dict(request)
-    if any(result.media for result in results):
+    native_media = (provider == "gemini" and getattr(response, "_hina_gemini_api", "") == "interactions")
+    if native_media and any(result.media for result in results):
         followup["_hina_history_media"] = True
     if provider == "openrouter":
         selected = selected_provider(response)
@@ -294,7 +318,7 @@ def continuation_request(
         followup["_hina_gemini_api"] = gemini_api
     if interaction_id:
         followup["input"] = [
-            result.provider_input(include_name=True)
+            result.provider_input(include_name=True, native_media=native_media)
             for result in results
         ]
         followup["previous_interaction_id"] = interaction_id
@@ -316,20 +340,35 @@ def continuation_request(
                 if isinstance(step, dict)
             )
             next_input.extend(
-                result.provider_input(include_name=True)
+                result.provider_input(include_name=True, native_media=native_media)
                 for result in results
             )
         elif provider in {"openai", "openrouter"} and isinstance(response, Response):
             # Replay the original interleaving, encrypted reasoning, and hosted tool outputs.
             next_input.extend(dict(item) if isinstance(item, dict) else item.model_dump(exclude_none=True)
                               for item in response.output)
-            next_input.extend(result.provider_input() for result in results)
+            next_input.extend(result.provider_input(native_media=native_media) for result in results)
         else:
             next_input.extend(_reasoning_replay_items(response))
             next_input.extend(_normalized_function_call(call) for call in calls)
-            next_input.extend(result.provider_input() for result in results)
+            next_input.extend(result.provider_input(native_media=native_media) for result in results)
         followup["input"] = next_input
         followup.pop("previous_interaction_id", None)
+    if not native_media:
+        # OpenAI-compatible and generateContent continuations accept regular
+        # image input. Keep every function output first (including parallel
+        # calls), then associate the validated image blocks with their result.
+        for result in results:
+            if result.media:
+                followup["input"].append({
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": WEB_MEDIA_REFERENCE_PREFIX
+                         + json.dumps({"tool": result.name, "call_id": result.call_id},
+                                      ensure_ascii=False)},
+                        *result.media,
+                    ],
+                })
     followup["tool_choice"] = "auto"
     return followup
 
@@ -410,7 +449,9 @@ def fresh_gemini_final_request(
         for item in evidence:
             if item.get("_hina_media"):
                 blocks.append({"type": "input_text", "text": json.dumps(
-                    {"historical_reference": item.get("result")}, ensure_ascii=False,
+                    {"historical_reference" if item.get("name") == HISTORY_MEDIA_TOOL_NAME
+                     else "tool_reference": item.get("result"), "tool": item.get("name")},
+                    ensure_ascii=False,
                 )})
                 blocks.extend(item["_hina_media"])
         messages.insert(target, {"role": "user", "content": blocks})
@@ -440,6 +481,7 @@ class LocalToolExecutor:
         tool_instructions: tuple[str, ...] = (),
         web_instructions: tuple[str, ...] = (),
         send_recovery=None,
+        media_support_lookup=None,
     ) -> ToolLoopResult:
         """Call send(request) until the model stops requesting local functions."""
 
@@ -495,7 +537,28 @@ class LocalToolExecutor:
                 supports_history_media(provider, current_request.get("model", ""))
                 and getattr(response, "_hina_gemini_api", "") == "interactions"
             )
-            results = tuple([await self.registry.execute(call, allow_media=allow_media) for call in calls])
+            web_media = ToolMediaSupport()
+            if any(call.name == "read_url" for call in calls):
+                model = current_request.get("model", "")
+                if provider == "gemini":
+                    web_media = ToolMediaSupport(
+                        images=supports_history_media(provider, model), video=allow_media,
+                    )
+                elif provider == "openai":
+                    web_media = ToolMediaSupport(images=supports_reference_image(model))
+                elif provider == "openrouter" and callable(media_support_lookup):
+                    try:
+                        async with asyncio.timeout(3.5):
+                            support = await media_support_lookup(model)
+                        web_media = ToolMediaSupport(
+                            images=isinstance(support, dict) and support.get("image") is True,
+                        )
+                    except (TimeoutError, OSError, ValueError):
+                        web_media = ToolMediaSupport()
+            results = tuple([
+                await self.registry.execute(call, allow_media=allow_media, web_media=web_media)
+                for call in calls
+            ])
             if provider == "gemini":
                 evidence.extend({
                     "name": call.name, "arguments": call.arguments,

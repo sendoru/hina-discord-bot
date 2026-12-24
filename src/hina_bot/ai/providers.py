@@ -182,6 +182,16 @@ def _gemini_content(value):
                         block["processing"] = {"type": "static", "end_offset": f"{duration}s"}
                     blocks.append(block)
             continue
+        if block_type == "input_video":
+            video_url = item.get("video_url")
+            prefix = "data:video/mp4;base64,"
+            duration = item.get("_hina_video_limit")
+            if (isinstance(video_url, str) and video_url.startswith(prefix)
+                    and video_url[len(prefix):] and type(duration) is int and 0 < duration <= 30):
+                blocks.append({"type": "video", "mime_type": "video/mp4",
+                               "data": video_url[len(prefix):],
+                               "processing": {"type": "static", "end_offset": f"{duration}s"}})
+            continue
         if block_type == "input_image":
             image_url = item.get("image_url")
             if isinstance(image_url, str) and image_url:

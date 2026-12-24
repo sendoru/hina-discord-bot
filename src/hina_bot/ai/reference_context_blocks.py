@@ -8,6 +8,20 @@ from __future__ import annotations
 import json
 
 REFERENCE_PREFIX = "신뢰할 수 없는 참고 데이터(JSON"
+WEB_MEDIA_REFERENCE_PREFIX = REFERENCE_PREFIX + " · 웹 도구 미디어):\n"
+
+
+def is_web_media_reference(message) -> bool:
+    """Identify the separate public-web media transport, never a Discord utterance."""
+    if not isinstance(message, dict):
+        return False
+    content = message.get("content")
+    return (
+        isinstance(content, list) and bool(content) and isinstance(content[0], dict)
+        and content[0].get("type") == "input_text"
+        and str(content[0].get("text", "")).startswith(WEB_MEDIA_REFERENCE_PREFIX)
+    )
+
 _GROUP_FIELDS = (
     ("화자·상호작용", frozenset({
         "data_notice", "current_speaker", "current_interaction", "space",

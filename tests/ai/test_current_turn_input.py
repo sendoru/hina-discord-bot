@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from hina_bot.ai import providers
+from hina_bot.ai.audio import AudioInput, augment_audio_input
 from hina_bot.ai.context_input import (
     EMPTY_CURRENT_TURN_POLICY,
     EMPTY_CURRENT_TURN_PREFIX,
@@ -17,7 +18,7 @@ from hina_bot.ai.pdf_transport import (
     prepare_answer_references,
     text_reference_observation,
 )
-from hina_bot.ai.reference_context_blocks import read_reference_context
+from hina_bot.ai.reference_context_blocks import WEB_MEDIA_REFERENCE_PREFIX, read_reference_context
 from hina_bot.ai.vision import VisualInput, _augment_input, _with_hina_visual_reference
 
 SCENARIOS = ["call", "reply_text", "reply_embed", "attachment", "reply_gif", "normal"]
@@ -178,3 +179,24 @@ async def test_responses_wire_preserves_textless_embed(provider):
         finally:
             await client.close()
     assert_turn(native_texts(bodies[0]["input"]), "reply_embed")
+
+
+def test_discord_media_stays_on_original_current_user_after_web_tool_image():
+    messages, visual = make_input("attachment")
+    web_reference = {
+        "role": "user", "content": [
+            {"type": "input_text", "text": WEB_MEDIA_REFERENCE_PREFIX + '{"call_id":"web"}'},
+            {"type": "input_image", "image_url": "data:image/png;base64,d2Vi"},
+        ],
+    }
+    messages.extend([
+        {"type": "function_call", "name": "read_url", "call_id": "web", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "web", "output": "{}"},
+        web_reference,
+    ])
+    audio = AudioInput(b"audio", "audio/wav", "attachment", "current_message", "current",
+                       "42", "100", "author", "", "", "sample.wav", 1)
+    with_media = augment_audio_input(_augment_input(messages, (visual,)), (audio,))
+    assert with_media[-1] == web_reference
+    assert any(part.get("image_url") == visual.input_url() for part in with_media[1]["content"])
+    assert any(part.get("type") == "input_audio" for part in with_media[1]["content"])
