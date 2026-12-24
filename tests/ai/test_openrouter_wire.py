@@ -2,7 +2,7 @@ import base64
 import json
 from dataclasses import replace
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import httpx
 import pytest
@@ -11,10 +11,12 @@ from hina_bot.ai import local_web_tools, pdf_transport, providers
 from hina_bot.ai.audio import CURRENT_AUDIO_INPUTS, AudioInput
 from hina_bot.ai.local_tools import (
     CURRENT_LOCAL_TOOLS,
+    LocalMediaOutput,
     LocalToolError,
     LocalToolExecutor,
     LocalToolRegistry,
     LocalToolSpec,
+    ToolMediaSupport,
     ToolRoundLimitError,
 )
 from hina_bot.ai.model_routing import fixed_model_plan
@@ -272,7 +274,8 @@ async def test_local_web_exhaustion_and_tool_free_regeneration(wire, monkeypatch
         await bot.close()
 
     search.assert_awaited_once_with("fixture", "fixture")
-    read.assert_awaited_once_with(url)
+    read.assert_awaited_once_with(url, scope="post",
+                                  media_support=ToolMediaSupport(images=True), media_budget=ANY)
     echo.assert_awaited_once_with({})
     assert len(posts) == 5
     for request in posts[:2]:
@@ -301,6 +304,43 @@ async def test_local_web_exhaustion_and_tool_free_regeneration(wire, monkeypatch
     assert results["same_batch"] == results["stale"] == {
         "ok": False, "result": {"error": "web_call_limit"},
     }
+
+
+async def test_read_url_image_on_openrouter_wire(wire, monkeypatch):
+    posts, _, outputs = wire
+    outputs.extend([[{
+        "type": "function_call", "id": "fc_read", "call_id": "read", "name": "read_url",
+        "arguments": json.dumps({"url": "https://x.com/example/status/42", "scope": "thread"}),
+    }], "fixture answer"])
+    read = AsyncMock(return_value=LocalMediaOutput(
+        {"text": "post", "untrusted": True},
+        ({"type": "input_image", "image_url": "data:image/png;base64,AAAA", "detail": "auto"},),
+    ))
+    monkeypatch.setattr(local_web_tools, "fetch_url", read)
+    settings = Settings(
+        discord_token="fixture", provider="openrouter", model=MODEL, usage_log_path="",
+        model_routing_mode="fixed", output_repair_mode="off", chat_web_search=False,
+        url_context_backend="local",
+    )
+    client = OpenRouterClient("fixture", settings=settings)
+    bot = LLM(settings, client=client, classifier_client=NS(close=AsyncMock()))
+    store = Store.create(":memory:")
+    try:
+        assert await bot.answer(store, Scope(None, 123, 456), "fixture", "이 글 읽어 줘",
+                                use_memory=False) == "fixture answer"
+    finally:
+        store.close()
+        await bot.close()
+    read.assert_awaited_once_with("https://x.com/example/status/42", scope="thread",
+                                  media_support=ToolMediaSupport(images=True), media_budget=ANY)
+    assert len(posts) == 2
+    wire_input = posts[-1]["input"]
+    output = next(item for item in wire_input if item.get("type") == "function_call_output")
+    assert "AAAA" not in output["output"] and "_hina_media" not in output
+    assert wire_input[-1]["content"][-1] == {
+        "type": "input_image", "image_url": "data:image/png;base64,AAAA", "detail": "auto",
+    }
+    assert posts[-1]["provider"]["only"]
 
 
 @pytest.mark.parametrize("quoted", [

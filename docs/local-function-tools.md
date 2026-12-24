@@ -12,6 +12,15 @@ Interactions continuations. The adapter sends typed image/audio blocks in
 historical reference input. No media data is placed in usage telemetry.
 See [historical attachments](chat-history-tool.md#p2-on-demand-historical-attachments).
 
+The media-aware `read_url` handler uses the same metadata/media separation, with
+its own public-web budgets and explicit media capability checks. Gemini 3+
+Interactions carries native image/video result blocks; image-capable stateless
+provider continuations carry the tool's JSON result first, then separately
+labeled untrusted image reference input. Unsupported models receive text and
+media metadata only. Discord attachments remain bound to their original user
+message, and the existing separately authorized history-media tool retains its
+Interactions-only policy. See [X/Twitter posts](runtime-web-search.md#xtwitter-posts).
+
 The runtime separates two kinds of model tools:
 
 - Provider-managed tools, such as web search. The provider executes these.

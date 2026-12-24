@@ -60,6 +60,7 @@ from .pdf_transport import InstructionReferenceText, pdf_enabled, prepare_answer
 from .prompts import load_prompt
 from .provider_contract import operation_options
 from .providers import ProviderAPIError
+from .reference_context_blocks import is_web_media_reference
 from .retrieval_decisions import select_with_decisions
 from .rp_output_policy import hide_web_citations, provenance_instruction
 from .runtime_context import build_runtime_context, runtime_instruction
@@ -1035,6 +1036,10 @@ class RequestAssembler(BaseLLM):
                 fallback_to_fast = (
                     self.settings.model_routing_mode == "adaptive"
                     and not current_request.get("_hina_history_media")
+                    and not any(
+                        is_web_media_reference(item)
+                        for item in current_request["input"]
+                    )
                     and current_request["model"] != self.settings.fast_model
                     and (self.settings.provider != "openai" or not any(
                         isinstance(item, dict) and item.get("type") == "function_call_output"
@@ -1091,6 +1096,7 @@ class RequestAssembler(BaseLLM):
                     tool_instructions=tool_instructions,
                     web_instructions=tuple(local_web_instructions),
                     send_recovery=lambda current: send_answer(current, regenerate=True),
+                    media_support_lookup=getattr(self.client.responses, "media_support", None),
                 )
                 response = tool_loop.response
             else:

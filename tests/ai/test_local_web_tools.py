@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from hina_bot.ai import local_web_tools as web
+from hina_bot.ai import web_fetch
 from hina_bot.ai.local_tools import LocalToolCall, LocalToolError, LocalToolRegistry
 
 
@@ -14,15 +15,15 @@ from hina_bot.ai.local_tools import LocalToolCall, LocalToolError, LocalToolRegi
 ])
 def test_reject_unsafe_url(value):
     with pytest.raises(LocalToolError):
-        web.public_url(value)
+        web_fetch.public_url(value)
 
 
 def test_public_url_and_text():
-    assert web.public_url("https://example.org/a?q=1#section") == "https://example.org/a?q=1"
+    assert web_fetch.public_url("https://example.org/a?q=1#section") == "https://example.org/a?q=1"
     assert web.page_text("<head>hidden</head><p>Hello</p><script>secret</script><p>World</p>", True) == "Hello World"
-    assert web._public_ipv4("8.8.8.8")
+    assert web_fetch._public_ipv4("8.8.8.8")
     for address in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "224.0.0.1", "100.64.0.1"):
-        assert not web._public_ipv4(address)
+        assert not web_fetch._public_ipv4(address)
 
 
 @pytest.mark.asyncio
@@ -35,7 +36,7 @@ async def test_resolver_rejects_mixed_public_private(monkeypatch):
 
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
     with pytest.raises(OSError, match="unsafe DNS"):
-        await web.PublicResolver().resolve("example.org", 443)
+        await web_fetch.PublicResolver().resolve("example.org", 443)
 
 
 @pytest.mark.parametrize("provider,search,url,expected", [
@@ -60,7 +61,7 @@ async def test_registry_is_request_local_and_bounded(monkeypatch, max_calls):
         return {"results": [{"title": query}], "untrusted": True}
 
     monkeypatch.setattr(web, "search_web", fake_search)
-    async def fake_fetch(url):
+    async def fake_fetch(url, **kwargs):
         return {"url": url, "text": "fixture", "untrusted": True}
 
     monkeypatch.setattr(web, "fetch_url", fake_fetch)

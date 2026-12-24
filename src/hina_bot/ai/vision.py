@@ -11,6 +11,7 @@ from .audio import AUDIO_INPUT_POLICY, CURRENT_AUDIO_INPUTS, augment_audio_input
 from .discord_emoji_input import normalize_custom_emoji_text
 from .openai_capabilities import supports_reference_image
 from .prompts import load_prompt
+from .reference_context_blocks import is_web_media_reference
 
 VISION_INPUT_POLICY = load_prompt("vision_input.md")
 log = logging.getLogger(__name__)
@@ -304,7 +305,8 @@ def _augment_input(
     target = None
     for index in range(len(items) - 1, -1, -1):
         item = items[index]
-        if isinstance(item, dict) and item.get("role") == "user":
+        if (isinstance(item, dict) and item.get("role") == "user"
+                and not is_web_media_reference(item)):
             target = index
             break
     if target is None:
@@ -362,6 +364,10 @@ class _VisionResponses:
         self._responses = responses
         self._provider_name = provider_name
         self._reference_image_urls = reference_image_urls
+
+    async def media_support(self, model):
+        lookup = getattr(self._responses, "media_support", None)
+        return await lookup(model) if callable(lookup) else {}
 
     async def create(self, **kwargs):
         visuals = CURRENT_VISUAL_INPUTS.get()
