@@ -100,8 +100,10 @@ RUNTIME_CONFIG_SECTIONS = (
     (
         "media",
         "Media Inputs",
-        "Image transfer budgets (MiB)",
-        ("vision_max_image_mb", "vision_max_total_mb"),
+        "Image transfer and on-demand historical media budgets",
+        ("vision_max_image_mb", "vision_max_total_mb", "history_media_tool_enabled",
+         "history_media_max_calls", "history_media_max_images", "history_media_max_audio_seconds",
+         "history_media_max_total_mb", "history_media_timeout_seconds"),
     ),
     (
         "memory",

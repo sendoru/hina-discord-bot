@@ -6,7 +6,7 @@ import inspect
 import json
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from openai.types.responses import Response
@@ -20,6 +20,14 @@ from .reference_context_blocks import REFERENCE_PREFIX
 
 JsonObject = dict[str, Any]
 ToolHandler = Callable[[JsonObject], Any | Awaitable[Any]]
+HISTORY_MEDIA_TOOL_NAME = "get_message_media"
+
+
+def supports_history_media(provider: str, model: str) -> bool:
+    """Only known Gemini 3+ multimodal function-result models are enabled."""
+    return provider == "gemini" and str(model).removeprefix("models/").startswith(
+        ("gemini-3", "gemini-4")
+    )
 
 
 class LocalToolError(RuntimeError):
@@ -70,6 +78,7 @@ class LocalToolResult:
     name: str
     output: Any
     is_error: bool = False
+    media: tuple[dict, ...] = field(default=(), repr=False)
 
     def provider_input(self, *, include_name: bool = False) -> dict:
         payload = {"ok": not self.is_error, "result": self.output}
@@ -80,7 +89,17 @@ class LocalToolResult:
         }
         if include_name:
             item["name"] = self.name
+        if self.media:
+            item["_hina_media"] = list(self.media)
         return item
+
+
+@dataclass(frozen=True)
+class LocalMediaOutput:
+    """Metadata may be serialized; native media stays request-local."""
+
+    output: JsonObject
+    media: tuple[dict, ...] = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -88,8 +107,8 @@ class ToolLoopResult:
     response: Any
     responses: tuple[Any, ...]
     local_calls: int
-    final_request: dict
-    recovery_evidence: tuple[dict, ...] = ()
+    final_request: dict = field(repr=False)
+    recovery_evidence: tuple[dict, ...] = field(default=(), repr=False)
     recovered: bool = False
 
 
@@ -137,10 +156,12 @@ class LocalToolRegistry:
     def __bool__(self) -> bool:
         return bool(self._tools)
 
-    async def execute(self, call: LocalToolCall) -> LocalToolResult:
+    async def execute(self, call: LocalToolCall, *, allow_media: bool = False) -> LocalToolResult:
         registered = self._tools.get(call.name)
         if registered is None:
             return LocalToolResult(call.call_id, call.name, {"error": "unknown_tool"}, True)
+        if call.name == HISTORY_MEDIA_TOOL_NAME and not allow_media:
+            return LocalToolResult(call.call_id, call.name, {"error": "unsupported_provider"}, True)
         unavailable = registered.unavailable_error() if registered.unavailable_error else None
         if unavailable:
             return LocalToolResult(call.call_id, call.name, {"error": unavailable}, True)
@@ -155,6 +176,11 @@ class LocalToolRegistry:
             output = registered.handler(dict(call.arguments))
             if inspect.isawaitable(output):
                 output = await output
+            if isinstance(output, LocalMediaOutput):
+                if not allow_media or call.name != HISTORY_MEDIA_TOOL_NAME:
+                    raise LocalToolError("unsupported_provider")
+                json.dumps(output.output, ensure_ascii=False)
+                return LocalToolResult(call.call_id, call.name, output.output, media=output.media)
             json.dumps(output, ensure_ascii=False)
             return LocalToolResult(call.call_id, call.name, output)
         except LocalToolError as exc:
@@ -253,6 +279,8 @@ def continuation_request(
         next_input = [{"role": "user", "content": str(previous_input)}]
     interaction_id = stored_interaction_id(response)
     followup = dict(request)
+    if any(result.media for result in results):
+        followup["_hina_history_media"] = True
     if provider == "openrouter":
         selected = selected_provider(response)
         previous = request.get("_hina_openrouter_selected_provider")
@@ -359,10 +387,14 @@ def fresh_gemini_final_request(
     if api in {"interactions", "generate_content"}:
         fresh["_hina_gemini_api"] = api
     if evidence:
+        # Recovery drops native tool replay. Do not misrepresent metadata-only
+        # evidence as inspected media; keep the raw blocks out of evidence JSON.
+        clean_evidence = tuple({k: v for k, v in item.items() if k != "_hina_media"}
+                               for item in evidence)
         reference = {
             "type": "input_text",
             "text": f"{REFERENCE_PREFIX} · 도구 실행 결과):\n" + json.dumps(
-                {"tool_results": evidence}, ensure_ascii=False, separators=(",", ":"),
+                {"tool_results": clean_evidence}, ensure_ascii=False, separators=(",", ":"),
             ),
         }
         initial = original["input"]
@@ -374,7 +406,14 @@ def fresh_gemini_final_request(
         target = next((i for i in range(len(messages) - 1, -1, -1)
                        if isinstance(messages[i], dict) and messages[i].get("role") == "user"),
                       len(messages))
-        messages.insert(target, {"role": "user", "content": [reference]})
+        blocks = [reference]
+        for item in evidence:
+            if item.get("_hina_media"):
+                blocks.append({"type": "input_text", "text": json.dumps(
+                    {"historical_reference": item.get("result")}, ensure_ascii=False,
+                )})
+                blocks.extend(item["_hina_media"])
+        messages.insert(target, {"role": "user", "content": blocks})
         fresh["input"] = messages
     return final_answer_request(
         fresh, tool_instructions=tool_instructions, regenerate=regenerate, provider="gemini",
@@ -452,11 +491,16 @@ class LocalToolExecutor:
                     response, tuple(responses), local_calls, recovery, tuple(evidence), recovered=True,
                 )
 
-            results = tuple([await self.registry.execute(call) for call in calls])
+            allow_media = (
+                supports_history_media(provider, current_request.get("model", ""))
+                and getattr(response, "_hina_gemini_api", "") == "interactions"
+            )
+            results = tuple([await self.registry.execute(call, allow_media=allow_media) for call in calls])
             if provider == "gemini":
                 evidence.extend({
                     "name": call.name, "arguments": call.arguments,
                     "ok": not result.is_error, "result": result.output,
+                    **({"_hina_media": result.media} if result.media else {}),
                 } for call, result in zip(calls, results, strict=True))
             local_calls += len(calls)
             current_request = continuation_request(current_request, response, calls, results, provider=provider)

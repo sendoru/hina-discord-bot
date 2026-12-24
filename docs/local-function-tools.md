@@ -1,5 +1,17 @@
 # Local function tools
 
+The Discord `count_chat_history` function provides separately budgeted
+date-range counts and grouped statistics. See
+[history aggregation](chat-history-tool.md#p2-exact-bounded-aggregation).
+
+The optional Discord `get_message_media` handler returns JSON metadata plus
+request-local native media blocks. The registry keeps media separate from
+serialized output and only executes the function on supported Gemini
+Interactions continuations. The adapter sends typed image/audio blocks in
+`function_result.result`; a fresh tool-free recovery presents the same media as
+historical reference input. No media data is placed in usage telemetry.
+See [historical attachments](chat-history-tool.md#p2-on-demand-historical-attachments).
+
 The runtime separates two kinds of model tools:
 
 - Provider-managed tools, such as web search. The provider executes these.

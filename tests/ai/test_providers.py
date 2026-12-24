@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -84,6 +85,38 @@ def test_gemini_input_translates_function_call_and_result_steps():
         "call_id": "call_1",
         "name": "calculator",
         "result": [{"type": "text", "text": '{"ok":true,"result":3}'}],
+    }
+
+
+@pytest.mark.asyncio
+async def test_history_media_actual_interactions_payload_and_error_redaction():
+    seen = []
+    async def handler(request):
+        seen.append(json.loads(request.content))
+        if len(seen) == 2:
+            return httpx.Response(400, json={"error": {"message": "secret base64 AAAA"}})
+        return httpx.Response(200, json={
+            "status": "completed",
+            "steps": [{"type": "model_output", "content": [{"type": "text", "text": "done"}]}],
+            "usage": {},
+        })
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        adapter = _GeminiResponses(http)
+        request = {
+            "model": "gemini-3.8-flash", "previous_interaction_id": "prior",
+            "_hina_gemini_api": "interactions", "_hina_history_media": True,
+            "input": [{"type": "function_call_output", "name": "get_message_media", "call_id": "call",
+                       "output": '{"ok":true,"result":{"message_id":"20"}}',
+                       "_hina_media": [{"type": "input_image", "image_url": "data:image/png;base64,AAAA"}]}],
+        }
+        response = await adapter.create(**request)
+        assert response.output_text == "done"
+        with pytest.raises(ProviderAPIError, match="history_media_request_failed") as failure:
+            await adapter.create(**request)
+        assert "AAAA" not in str(failure.value)
+    assert seen[0]["previous_interaction_id"] == "prior"
+    assert seen[0]["input"][0]["result"][1] == {
+        "type": "image", "data": "AAAA", "mime_type": "image/png",
     }
 
 

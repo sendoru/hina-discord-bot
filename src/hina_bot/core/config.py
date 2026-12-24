@@ -483,6 +483,12 @@ class Settings:
     audio_input_enabled: bool = True
     audio_max_attachments: int = 2
     audio_max_seconds: int = 300
+    history_media_tool_enabled: bool = False
+    history_media_max_calls: int = 2
+    history_media_max_images: int = 3
+    history_media_max_audio_seconds: int = 300
+    history_media_max_total_mb: int = 12
+    history_media_timeout_seconds: int = 15
     vision_max_attachments: int = 4
     vision_max_emojis: int = 12
     vision_max_stickers: int = 8
@@ -771,6 +777,9 @@ class Settings:
             raise ValueError("AUDIO_INPUT_ENABLED은 on 또는 off여야 합니다.")
         audio_max_attachments = int(os.getenv("AUDIO_MAX_ATTACHMENTS", "2"))
         audio_max_seconds = int(os.getenv("AUDIO_MAX_SECONDS", "300"))
+        history_media_enabled = os.getenv("HISTORY_MEDIA_TOOL_ENABLED", "off").strip().lower()
+        if history_media_enabled not in {"on", "off"}:
+            raise ValueError("HISTORY_MEDIA_TOOL_ENABLED must be on or off")
         vision_max_attachments = int(os.getenv("VISION_MAX_ATTACHMENTS", "4"))
         vision_max_emojis = int(os.getenv("VISION_MAX_EMOJIS", "12"))
         vision_max_stickers = int(os.getenv("VISION_MAX_STICKERS", "8"))
@@ -903,6 +912,12 @@ class Settings:
             audio_input_enabled=audio_input_enabled == "on",
             audio_max_attachments=audio_max_attachments,
             audio_max_seconds=audio_max_seconds,
+            history_media_tool_enabled=history_media_enabled == "on",
+            history_media_max_calls=int(os.getenv("HISTORY_MEDIA_MAX_CALLS", "2")),
+            history_media_max_images=int(os.getenv("HISTORY_MEDIA_MAX_IMAGES", "3")),
+            history_media_max_audio_seconds=int(os.getenv("HISTORY_MEDIA_MAX_AUDIO_SECONDS", "300")),
+            history_media_max_total_mb=int(os.getenv("HISTORY_MEDIA_MAX_TOTAL_MB", "12")),
+            history_media_timeout_seconds=int(os.getenv("HISTORY_MEDIA_TIMEOUT_SECONDS", "15")),
             vision_max_attachments=vision_max_attachments,
             vision_max_emojis=vision_max_emojis,
             vision_max_stickers=vision_max_stickers,
@@ -942,6 +957,11 @@ class Settings:
                 and 0 <= s.lore_max_items <= 20 and 0 <= s.lore_max_chars <= 12000
                 and 0 <= s.audio_max_attachments <= 8
                 and 1 <= s.audio_max_seconds <= 1800
+                and 1 <= s.history_media_max_calls <= 2
+                and 1 <= s.history_media_max_images <= 3
+                and 1 <= s.history_media_max_audio_seconds <= 300
+                and 1 <= s.history_media_max_total_mb <= 12
+                and 1 <= s.history_media_timeout_seconds <= 15
                 and 0 <= s.vision_max_attachments <= 32
                 and 0 <= s.vision_max_emojis <= 32
                 and 0 <= s.vision_max_stickers <= 32

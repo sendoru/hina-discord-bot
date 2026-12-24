@@ -1,6 +1,7 @@
 """Bounded, request-scoped history lookup; never hydrates or restores conversations."""
 
 import asyncio
+import json
 import secrets
 import time
 from datetime import UTC, datetime
@@ -14,7 +15,9 @@ from hina_bot.core.memory_context import CURRENT_CONTEXT_PROVENANCE
 from hina_bot.core.routing import Scope
 
 from .chatlog_capture import capture_mode
-from .extended_history_lookup import EXTENDED_PROPERTIES, lookup_extended
+from .extended_history_lookup import EXTENDED_PROPERTIES, _attachments, _check, lookup_extended
+from .history_count_tool import HISTORY_COUNT_TOOL, HistoryCountLookup
+from .history_media_tool import MEDIA_TOOL, HistoryMediaLookup
 from .interaction_history_lookup import lookup_interactions
 from .private_thread_access import check_private_thread_access, private_thread_member_ids
 from .target_context import direct_history_trigger
@@ -96,6 +99,7 @@ class ChatHistoryLookup:
         self.cursors = {}
         self.indexed_cursors = {}
         self.returned_ids = set()
+        self.confirmed_ids = set()
 
     def _scope(self, channel):
         return Scope(self.scope.guild_id, channel.id, self.scope.user_id)
@@ -170,7 +174,7 @@ class ChatHistoryLookup:
 
     def _arguments(self, arguments):
         keys = {'query', 'include_before_reset', 'before_message_id', 'cursor',
-                'start_at', 'end_at', 'author_user_ids', 'channel_ids'}
+                'start_at', 'end_at', 'author_user_ids', 'channel_ids', 'has'}
         if not isinstance(arguments, dict) or set(arguments) - keys:
             raise LocalToolError('invalid_arguments')
         query = arguments.get('query', '')
@@ -189,6 +193,13 @@ class ChatHistoryLookup:
             raise LocalToolError('invalid_arguments')
         authors = self._ids(arguments.get('author_user_ids'))
         channels = self._ids(arguments.get('channel_ids'))
+        has = arguments.get('has')
+        if 'has' in arguments and (
+            type(has) is not list or not 1 <= len(has) <= 3
+            or any(not isinstance(kind, str) or kind not in ('image', 'sound', 'file') for kind in has)
+            or len(set(has)) != len(has)
+        ):
+            raise LocalToolError('invalid_arguments')
         filters = {
             'query': query.strip().casefold(),
             'include_before_reset': include,
@@ -196,6 +207,7 @@ class ChatHistoryLookup:
             'end_at': end,
             'author_user_ids': authors,
             'channel_ids': channels,
+            'has': tuple(has) if has else None,
         }
 
         if cursor is not None:
@@ -310,6 +322,11 @@ class ChatHistoryLookup:
 
     async def _lookup(self, filters, uppers, channels, lower, cutoff):
         query = filters['query']
+        has = filters.get('has')
+        if has:
+            await _check(self, self.message.channel)
+            for channel in channels:
+                await _check(self, channel)
         scan_budget = min(self.MAX_SCAN_PER_CALL, self.MAX_SCANNED - self.scanned)
         quota = max(1, scan_budget // len(channels))
         fetched, per_channel, failure = [], {}, ''
@@ -376,7 +393,14 @@ class ChatHistoryLookup:
                     and old.author.id not in filters['author_user_ids']):
                 continue
             content = str(getattr(old, 'content', '') or '').strip()
-            if not content or (query and query not in content.casefold()):
+            attachments = _attachments(old) if has else []
+            if has and not all(
+                bool(attachments) if kind == 'file' else any(
+                    a['media_kind'] == ('audio' if kind == 'sound' else kind) for a in attachments
+                ) for kind in has
+            ):
+                continue
+            if (not content and not attachments) or (query and query not in content.casefold()):
                 continue
             remaining = min(2000, self.MAX_CHARS_PER_CALL - chars,
                             self.MAX_CHARS_PER_REQUEST - self.returned_chars - chars)
@@ -384,6 +408,15 @@ class ChatHistoryLookup:
                 resume[channel_id] = old.id + 1
                 page_full = True
                 break
+            if attachments:
+                # Include bounded attachment metadata in the text-result budget.
+                attachment_chars = sum(len(json.dumps(a, ensure_ascii=False)) for a in attachments)
+                remaining -= attachment_chars
+                if remaining < 0:
+                    resume[channel_id] = old.id + 1
+                    page_full = True
+                    break
+                chars += attachment_chars
             own_bot = old.author.id == self.bot_id
             record = replies.get(str(old.id)) if own_bot else by_id.get(str(old.id))
             stored_text = record['content'] if record and not own_bot else None
@@ -400,6 +433,7 @@ class ChatHistoryLookup:
                 'source': source, 'before_reset': bool(cutoff and old.id <= cutoff),
                 'provenance_class': 'reference_material',
                 'truncated': len(content) > remaining,
+                **({'attachments': attachments} if has else {}),
             })
             chars += len(rows[-1]['content'])
             if len(rows) >= self.MAX_ROWS or chars >= self.MAX_CHARS_PER_CALL:
@@ -412,6 +446,10 @@ class ChatHistoryLookup:
             if self._visibility(channel) != visibility[channel.id]:
                 raise LocalToolError('permission_denied')
             await self._verify_private_thread_access(channel)
+            if has:
+                await _check(self, channel)
+        if has:
+            await _check(self, self.message.channel)
 
         self.returned_chars += chars
         self.returned_ids.update(row['message_id'] for row in rows)
@@ -448,6 +486,7 @@ class ChatHistoryLookup:
     def _record(self, result, *, elapsed):
         rows = result['messages']
         if rows:
+            self.confirmed_ids.update(str(row['message_id']) for row in rows)
             provenance = dict(CURRENT_CONTEXT_PROVENANCE.get() or {})
             history = dict(provenance.get('history_lookup') or {})
             history['message_ids'] = list(dict.fromkeys([
@@ -473,8 +512,19 @@ class ChatHistoryLookup:
             )
 
 
-def register_chat_history_tool(registry, message, bot_id, store, settings, *, events=None, client=None):
+def register_chat_history_tool(registry, message, bot_id, store, settings, *, events=None, client=None,
+                               confirmed_message_ids=()):
     """Offer the function on every answer; validate the channel at invocation time."""
-    registry.register(CHAT_HISTORY_TOOL, ChatHistoryLookup(
+    history = ChatHistoryLookup(
         message, bot_id, store, settings, events=events, client=client,
-    ))
+    )
+    registry.register(CHAT_HISTORY_TOOL, history)
+    registry.register(HISTORY_COUNT_TOOL, HistoryCountLookup(ChatHistoryLookup(
+        message, bot_id, store, settings, events=events, client=client,
+    )))
+    if (getattr(settings, 'history_media_tool_enabled', False)
+            and getattr(settings, 'provider', '') == 'gemini'):
+        media = HistoryMediaLookup(ChatHistoryLookup(
+            message, bot_id, store, settings, events=events, client=client,
+        ), history, confirmed_ids=confirmed_message_ids)
+        registry.register(MEDIA_TOOL, media, unavailable_error=media.unavailable)

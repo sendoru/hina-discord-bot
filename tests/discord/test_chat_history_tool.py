@@ -1,10 +1,13 @@
 import json
+import wave
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
+from PIL import Image
 
 from hina_bot.ai.local_tools import (
     CURRENT_LOCAL_TOOLS,
@@ -25,6 +28,8 @@ from hina_bot.discord.chat_history_tool import (
     register_chat_history_tool,
 )
 from hina_bot.discord.chatlog_capture import set_capture_mode_override
+from hina_bot.discord.history_count_tool import HistoryCountLookup
+from hina_bot.discord.history_media_tool import HistoryMediaLookup
 from hina_bot.discord.member_directory import channel_member_tool_registry
 from hina_bot.discord.turn_provenance import CURRENT_TURN_PROVENANCE
 from hina_bot.tooling.conversation_reset_epochs import ensure_epoch_schema
@@ -115,6 +120,237 @@ def extended_runtime(runtime, *pages):
     lookup = runtime.lookup()
     lookup.client = NS(http=NS(request=request))
     return lookup, request
+
+
+def count_fixture(runtime):
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    end = start + timedelta(days=2)
+    runtime.message.created_at = end + timedelta(days=1)
+    runtime.message.id = discord.utils.time_snowflake(runtime.message.created_at)
+
+    def add(at, content, author=100, **kwargs):
+        message = old(discord.utils.time_snowflake(at), content, author, **kwargs)
+        message.created_at = at
+        runtime.messages.append(message)
+        return message
+
+    add(start - timedelta(seconds=1), 'match')
+    add(start, 'MATCH matchmatch')
+    add(start + timedelta(days=1), 'match', 200)
+    add(start + timedelta(days=1, seconds=1), '', 200)
+    add(end, 'match')
+    return {'start_at': start.isoformat(), 'end_at': end.isoformat()}, add
+
+
+@pytest.mark.asyncio
+async def test_count_exact_occurrences_messages_and_groups(runtime):
+    args, _ = count_fixture(runtime)
+    counter = HistoryCountLookup(runtime.lookup())
+    result = await counter({**args, 'query': 'match', 'group_by': 'day_author'})
+    assert result['complete'] and result['groups_complete']
+    assert result['message_count'] == 2 and result['occurrence_count'] == 4
+    assert result['groups'] == [
+        {'day': '2026-01-01', 'author_user_id': '100', 'message_count': 1, 'occurrence_count': 3},
+        {'day': '2026-01-02', 'author_user_id': '200', 'message_count': 1, 'occurrence_count': 1},
+    ]
+    assert CURRENT_CONTEXT_PROVENANCE.get()['history_lookup']['aggregate']
+    assert 'MATCH' not in json.dumps(result)
+    result = await counter({**args, 'author_user_ids': ['200']})
+    assert result['complete'] and result['message_count'] == 2
+    assert result['occurrence_count'] is None  # attachment-only/empty messages still count
+    with pytest.raises(LocalToolError, match='budget_exhausted'):
+        await counter(args)
+
+
+@pytest.mark.asyncio
+async def test_count_budget_never_claims_full_coverage(runtime, monkeypatch):
+    args, _ = count_fixture(runtime)
+    monkeypatch.setattr(HistoryCountLookup, 'MAX_SCAN', 2)
+    result = await HistoryCountLookup(runtime.lookup())({**args, 'query': 'match'})
+    assert not result['complete'] and not result['groups_complete']
+    assert result['stop_reason'] == 'budget_exhausted'
+    assert result['message_count'] == 1 and result['occurrence_count'] == 1
+
+
+@pytest.mark.asyncio
+async def test_count_discord_failure_returns_only_partial_count(runtime):
+    args, _ = count_fixture(runtime)
+    original = runtime.channel.history.side_effect
+    async def fail(**kwargs):
+        async for message in original(**kwargs):
+            yield message
+            raise discord.HTTPException(NS(status=503, reason='unavailable'), 'failed')
+    runtime.channel.history.side_effect = fail
+    result = await HistoryCountLookup(runtime.lookup())(args)
+    assert not result['complete'] and result['stop_reason'] == 'source_unavailable'
+    assert result['message_count'] == 1
+
+
+@pytest.mark.asyncio
+async def test_count_reset_and_partial_permission_revocation(runtime):
+    args, _ = count_fixture(runtime)
+    reset_cutoff(runtime, runtime.messages[1].id)
+    result = await HistoryCountLookup(runtime.lookup())({**args, 'query': 'match'})
+    assert result['range']['reset_clipped'] and not result['complete']
+    assert result['message_count'] == 1
+    counter = HistoryCountLookup(runtime.lookup())
+    original = runtime.channel.history.side_effect
+
+    async def revoke(**kwargs):
+        async for message in original(**kwargs):
+            yield message
+        runtime.channel.permissions_for.return_value = NS(
+            view_channel=False, read_message_history=False)
+
+    runtime.channel.history.side_effect = revoke
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await counter({**args, 'include_before_reset': True})
+
+
+@pytest.mark.asyncio
+async def test_count_strict_checks_live_reply_origin_outside_interval(runtime):
+    args, add = count_fixture(runtime)
+    runtime.settings.external_context_policy = 'bot_interactions_only'
+    start = datetime.fromisoformat(args['start_at'])
+    trigger = add(start - timedelta(minutes=1), '히나야 match')
+    answer = add(start + timedelta(minutes=1), 'match match', 99, bot=True, reply_to=trigger.id)
+    add(start + timedelta(minutes=2), 'match', 99, bot=True)
+    runtime.store.add(runtime.scope, trigger.id, trigger.content, answer.content,
+                      context_provenance={'assistant_message_ids': [str(answer.id)]})
+    lookup, _ = extended_runtime(runtime)
+    result = await HistoryCountLookup(lookup)({**args, 'query': 'match'})
+    assert result['complete']
+    assert result['message_count'] == 1 and result['occurrence_count'] == 2
+
+
+def media_fixture(runtime, *, mime='image/png'):
+    runtime.settings.history_media_tool_enabled = True
+    runtime.settings.provider = 'gemini'
+    buffer = BytesIO()
+    if mime == 'image/png':
+        Image.new('RGB', (8, 8), 'red').save(buffer, 'PNG')
+    else:
+        with wave.open(buffer, 'wb') as stream:
+            stream.setnchannels(1)
+            stream.setsampwidth(2)
+            stream.setframerate(8000)
+            stream.writeframes(b'\0' * 32000)
+    data = buffer.getvalue()
+    item = NS(id=45, filename='media', content_type=mime, size=len(data), duration_secs=None,
+              url='https://cdn.discordapp.com/attachments/10/45/media')
+    message = old(20, '')
+    message.attachments = [item]
+    runtime.messages.append(message)
+    history, _ = extended_runtime(runtime)
+    lookup = HistoryMediaLookup(runtime.lookup(), history, confirmed_ids=['20'])
+    lookup._download = AsyncMock(return_value=data)
+    return lookup, history, message, item, data
+
+
+@pytest.mark.asyncio
+async def test_media_attachment_only_discovery_and_original_lookup(runtime):
+    lookup, history, message, item, data = media_fixture(runtime)
+    result = await history({'has': ['image']})
+    assert result['messages'][0]['message_id'] == str(message.id)
+    assert result['messages'][0]['attachments'][0]['attachment_id'] == str(item.id)
+    assert 'cdn.discordapp.com' not in json.dumps(result)
+    lookup.confirmed_ids.clear()  # now authorized by the actual lookup result
+    result = await lookup({'message_id': '20', 'attachment_ids': ['45']})
+    assert result.output['media'][0]['author_user_id'] == '100'
+    assert result.media[0]['type'] == 'input_image'
+    assert result.media[0]['image_url'].startswith('data:image/png;base64,')
+    assert 'base64' not in json.dumps(result.output)
+    assert CURRENT_CONTEXT_PROVENANCE.get()['history_lookup']['media']
+    runtime.channel.fetch_message.assert_awaited()  # live pre/post verification
+    with pytest.raises(LocalToolError, match='duplicate_media'):
+        await lookup({'message_id': '20', 'attachment_ids': ['45']})
+    lookup._download.assert_awaited_once_with(10, item, len(data))
+
+
+@pytest.mark.asyncio
+async def test_media_audio_uses_duration_budget_and_native_block(runtime):
+    lookup, _, _, _, _ = media_fixture(runtime, mime='audio/wav')
+    result = await lookup({'message_id': '20', 'attachment_ids': ['45']})
+    assert result.output['media'][0]['duration_seconds'] == 2
+    assert result.media[0]['type'] == 'input_audio'
+    assert result.media[0]['_hina_audio_limit'] == 2
+    runtime.settings.history_media_max_audio_seconds = 1
+    other = HistoryMediaLookup(runtime.lookup(), runtime.lookup(), confirmed_ids=['20'])
+    other._download = lookup._download
+    with pytest.raises(LocalToolError, match='budget_exhausted'):
+        await other({'message_id': '20', 'attachment_ids': ['45']})
+
+
+@pytest.mark.asyncio
+async def test_media_requires_confirmation_permission_and_matching_live_attachment(runtime):
+    lookup, _, message, _, _ = media_fixture(runtime)
+    lookup.confirmed_ids.clear()
+    with pytest.raises(LocalToolError, match='unconfirmed_message'):
+        await lookup({'message_id': '20', 'attachment_ids': ['45']})
+    lookup.confirmed_ids.add('20')
+    runtime.channel.permissions_for.return_value = NS(view_channel=False, read_message_history=True)
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await lookup({'message_id': '20', 'attachment_ids': ['45']})
+    lookup._download.assert_not_awaited()
+    runtime.channel.permissions_for.return_value = NS(view_channel=True, read_message_history=True)
+    other = HistoryMediaLookup(runtime.lookup(), runtime.lookup(), confirmed_ids=['20'])
+    async def delete_attachment(*_):
+        message.attachments = []
+        return await lookup._download()
+    other._download = delete_attachment
+    with pytest.raises(LocalToolError, match='media_unavailable'):
+        await other({'message_id': '20', 'attachment_ids': ['45']})
+
+
+@pytest.mark.asyncio
+async def test_media_rejects_external_urls_and_disabled_tool(runtime):
+    lookup, _, _, item, _ = media_fixture(runtime)
+    item.url = 'https://example.org/attachments/10/45/media'
+    with pytest.raises(LocalToolError, match='unsupported_media'):
+        await HistoryMediaLookup._download(lookup, 10, item, item.size)
+    registry = LocalToolRegistry()
+    runtime.settings.history_media_tool_enabled = False
+    register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings)
+    assert 'get_message_media' not in {schema['name'] for schema in registry.schemas()}
+    runtime.settings.history_media_tool_enabled = True
+    registry = LocalToolRegistry()
+    register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings)
+    assert 'get_message_media' in {schema['name'] for schema in registry.schemas()}
+    result = await registry.execute(LocalToolCall('1', 'get_message_media', {}))
+    assert result.is_error and result.output == {'error': 'unsupported_provider'}
+
+
+@pytest.mark.asyncio
+async def test_media_strict_does_not_download_ambient_attachment(runtime):
+    lookup, _, message, _, _ = media_fixture(runtime)
+    runtime.settings.external_context_policy = 'bot_interactions_only'
+    message.author.id = 200
+    with pytest.raises(LocalToolError, match='message_unavailable'):
+        await lookup({'message_id': '20', 'attachment_ids': ['45']})
+    lookup._download.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_media_dm_uses_same_live_attachment_metadata(runtime):
+    _, _, message, _, data = media_fixture(runtime)
+    old_channel = runtime.channel
+    dm = MagicMock(spec=discord.DMChannel)
+    dm.id = 10
+    dm.recipient = runtime.message.author
+    dm.history.side_effect = old_channel.history.side_effect
+    dm.fetch_message = old_channel.fetch_message
+    runtime.message.guild = message.guild = None
+    runtime.message.channel = dm
+    history = runtime.lookup()
+    found = await history({'has': ['image']})
+    assert found['messages'][0]['attachments'][0]['attachment_id'] == '45'
+    media = HistoryMediaLookup(runtime.lookup(), history)
+    media._download = AsyncMock(return_value=data)
+    result = await media({'message_id': '20', 'attachment_ids': ['45']})
+    assert result.media[0]['type'] == 'input_image'
+    dm.recipient = NS(id=999)
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await HistoryMediaLookup(runtime.lookup(), history)({'message_id': '20', 'attachment_ids': ['45']})
 
 
 @pytest.mark.asyncio
@@ -325,7 +561,7 @@ async def test_schema_registration_does_not_read_history_and_coexists_with_membe
     channel_member_tool_registry(runtime.message, 99, registry=registry)
     register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings)
     assert {s['name'] for s in registry.schemas()} == {
-        'get_chat_history', 'get_current_channel_members',
+        'get_chat_history', 'get_current_channel_members', 'count_chat_history',
     }
     assert runtime.calls == []
     result = await registry.execute(LocalToolCall('one', 'get_current_channel_members', {}))
@@ -361,7 +597,7 @@ async def test_history_and_member_schemas_reach_model_regardless_of_channel_type
     channel_member_tool_registry(runtime.message, 99, registry=registry)
     register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings)
     assert {s['name'] for s in registry.schemas()} == {
-        'get_chat_history', 'get_current_channel_members',
+        'get_chat_history', 'get_current_channel_members', 'count_chat_history',
     }
     assert runtime.calls == []
 
@@ -418,7 +654,7 @@ async def test_private_thread_history_reads_only_when_caller_and_bot_have_access
     runtime.messages.append(old(10, 'private thread message'))
     registry = LocalToolRegistry()
     register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings)
-    assert [schema['name'] for schema in registry.schemas()] == ['get_chat_history']
+    assert [schema['name'] for schema in registry.schemas()] == ['get_chat_history', 'count_chat_history']
     result = await registry.execute(LocalToolCall('private', 'get_chat_history', {}))
     assert result.is_error is False
     assert [row['content'] for row in result.output['messages']] == ['private thread message']

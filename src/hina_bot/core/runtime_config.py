@@ -52,6 +52,12 @@ class RuntimeSettingSpec:
 
 
 _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
+    "history_media_tool_enabled": "Gemini Interactions 과거 이미지/음성 원본 조회 도구 활성화 (기본 off).",
+    "history_media_max_calls": "답변 한 건의 과거 미디어 조회 최대 호출 수.",
+    "history_media_max_images": "답변 한 건의 과거 이미지 최대 개수.",
+    "history_media_max_audio_seconds": "답변 한 건의 과거 오디오 최대 누적 재생 시간(초).",
+    "history_media_max_total_mb": "답변 한 건의 과거 미디어 다운로드 누적 최대 MiB.",
+    "history_media_timeout_seconds": "답변 한 건의 과거 미디어 조회 누적 제한 시간(초).",
     "call_prefixes": "메시지 시작에서 히나 호출로 인식할 접두어 목록입니다. 순서가 유지되며 각 접두어는 최대 32자입니다.",
     "dm_always_reply": "DM에서 호출어·멘션 없이 보낸 일반 메시지에도 항상 답할지 정합니다.",
     "always_reply_channel_ids": "호출어 없이도 사람의 일반 메시지에 답하는 서버 채널 ID 목록입니다.",
@@ -141,6 +147,25 @@ def _runtime_spec(
 
 
 RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
+    "history_media_tool_enabled": _runtime_spec(
+        "history_media_tool_enabled", "HISTORY_MEDIA_TOOL_ENABLED", "bool"
+    ),
+    "history_media_max_calls": _runtime_spec(
+        "history_media_max_calls", "HISTORY_MEDIA_MAX_CALLS", "int", minimum=1, maximum=2
+    ),
+    "history_media_max_images": _runtime_spec(
+        "history_media_max_images", "HISTORY_MEDIA_MAX_IMAGES", "int", minimum=1, maximum=3
+    ),
+    "history_media_max_audio_seconds": _runtime_spec(
+        "history_media_max_audio_seconds", "HISTORY_MEDIA_MAX_AUDIO_SECONDS", "int",
+        minimum=1, maximum=300
+    ),
+    "history_media_max_total_mb": _runtime_spec(
+        "history_media_max_total_mb", "HISTORY_MEDIA_MAX_TOTAL_MB", "int", minimum=1, maximum=12
+    ),
+    "history_media_timeout_seconds": _runtime_spec(
+        "history_media_timeout_seconds", "HISTORY_MEDIA_TIMEOUT_SECONDS", "int", minimum=1, maximum=15
+    ),
     "vision_max_image_mb": _runtime_spec(
         "vision_max_image_mb", "VISION_MAX_IMAGE_MB", "int", minimum=1, maximum=20
     ),
