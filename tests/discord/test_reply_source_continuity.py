@@ -650,7 +650,7 @@ async def test_discord_reply_chain_reaches_gemini_wire_once(
 
     async def encode(source):
         observation = pdf_transport.text_reference_observation(source, "")
-        document = pdf_transport.GeminiInlinePDF(source.encode(), 1)
+        document = pdf_transport.InlinePDF(source.encode(), 1)
         observation.update(transport="pdf", pages=1, pdf_bytes=len(document.pdf))
         return document, observation
 

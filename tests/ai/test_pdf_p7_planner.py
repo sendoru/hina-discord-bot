@@ -3,7 +3,7 @@ import json
 import pytest
 
 from hina_bot.ai.pdf_transport import (
-    GeminiInlinePDF,
+    InlinePDF,
     plan_reference,
     text_reference_observation,
     transport_coverage,
@@ -21,7 +21,7 @@ async def test_partial_reference_preserves_records_in_order_and_native_failures(
             return None, text_reference_observation(source, "unsupported_glyph")
         obs = text_reference_observation(source, "")
         obs.update(transport="pdf", pages=1, pdf_bytes=10)
-        return GeminiInlinePDF(b"fixture", 1), obs
+        return InlinePDF(b"fixture", 1), obs
 
     prepared = await plan_reference(part, encoder=encoder)
     assert prepared.document is not None

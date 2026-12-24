@@ -758,7 +758,13 @@ class RequestAssembler(BaseLLM):
             )
         code_mode = self.settings.code_execution_backend
         has_pdf = False
-        pdf_active = self.settings.provider == "gemini" and pdf_enabled(self.settings, "answer")
+        pdf_active = False
+        if pdf_enabled(self.settings, "answer"):
+            if self.settings.provider == "gemini":
+                pdf_active = True
+            elif self.settings.provider == "openrouter":
+                supports_pdf = getattr(self.client, "native_pdf_support", None)
+                pdf_active = callable(supports_pdf) and (await supports_pdf(model_plan.model)) is True
         vision_policy_prepared = pdf_active and bool(
             VISION_REQUEST_ACTIVE.get() and CURRENT_VISUAL_INPUTS.get()
         )
@@ -789,7 +795,7 @@ class RequestAssembler(BaseLLM):
                     "static_lore", compact_lore.text, guidance=False,
                 ))
             messages, has_pdf = await prepare_answer_references(
-                messages, native_only=code_mode == "native",
+                messages, native_only=self.settings.provider == "gemini" and code_mode == "native",
                 instruction_parts=[part for part in document_instructions if part.source],
             )
         history_media_available = (
@@ -969,7 +975,7 @@ class RequestAssembler(BaseLLM):
             if secret:
                 digest = hmac.digest(secret.encode(), scope.conversation.encode(), "sha256").hex()
                 request["extra_body"] = {"session_id": digest}
-        if self.settings.provider == "gemini" and vision_policy_prepared:
+        if vision_policy_prepared:
             request["_hina_vision_policy_prepared"] = True
         tools = list(tool_config(search_mode) or ()) if search_backend == "native" else []
         managed_tools = (

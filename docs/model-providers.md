@@ -405,7 +405,7 @@ provider 선택은 실제 Discord 답변, 장기 기억 요약, runtime knowledg
 있습니다. provider나 모델을 바꾼 뒤에는 주요 eval과 실제 Discord smoke test를 다시 실행하는 것을
 권장합니다.
 
-## Gemini PDF context transport (P9)
+## Native PDF context transport (P9)
 
 `GEMINI_PDF_TRANSPORT=text|pdf` defaults to text. An old auto value
 is migrated to text because that was its effective behavior.
@@ -413,7 +413,10 @@ is migrated to text because that was its effective behavior.
 answer, memory, knowledge, decisions. Startup, stored runtime overrides
 and environment normalization share the same canonical parser.
 `GEMINI_PDF_FONT` remains a local TrueType font path (restart required);
-no new profile or per-section switches are introduced.
+no new profile or per-section switches are introduced. The existing GEMINI-prefixed
+keys apply to both native Gemini and explicit OpenRouter Gemini models that
+advertise file input in OpenRouter's model catalog. OpenAI and other OpenRouter
+models retain text transport. The decisions scope stays native-Gemini-only.
 
 The explicit pdf setting collects eligible original text in input order and
 renders one consolidated PDF. Tiny sections share the same pages and embedded
@@ -457,7 +460,23 @@ computation even on local encoding fallback; audio also selects delegated.
 Explicit native preserves compatible text transport. Explicit delegated keeps its
 existing meaning. A late body guard fallback retains the selected backend for
 that turn to preserve continuation consistency. No extra classifier or paid
-shadow traffic. Other providers are unchanged.
+shadow traffic. OpenRouter keeps its own existing tool backend and does not
+enable Gemini native or delegated code execution merely because PDF is selected.
+
+OpenRouter uses the same prepared reference projection, instruction validation,
+original-text fallback, and 8 MB JSON body guard as Gemini. The wire adapter
+serializes the generated document as a Responses API `input_file` with inline
+base64 `file_data`. It adds the managed `file-parser` plugin with
+`pdf.engine=native` only when a verified document is actually transmitted.
+Unknown or unsupported file capability, failed encoding, and rejected local
+projection keep the original text and full system instructions. No OCR/parser
+fallback or extra paid retry is added. Arbitrary caller-provided file inputs
+remain unsupported. Provider routing and reasoning preferences, native media,
+function call IDs, and encrypted reasoning replay retain their existing behavior.
+Stateless answer continuations reuse the prepared document; the selected model's
+capability is checked before each wire projection. The existing authorized
+memory and knowledge operation inputs use this same transport and scope. Actual
+billed token reductions and latency over OpenRouter must be measured separately.
 
 Trace and Analytics report physical document count, pages, PDF bytes, section
 coverage, eligible/native fallback reasons and observed provider modality tokens.
@@ -525,7 +544,7 @@ consolidation failure without exposing source text.
 | 경로 | 담당 모듈과 보존하는 동작 |
 |---|---|
 | 답변·기억·classifier·repair·knowledge | `provider_contract.operation_options`가 호출자가 선택한 모델과 tier로 reasoning, store, include, thinking을 조립한다. classifier는 자신의 provider를 명시한다. 모델 선택과 출력 예산은 각 planner가 소유한다. |
-| 이미지·음성·PDF | `vision`과 각 adapter가 입력 형태를 처리한다. OpenAI 참고 이미지 모델 목록에서 미확인과 미지원을 구별하며, 지원이 확인된 경우에만 참고 이미지를 추가한다. Gemini PDF 변환과 전송은 `pdf_transport`가 소유한다. |
+| 이미지·음성·PDF | `vision`과 각 adapter가 입력 형태를 처리한다. OpenAI 참고 이미지 모델 목록에서 미확인과 미지원을 구별하며, 지원이 확인된 경우에만 참고 이미지를 추가한다. PDF 변환 및 원본 복원은 `pdf_transport`가 소유하고, 각 adapter가 API별 전송 형식을 담당한다. |
 | 도구·위임 실행 | `managed_tools`의 지원 값은 adapter가 표현할 수 있는 선언을 뜻한다. 개별 모델의 도구 지원은 미확인이다. `delegated_code_execution`은 현재 Gemini client와 기존 fast/fixed 예산을 사용한다. |
 | 응답·재시도 | `usage`는 Responses 형태의 usage를 집계한다. 저장된 Gemini interaction ID를 도구 루프와 공유해 누적 사용량의 차이를 기록한다. 답변의 503 재시도 예산은 턴 단위이며 OpenAI 함수 결과 재전송은 같은 모델을 사용한다. |
 | 후속 요청 | `local_tools`가 OpenAI 암호화 reasoning과 출력 순서, Gemini 저장 ID 또는 원래 단계를 보존한다. Gemini adapter가 Interactions/GenerateContent 선택을 고정한다. |

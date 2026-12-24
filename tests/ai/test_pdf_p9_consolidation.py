@@ -9,7 +9,7 @@ import pytest
 
 from hina_bot.ai import pdf_transport, providers
 from hina_bot.ai.pdf_transport import (
-    GeminiInlinePDF,
+    InlinePDF,
     InstructionReferenceText,
     consolidate_references,
     prepare_answer_references,
@@ -25,7 +25,7 @@ def fixture_encoder(source):
     if "bad_record" in source:
         obs["fallback"] = "unsupported_glyph"
         return None, obs
-    document = GeminiInlinePDF(source.encode(), 1)
+    document = InlinePDF(source.encode(), 1)
     obs.update(transport="pdf", pages=1, pdf_bytes=len(document.pdf))
     return document, obs
 
@@ -87,7 +87,7 @@ async def test_app_instruction_moves_only_when_document_is_transmitted(monkeypat
     async def encode(source):
         observation = text_reference_observation(source, "")
         observation.update(transport="pdf", pages=1, pdf_bytes=len(doc))
-        return GeminiInlinePDF(doc, 1), observation
+        return InlinePDF(doc, 1), observation
 
     original = [
         {"role": "user", "content": reference_context_blocks({"conversation_history": [{"content": "old"}]})},

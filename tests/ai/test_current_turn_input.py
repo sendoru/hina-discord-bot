@@ -13,7 +13,7 @@ from hina_bot.ai.context_input import (
     build_context_input,
 )
 from hina_bot.ai.pdf_transport import (
-    GeminiInlinePDF,
+    InlinePDF,
     prepare_answer_references,
     text_reference_observation,
 )
@@ -122,7 +122,7 @@ async def test_gemini_textless_embed_wire(monkeypatch, api, transport):
         if transport == "fallback":
             obs["fallback"] = "encode_deadline"
             return None, obs
-        doc = GeminiInlinePDF(source.encode(), 1)
+        doc = InlinePDF(source.encode(), 1)
         obs.update(transport="pdf", pages=1, pdf_bytes=len(doc.pdf))
         return doc, obs
 

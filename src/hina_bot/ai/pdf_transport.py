@@ -33,7 +33,7 @@ def pdf_enabled(settings, domain):
 
 
 @dataclass(frozen=True, repr=False)
-class GeminiInlinePDF:
+class InlinePDF:
     pdf: bytes
     pages: int = 0
 
@@ -247,7 +247,7 @@ def _encode(source, *, size=10, margin=30, leading=13, cancelled=None, layout_ca
         recovered.extend(page.extract_text().splitlines())
     if recovered != rendered:
         return None, "roundtrip"
-    return GeminiInlinePDF(data, len(pages)), ""
+    return InlinePDF(data, len(pages)), ""
 
 
 ENCODER_LOCK_POLL_SECONDS = 0.02
@@ -772,3 +772,148 @@ async def prepare_answer_references(messages, *, native_only=False, instruction_
         for part in message["content"]
     )
     return projected, has_pdf
+
+
+# The transport owns the projection/rollback policy. Adapters own the actual
+# API envelope and may impose additional provider limits.
+MAX_REFERENCE_WIRE_BYTES = 8_000_000
+
+
+def has_reference_parts(messages):
+    return isinstance(messages, list) and any(
+        isinstance(part, PDFReferenceText)
+        for message in messages
+        if isinstance(message, dict) and message.get("role") == "user"
+        and isinstance(message.get("content"), list)
+        for part in message["content"]
+    )
+
+
+def original_reference_messages(messages):
+    """Restore exact logical text, omitting app-only instruction placeholders."""
+    if not isinstance(messages, list):
+        return messages
+    result = []
+    for message in messages:
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(message, dict) or message.get("role") != "user" or not isinstance(content, list):
+            result.append(message)
+            continue
+        parts = [
+            part.original if isinstance(part, PreparedPDFReference) else part
+            for part in content if instruction_original(part) is None
+        ]
+        if parts or not content:
+            result.append({**message, "content": parts})
+    return result
+
+
+@dataclass(repr=False)
+class ReferenceProjection:
+    messages: list
+    instructions: str | None
+    observations: list[dict]
+
+    @property
+    def has_pdf(self):
+        return any(item["transport"] == "pdf" for item in self.observations)
+
+    def accept_wire(self, body):
+        """Commit only a boundary-safe projection that fits the complete JSON body."""
+        reason = "instruction_boundary" if self.instructions is None else ""
+        if not reason:
+            try:
+                wire_bytes = len(json.dumps(
+                    body, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8"))
+            except (TypeError, ValueError, UnicodeError):
+                reason = "request_serialization"
+            else:
+                if wire_bytes > MAX_REFERENCE_WIRE_BYTES:
+                    reason = "request_size_limit"
+        if not reason:
+            return True
+        for item in self.observations:
+            if item["transport"] == "pdf":
+                item.update(
+                    transport="text", fallback=reason, documents=0,
+                    attempted_pages=item["pages"], attempted_pdf_bytes=item["pdf_bytes"],
+                    pages=0, pdf_bytes=0,
+                )
+        return False
+
+
+async def project_reference_transport(
+    messages, instructions, *, operation_reference=None, native_reason="", encoder=None,
+):
+    """Project authorized references, retaining full originals in the caller.
+
+    No provider-specific serialization is performed here. Only explicitly
+    marked references or allowlisted operation inputs can become documents.
+    """
+    if operation_reference:
+        if isinstance(messages, str):
+            messages = [{"role": "user", "content": [
+                PDFReferenceText(type="input_text", text=messages),
+            ]}]
+        elif isinstance(messages, list) and len(messages) == 1:
+            message = messages[0]
+            content = message.get("content") if isinstance(message, dict) else None
+            if (isinstance(message, dict) and message.get("role") == "user"
+                    and isinstance(content, list) and content
+                    and isinstance(content[0], dict) and content[0].get("type") == "input_text"
+                    and not isinstance(content[0], PDFReferenceText)):
+                messages = [{**message, "content": [PDFReferenceText(content[0]), *content[1:]]}]
+    if not isinstance(messages, list):
+        return ReferenceProjection([], instructions, [])
+
+    if not native_reason:
+        messages, _ = await prepare_answer_references(messages, encoder=encoder)
+    projected = []
+    metrics = []
+    sources = []
+    instruction_chars = 0
+    for message in messages:
+        if not isinstance(message, dict):
+            projected.append(message)
+            continue
+        content = message.get("content")
+        if message.get("role") != "user" or not isinstance(content, list):
+            if isinstance(content, str):
+                obs = text_reference_observation(content, "native_role_text")
+                metrics.append({**obs, "section": "native_role_text", "eligible": False})
+            projected.append(message)
+            continue
+        parts = []
+        for part in content:
+            instruction = instruction_original(part)
+            if instruction is not None:
+                instruction_chars += len(instruction.source)
+            if native_reason and isinstance(part, PDFReferenceText):
+                metrics.append(original_observation(part, native_reason))
+                if instruction is None:
+                    parts.append(part.original if isinstance(part, PreparedPDFReference) else part)
+                continue
+            if isinstance(part, PreparedPDFReference):
+                if instruction is not None and part.document is not None:
+                    sources.append(instruction.source)
+                for source_part, document, observation in part.segments:
+                    metrics.append(dict(observation))
+                    if document is not None:
+                        parts.append(document)
+                    elif source_part is not None and instruction_original(source_part) is None:
+                        parts.append(source_part)
+            else:
+                observation = native_reference_observation(part)
+                if observation:
+                    metrics.append(observation)
+                parts.append(part)
+        if parts or not content:
+            projected.append({**message, "content": parts})
+    if instructions:
+        obs = text_reference_observation(instructions, "trusted_instruction")
+        obs.update(section="system_instruction", eligible=False,
+                   source_chars=max(0, len(instructions) - instruction_chars))
+        metrics.append(obs)
+    reduced = strip_document_instructions(instructions, sources)
+    return ReferenceProjection(projected, reduced, metrics)

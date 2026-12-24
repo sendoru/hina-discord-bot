@@ -57,6 +57,14 @@ def modality_support(data, modality):
     return modality in inputs if isinstance(inputs, list) else None
 
 
+async def native_pdf_support(catalog, model):
+    """Only explicit Gemini models with advertised native file input qualify."""
+    slug = catalog_model_slug(model)
+    if not slug or not slug.startswith("google/gemini-"):
+        return False
+    return modality_support(await bounded_model(catalog, model), "file")
+
+
 def selected_provider(response):
     metadata = getattr(response, "openrouter_metadata", None)
     endpoints = metadata.get("endpoints") if isinstance(metadata, dict) else None
@@ -233,6 +241,8 @@ async def validate_request(catalog, request, preferences):
             if kind in {"input_image", "input_audio"}:
                 modalities.add(kind[6:])
             if kind == "input_file":
+                # External/arbitrary file parts remain forbidden. The adapter adds
+                # only its own verified native PDF after this validation.
                 raise ValueError("OpenRouter file transport is unavailable")
     if not (requirements or modalities):
         return

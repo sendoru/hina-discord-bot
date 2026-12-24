@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from hina_bot.ai import decisions
-from hina_bot.ai.pdf_transport import GeminiInlinePDF, text_reference_observation
+from hina_bot.ai.pdf_transport import InlinePDF, text_reference_observation
 
 
 @pytest.mark.asyncio
@@ -20,7 +20,7 @@ async def test_decision_pdf_preserves_question_and_candidate_ids_and_sends_once(
         encoded.extend(json.loads(line) for line in source.splitlines())
         if mode == "failed":
             return None, text_reference_observation(source, "unsupported_glyph")
-        pdf = GeminiInlinePDF(b"X" * decisions.MAX_REQUEST_BYTES if mode == "size" else b"PDF", 1)
+        pdf = InlinePDF(b"X" * decisions.MAX_REQUEST_BYTES if mode == "size" else b"PDF", 1)
         obs = text_reference_observation(source, "")
         obs.update(transport="pdf", pages=1, pdf_bytes=len(pdf.pdf))
         return pdf, obs
@@ -72,7 +72,7 @@ async def test_pdf_http_error_does_not_retry(monkeypatch):
     async def encode(source):
         obs = text_reference_observation(source, "")
         obs.update(transport="pdf", pages=1, pdf_bytes=3)
-        return GeminiInlinePDF(b"PDF", 1), obs
+        return InlinePDF(b"PDF", 1), obs
 
     monkeypatch.setattr(decisions, "encode_reference", encode)
     calls = []
@@ -103,7 +103,7 @@ async def test_partial_candidates_keep_one_document_and_exact_candidate_records(
         if "unrenderable" in source:
             observation["fallback"] = "unsupported_glyph"
             return None, observation
-        document = GeminiInlinePDF(source.encode(), 1)
+        document = InlinePDF(source.encode(), 1)
         observation.update(transport="pdf", pages=1, pdf_bytes=len(document.pdf))
         return document, observation
 
@@ -134,7 +134,7 @@ async def test_decision_deadline_preserves_verified_sibling(monkeypatch):
             await asyncio.sleep(60)
         obs = text_reference_observation(source, "")
         obs.update(transport="pdf", pages=1, pdf_bytes=len(source))
-        return GeminiInlinePDF(source.encode(), 1), obs
+        return InlinePDF(source.encode(), 1), obs
 
     monkeypatch.setattr(decisions, "encode_reference", encode)
     blocks, observations = await decisions._candidate_pdf_input(

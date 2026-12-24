@@ -34,7 +34,7 @@ def fake_encoder(source):
     if "\U0010ffff" in source:
         observation["fallback"] = "unsupported_glyph"
         return None, observation
-    document = pdf.GeminiInlinePDF(source.encode(), 1)
+    document = pdf.InlinePDF(source.encode(), 1)
     observation.update(transport="pdf", pages=1, pdf_bytes=len(document.pdf))
     return document, observation
 
