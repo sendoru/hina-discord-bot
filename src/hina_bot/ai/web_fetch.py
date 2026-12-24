@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import re
 import socket
 from dataclasses import dataclass
@@ -155,6 +156,18 @@ class PublicWebClient:
             raise LocalToolError("redirect_limit")
         except (aiohttp.ClientError, OSError, TimeoutError) as exc:
             raise LocalToolError("url_fetch_failed") from exc
+
+
+async def get_json(client: PublicWebClient, url: str, hosts: frozenset[str]) -> dict:
+    """Read a bounded JSON object from an explicitly allowed public API."""
+    response = await client.get(url, content_types={"application/json"}, allowed_hosts=hosts)
+    try:
+        data = json.loads(response.body)
+    except (ValueError, RecursionError) as exc:
+        raise LocalToolError("invalid_web_response") from exc
+    if not isinstance(data, dict):
+        raise LocalToolError("invalid_web_response")
+    return data
 
 
 def public_web_session():

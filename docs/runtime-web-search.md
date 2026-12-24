@@ -240,6 +240,15 @@ The optional `scope` argument defaults to `post` (the focal post and its quote).
 For supported models, actual photos from the X CDN are transmitted as validated native image data; Gemini 3+ Interactions may also receive one bounded MP4, with a 30-second maximum processing window. OpenRouter requires affirmative image support from its public model catalog, OpenAI uses its explicit image-capable model list, and Gemini generateContent uses ordinary reference images. On other continuations or if MP4 is too large/unavailable, only a validated thumbnail (if supported) or metadata is returned. Each answer has a shared media budget of four delivered items, six download attempts, and 8 MiB of media across all URL calls; per-image and per-video limits are 4 MiB and 6 MiB. Downloads use only fixed X CDN hosts, never arbitrary externally linked media. Binary media is request-local and not serialized into tool JSON.
 
 
+### YouTube video metadata (P0)
+
+The local `read_url` adapter recognizes video permalinks on `youtube.com` (including watch, Shorts, live and embedded-video URLs), `youtu.be`, and YouTube's privacy-enhanced embed host. It normalizes the video ID to a canonical HTTPS watch URL and discards all other query/fragment data, including playlist and timestamp parameters. It requests only YouTube's public oEmbed JSON endpoint, without a YouTube Data API key, login, script execution, or playlist traversal. Returned iframe markup is used only for identity validation; it is never executed or forwarded.
+
+P0 returns the title, channel name/link and thumbnail metadata, identified as untrusted metadata rather than a transcript or observed video content. If the active provider explicitly supports image input, the thumbnail is downloaded only from an allowlisted YouTube thumbnail CDN and validated/sent through the existing shared media budget. Missing, unsupported or failed thumbnails leave the metadata available. Unavailable or non-embeddable oEmbed results are reported as unavailable without trying alternate access. Only the default scope is supported.
+
+The adapter does **not** retrieve the description, duration, statistics, comments, captions, audio or video content in P0. Native video understanding, timestamp handling and any expanded metadata API are separate work. No new settings or dependencies are needed.
+
+
 URL lookup tools are offered on every answer whenever the resolved URL backend is enabled, including when web search is disabled or the link appears only in reply/history context. Invocation is optional; the existing web-search required policy is unchanged.
 
 ### Runtime budgets
