@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlencode, urlsplit
 
 from .local_tools import LocalMediaOutput, LocalToolError, ToolMediaSupport
-from .web_fetch import PublicWebClient, WebHTTPError, public_url
+from .web_fetch import PublicWebClient, WebHTTPError, get_json, public_url
 from .web_media import MAX_VIDEO_SECONDS, WebMediaBudget
 
 X_HOSTS = frozenset({
@@ -212,17 +212,6 @@ class _EmbedText(HTMLParser):
             self.parts.append(data)
 
 
-async def _get_json(client, url, hosts):
-    response = await client.get(url, content_types={"application/json"}, allowed_hosts=hosts)
-    try:
-        data = json.loads(response.body)
-    except (ValueError, RecursionError) as exc:
-        raise LocalToolError("invalid_web_response") from exc
-    if not isinstance(data, dict):
-        raise LocalToolError("invalid_web_response")
-    return data
-
-
 class XPostAdapter:
     def match(self, url: str) -> XPostTarget | None:
         parts = urlsplit(url)
@@ -240,7 +229,7 @@ class XPostAdapter:
     async def _fx(self, client, target, scope):
         endpoint = "status" if scope == "post" else scope
         async with asyncio.timeout(min(3.5, max(0.01, client.remaining() - 0.2))):
-            raw = await _get_json(
+            raw = await get_json(
                 client, f"https://api.fxtwitter.com/2/{endpoint}/{target.id}", FX_HOST,
             )
         if raw.get("code") != 200:
@@ -285,7 +274,7 @@ class XPostAdapter:
     async def _oembed(self, client, target, scope):
         query = urlencode({"url": target.url, "omit_script": "true", "hide_thread": "true"})
         async with asyncio.timeout(min(2.5, max(0.01, client.remaining() - 0.2))):
-            raw = await _get_json(client, f"https://publish.x.com/oembed?{query}", OEMBED_HOSTS)
+            raw = await get_json(client, f"https://publish.x.com/oembed?{query}", OEMBED_HOSTS)
         try:
             canonical = self.match(public_url(raw.get("url")))
         except LocalToolError:
