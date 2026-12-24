@@ -29,6 +29,7 @@ from .web_fetch import (
 )
 from .web_media import WebMediaBudget
 from .web_x import XPostAdapter
+from .web_youtube import YouTubeVideoAdapter
 
 MAX_CHARS = 12000
 BRAVE_URL = "https://api.search.brave.com/res/v1/web/search"
@@ -97,7 +98,7 @@ class URLAdapter(Protocol[Target]):
                    media_budget: WebMediaBudget) -> dict | LocalMediaOutput: ...
 
 
-URL_ADAPTERS: tuple[URLAdapter[Any], ...] = (XPostAdapter(),)
+URL_ADAPTERS: tuple[URLAdapter[Any], ...] = (XPostAdapter(), YouTubeVideoAdapter())
 
 
 async def fetch_url(url: str, *, scope: str = "post", media_support=None,
