@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hina_bot.ai.prompts import load_prompt
 from hina_bot.core.admin_db import AdminDatabase
 from hina_bot.core.instructions import InstructionRegistry
 
@@ -35,6 +36,29 @@ class InstructionRegistryTests(unittest.TestCase):
 
             registry.remove("meta_guard")
             self.assertEqual([row["id"] for row in registry.list()], ["restraint"])
+            database.close()
+
+    def test_active_text_renders_resource_with_enabled_entries_only(self):
+        database = AdminDatabase.create(":memory:")
+        try:
+            registry = InstructionRegistry(database)
+            registry.add("style", "첫 줄\n둘째 줄 {literal} {{ADMIN_INSTRUCTIONS}}")
+            registry.add("format", "형식 지침")
+            registry.add("disabled", "포함하지 않을 지침")
+            registry.set_enabled("disabled", False)
+
+            template = load_prompt("admin_instructions.md")
+            placeholder = "{{ADMIN_INSTRUCTIONS}}"
+            self.assertEqual(template.count(placeholder), 1)
+            expected_body = (
+                "- [style] 첫 줄\n둘째 줄 {literal} {{ADMIN_INSTRUCTIONS}}\n"
+                "- [format] 형식 지침"
+            )
+            self.assertEqual(registry.active_text(), template.replace(placeholder, expected_body))
+            registry.set_enabled("style", False)
+            registry.set_enabled("format", False)
+            self.assertEqual(registry.active_text(), "")
+        finally:
             database.close()
 
     def test_validation_and_disabled_registry(self):

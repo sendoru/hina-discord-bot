@@ -114,6 +114,10 @@ dashboard reads their persisted rows through the read-only repository, while add
 remove operations are queued and executed by the bot process through `InstructionRegistry` and
 `RuntimeKnowledgeRegistry`.
 
+Active dynamic instructions are trusted administrator response guidance. They take precedence over
+adjustable default style, verbosity, and presentation guidance, not fixed policy, privacy, permissions,
+identity/immersion, or Discord transport constraints. See [Prompt budget](prompt-budget.md).
+
 Registry validation remains authoritative, including instruction active-budget limits, ID/content
 limits, knowledge kind/awareness validation, and keyword/subject bounds. Remove operations require an
 explicit confirmation. Submitted instruction/knowledge bodies are scrubbed from the admin-command row
