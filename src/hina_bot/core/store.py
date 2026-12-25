@@ -242,6 +242,19 @@ class Store:
             user_id, guild_id, since=since, exclude_channel_id=exclude_channel_id,
         )
 
+    def dm_owner_history_sources(self, user_id, *, since, allowed_guild_ids=()):
+        """Admit the owner's locally retained guild exchanges for a private DM only."""
+        sources = []
+        for source in self._conversations.dm_owner_guild_candidates(user_id, since=since):
+            if (allowed_guild_ids and source.guild_id not in allowed_guild_ids
+                    or self.memory_mode(source) not in {"normal", "read_only"}
+                    or not self.chat_log_enabled(source)):
+                continue
+            sources.append(source)
+            if len(sources) >= self.history_turns:
+                break
+        return sources
+
     def interaction_history(self, scope: Scope) -> dict | None:
         from .interaction_chronology import read_history
 
