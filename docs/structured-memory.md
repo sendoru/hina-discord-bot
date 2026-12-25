@@ -234,7 +234,8 @@ another user's memory to enter the DM.
 
 `PUBLIC_SERVER_MEMORY_IN_DM` controls automatic recent retained owner conversation history from
 public and private guild channels/threads in DM (see [recent personal conversations](cross-channel-recent-context.md))
-and, separately, the public-server sources eligible for interaction-history lookup. It does not control structured-memory access:
+and the explicit retained-owner lookup (mode=owner), as well as the separately verified public-server
+sources eligible for live interaction-history lookup. It does not control structured-memory access:
 the owner's DM aggregates all of that owner's structured memory.
 
 ### Reviewed disclosure backfill (#554)

@@ -170,6 +170,41 @@ class ConversationRepository:
             for row in rows
         ]
 
+    def dm_owner_history_page(self, scope, sources, *, lower, upper, oldest, query, limit):
+        """Project only retained exchange text and source labels; no internal prompt or archive."""
+        if scope.guild_id is not None:
+            raise ValueError("Owner history requires a DM destination")
+        allowed = {
+            source.conversation: source for source in sources
+            if source.user_id == scope.user_id
+            and (source.guild_id is not None or source.conversation == scope.conversation)
+        }
+        if not allowed or lower >= upper:
+            return []
+        # SQLite's built-in lower() is ASCII-only. Use literal Unicode casefold
+        # matching on the retained text, not LIKE wildcards or Discord's search index.
+        conditions = ""
+        params = [str(scope.user_id), json.dumps(list(allowed)), lower, upper]
+        if query:
+            self.db.create_function("hina_history_casefold", 1, str.casefold, deterministic=True)
+            conditions = """AND (instr(hina_history_casefold(content), ?) > 0
+                                 OR instr(hina_history_casefold(reply), ?) > 0)"""
+            params.extend((query, query))
+        direction = "ASC" if oldest else "DESC"
+        rows = self.db.execute(
+            f"""SELECT scope, message_id, name, content, reply, created_at FROM turns
+                WHERE user_id=? AND scope IN (SELECT value FROM json_each(?))
+                AND message_id=CAST(CAST(message_id AS INTEGER) AS TEXT)
+                AND CAST(message_id AS INTEGER)>? AND CAST(message_id AS INTEGER)<?
+                AND COALESCE(json_extract(CASE WHEN json_valid(context_provenance)
+                    THEN context_provenance ELSE '{{}}' END, '$.source_trigger_kind'), '')
+                    NOT IN ('withdrawn','bot')
+                {conditions}
+                ORDER BY CAST(message_id AS INTEGER) {direction} LIMIT ?""",
+            (*params, limit),
+        ).fetchall()
+        return [(allowed[row["scope"]], row) for row in rows]
+
     def chat_history_records(self, scope: Scope, message_ids):
         """Read bounded source records; callers must verify live access before disclosure.
 

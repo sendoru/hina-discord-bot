@@ -62,6 +62,7 @@ disclosure boundary.
    automatic `public_server_context` injection is needed; the legacy field may still
    be read in older traces or supplied by offline evaluation callers.
 
-The storage schema, raw retention, explicit history tools (including their live Discord
-permissions), structured memories and reset policy are unchanged. Public origin does not permit exposing another server's dialogue in
+The storage schema, raw retention, structured memories and reset policy are unchanged.
+The explicit DM owner history mode (see [history tool](chat-history-tool.md)) uses the same
+retained source policy without automatic recency limits. Live Discord permissions remain unchanged. Public origin does not permit exposing another server's dialogue in
 a guild. Current-channel questions use source metadata rather than keyword filtering.

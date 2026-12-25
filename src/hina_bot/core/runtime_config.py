@@ -61,7 +61,7 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "call_prefixes": "메시지 시작에서 히나 호출로 인식할 접두어 목록입니다. 순서가 유지되며 각 접두어는 최대 32자입니다.",
     "dm_always_reply": "DM에서 호출어·멘션 없이 보낸 일반 메시지에도 항상 답할지 정합니다.",
     "always_reply_channel_ids": "호출어 없이도 사람의 일반 메시지에 답하는 서버 채널 ID 목록입니다.",
-    "public_memory_in_dm": "본인 DM 답변에 공개/비공개 서버에서 같은 사용자와 나눈 저장된 완료 대화를 추가 참고할지 정합니다. 출처의 memory/chatlog 및 서버 허용 설정은 유지되며, 명시적 기록 조회의 공개 채널 제한은 변경하지 않습니다.",
+    "public_memory_in_dm": "본인 DM에서 공개/비공개 서버에서 같은 사용자와 나눈 완료 대화를 자동 참고하거나 mode=owner로 조회할지 정합니다. 출처의 memory/chatlog 및 서버 허용 설정은 유지되며, Discord 원문의 열람 정책과는 별개입니다.",
     "external_context_policy": "외부 LLM provider로 보낼 수 있는 대화 문맥의 최종 프라이버시 경계를 정합니다.",
     "chat_web_search": "일반 답변의 웹 검색을 허용할지 정합니다.",
     "web_search_backend": "웹 검색 실행 방식입니다. local은 Brave API 키가 필요합니다.",
