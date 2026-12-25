@@ -104,6 +104,8 @@ def _response_diagnostic_fields(response, *, has_visible_text: bool | None = Non
             else "text"} if reference_transport is not None or getattr(response, "_hina_gemini_api", None) else {}),
         **({"reference_transport": response._hina_reference_transport}
            if getattr(response, "_hina_reference_transport", None) else {}),
+        **({"visual_delivery": response._hina_visual_delivery}
+           if getattr(response, "_hina_visual_delivery", None) else {}),
         "response_has_visible_text": bool(has_visible_text),
         "response_output_types": _response_output_types(response),
         **(
@@ -548,6 +550,8 @@ class UsageLogger:
             row.update(status="error", error_type=type(exc).__name__)
             row.update(_provider_error_fields(exc))
             record_partial_attempts()
+            if getattr(exc, "_hina_visual_delivery", None):
+                row["visual_delivery"] = exc._hina_visual_delivery
             raise
         finally:
             if trace_token is not None:

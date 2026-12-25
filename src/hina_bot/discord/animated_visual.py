@@ -8,6 +8,7 @@ import math
 import subprocess
 import tempfile
 import time
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 
@@ -116,17 +117,29 @@ def _run(command: list[str], deadline: float) -> bytes:
         raise AnimationError("animation_decode_failed") from exc
 
 
+@dataclass(frozen=True)
+class SampledVideo:
+    frames: list[Image.Image]
+    native_data: bytes = b""
+    duration_seconds: int = 0
+    native_reason: str = ""
+
+
 def video_frames(data: bytes) -> list[Image.Image]:
-    """Decode only a short MP4's video track; never let FFmpeg fetch external media."""
+    return video_media(data).frames
+
+
+def video_media(data: bytes, *, native_budget: int = 0) -> SampledVideo:
+    """Sample a short MP4 and optionally retain a bounded, silent MP4 copy."""
     if not is_mp4(data):
         raise AnimationError("unsupported_video")
     try:
-        return _decode_video(data)
+        return _decode_video(data, native_budget=native_budget)
     except OSError as exc:
         raise AnimationError("animation_decode_failed") from exc
 
 
-def _decode_video(data: bytes) -> list[Image.Image]:
+def _decode_video(data: bytes, *, native_budget: int) -> SampledVideo:
     deadline = time.monotonic() + VIDEO_TIMEOUT_SECONDS
     # Seekable file is needed for MP4s with their moov atom at the end.
     with tempfile.TemporaryDirectory(prefix="hina-video-") as directory:
@@ -139,7 +152,7 @@ def _decode_video(data: bytes) -> list[Image.Image]:
         ]
         probe = _run([
             "ffprobe", *options, "-threads", "1", "-select_streams", "v:0",
-            "-show_entries", "stream=width,height,duration:format=duration",
+            "-show_entries", "stream=width,height,duration,codec_name:format=duration",
             "-of", "json", path,
         ], deadline)
         try:
@@ -175,7 +188,32 @@ def _decode_video(data: bytes) -> list[Image.Image]:
                 raise AnimationError("animation_decode_failed") from exc
         if len(frames) < 2:
             raise AnimationError("animation_decode_failed")
-        return frames
+        if native_budget <= 0:
+            return SampledVideo(frames, native_reason="native_not_requested")
+        if len(data) > native_budget:
+            return SampledVideo(frames, native_reason="native_byte_budget")
+        # Restrict native video to widely supported H.264 and remove every
+        # other stream (including audio). No transcode or extra decode pass.
+        if stream.get("codec_name") != "h264":
+            return SampledVideo(frames, native_reason="native_codec_unsupported")
+        output = Path(directory) / "silent.mp4"
+        try:
+            _run([
+                "ffmpeg", *options, "-threads", "1", "-i", path,
+                "-map", "0:v:0", "-an", "-sn", "-dn",
+                "-map_metadata", "-1", "-map_chapters", "-1",
+                "-t", str(MAX_DURATION_SECONDS), "-c:v", "copy", "-movflags", "+faststart",
+                "-f", "mp4", str(output),
+            ], deadline)
+            if output.stat().st_size > native_budget:
+                return SampledVideo(frames, native_reason="native_byte_budget")
+            native = output.read_bytes()
+            if not is_mp4(native):
+                return SampledVideo(frames, native_reason="native_remux_failed")
+            return SampledVideo(frames, native, math.ceil(duration))
+        except (AnimationError, OSError):
+            # A remux failure must never discard the already decoded frames.
+            return SampledVideo(frames, native_reason="native_remux_failed")
 
 
 def frame_sheet(frames: list[Image.Image]) -> bytes:

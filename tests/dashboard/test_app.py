@@ -207,6 +207,12 @@ def dashboard_client(tmp_path):
                 "model_tier": "fast",
                 "total_tokens": 12,
                 "status": "completed",
+                "visual_delivery": [{
+                    "message_id": "55", "source": "embed", "context_kind": "current_message",
+                    "original_mime_type": "video/mp4", "delivered_mime_type": "image/png",
+                    "delivery": "frame_sheet", "frame_count": 6, "duration_seconds": None,
+                    "fallback_reason": "native_model_unsupported",
+                }],
             }
         ],
     )
@@ -772,3 +778,13 @@ def test_trace_sections_and_mobile_results_are_available(tmp_path):
         assert 'class="mobile-result-list"' in response.text
         assert 'class="mobile-result-card"' in response.text
         assert "메타데이터" in response.text
+
+
+def test_trace_shows_actual_visual_delivery(tmp_path):
+    client = dashboard_client(tmp_path)
+    response = client.get("/traces/trace-ui")
+    assert response.status_code == 200
+    assert "<strong>Visual:</strong>" in response.text
+    assert "video/mp4 → image/png" in response.text
+    assert "6 frames" in response.text
+    assert "native_model_unsupported" in response.text

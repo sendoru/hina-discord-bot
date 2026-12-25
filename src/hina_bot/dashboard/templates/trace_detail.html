@@ -454,6 +454,13 @@
       <p>Provider-reported modality tokens (may be cumulative):
       {{ item.row.get("provider_modality_tokens") }}</p>
       {% endif %}
+      {% for visual in item.row.get("visual_delivery", []) %}
+      <p><strong>Visual:</strong> {{ visual.source }} · {{ visual.context_kind }}
+        · {{ visual.message_id or "—" }} · {{ visual.original_mime_type }} → {{ visual.delivered_mime_type or "—" }}
+        · {{ visual.delivery }}{% if visual.frame_count is not none %} · {{ visual.frame_count }} frames{% endif %}
+        {% if visual.duration_seconds is not none %} · {{ visual.duration_seconds }} s (limit){% endif %}
+        {% if visual.fallback_reason %} · {{ visual.fallback_reason }}{% endif %}</p>
+      {% endfor %}
       {% for observation in item.row.get("reference_transport") or decision.get("reference_transport") or [] %}
       <p>{{ observation.get("section", "reference") }} · Gemini {{ observation.transport }} · {{ observation.source_chars }} chars ·
         {{ observation.pages }} pages · {{ observation.pdf_bytes }} bytes ·

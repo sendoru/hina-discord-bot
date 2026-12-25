@@ -7,7 +7,7 @@ import logging
 import re
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import BytesIO
 from threading import BoundedSemaphore
 from urllib.parse import urlsplit
@@ -27,6 +27,7 @@ from .animated_visual import (
     is_mp4,
     may_be_animated,
     video_frames,
+    video_media,
 )
 
 log = logging.getLogger("hina")
@@ -124,7 +125,7 @@ class VisionFetchCache:
 
     def put(self, key, visuals):
         visuals = tuple(visuals)
-        size = sum(len(item.data) for item in visuals)
+        size = sum(item.retained_bytes() for item in visuals)
         self._remove(key)
         if size > self.max_bytes or self.max_entries <= 0:
             return
@@ -216,29 +217,54 @@ def fit_visual_bytes(data: bytes, budget: int) -> tuple[bytes, str, str]:
     return b"", "", "compression_budget"
 
 
+@dataclass(frozen=True)
+class PreparedVisual:
+    data: bytes
+    mime: str
+    reason: str
+    frames: int = 0
+    native_data: bytes = b""
+    duration: int = 0
+    native_reason: str = ""
+
+
 def _prepare_visual_in_worker(
-    data: bytes, budget: int, *, allow_video: bool = False,
-) -> tuple[bytes, str, str, int]:
+    data: bytes, budget: int, *, allow_video: bool = False, retain_native: bool = False,
+) -> PreparedVisual:
     # Preflight runs before the generation semaphore; cap concurrent image/video decodes.
     with _COMPRESSION_SLOTS:
         if len(data) > MAX_SOURCE_VISUAL_BYTES:
-            return b"", "", "source_size_limit", 0
+            return PreparedVisual(b"", "", "source_size_limit")
+        native_data, duration, native_reason = b"", 0, ""
         try:
             if allow_video and is_mp4(data):
-                frames = video_frames(data)
+                if retain_native:
+                    sampled = video_media(data, native_budget=budget)
+                    frames = sampled.frames
+                    native_data = sampled.native_data
+                    duration = sampled.duration_seconds
+                    native_reason = sampled.native_reason
+                else:
+                    frames = video_frames(data)
+                    native_reason = "native_not_requested"
             elif may_be_animated(data, _sniff_image_mime(data)):
                 frames = image_frames(data)
+                native_reason = "native_format_unsupported"
             else:
                 frames = []
             if frames:
                 fitted, mime, reason = fit_visual_bytes(frame_sheet(frames), budget)
-                return fitted, mime, "animation_sampled" if fitted else reason, len(frames)
+                if len(fitted) + len(native_data) > budget:
+                    native_data, duration, native_reason = b"", 0, "native_byte_budget"
+                return PreparedVisual(
+                    fitted, mime, "animation_sampled" if fitted else reason,
+                    len(frames), native_data, duration, native_reason,
+                )
             if allow_video:
-                return b"", "", "unsupported_video", 0
+                return PreparedVisual(b"", "", "unsupported_video")
         except AnimationError as exc:
-            return b"", "", str(exc), 0
-        fitted, mime, reason = fit_visual_bytes(data, budget)
-        return fitted, mime, reason, 0
+            return PreparedVisual(b"", "", str(exc))
+        return PreparedVisual(*fit_visual_bytes(data, budget))
 
 
 def _emoji_candidates(content: str):
@@ -447,6 +473,7 @@ async def collect_visual_inputs(
     embed_downloader=_download_embed,
     max_context_messages: int = MAX_CONTEXT_VISUAL_MESSAGES,
     diagnostics: dict[str, int] | None = None,
+    retain_native_video: bool = False,
 ) -> list[VisualInput]:
     """Fetch visuals only from the current message and already-selected message context."""
     limits = limits or VisionLimits()
@@ -455,7 +482,11 @@ async def collect_visual_inputs(
     used = 0
     seen_message_ids: set[str] = set()
 
+    last_failure = ""
+
     def note(reason: str) -> None:
+        nonlocal last_failure
+        last_failure = reason
         if diagnostics is not None:
             diagnostics[reason] = diagnostics.get(reason, 0) + 1
 
@@ -470,7 +501,7 @@ async def collect_visual_inputs(
         *,
         uri: str = "",
         allow_video: bool = False,
-        animation_frame_count: int = 0,
+        preview_reason: str = "",
     ) -> bool:
         nonlocal used
         if not has_room(source):
@@ -483,14 +514,18 @@ async def collect_visual_inputs(
             return False
         budget = min(limits.max_image_bytes, limits.max_total_bytes - used)
         original_size = len(data)
+        original_mime = "video/mp4" if allow_video and is_mp4(data) else _sniff_image_mime(data) or ""
         if (allow_video or original_size > budget
                 or may_be_animated(data, _sniff_image_mime(data))):
-            data, mime, reason, sampled = await asyncio.to_thread(
+            prepared = await asyncio.to_thread(
                 _prepare_visual_in_worker, data, budget, allow_video=allow_video,
+                retain_native=retain_native_video and metadata["reference_strength"] in {
+                    "current_message", "explicit_reply", "prior_explicit_reply",
+                },
             )
-            animation_frame_count = sampled or animation_frame_count
         else:
-            data, mime, reason = fit_visual_bytes(data, budget)
+            prepared = PreparedVisual(*fit_visual_bytes(data, budget))
+        data, mime, reason = prepared.data, prepared.mime, prepared.reason
         if not data:
             note(reason)
             log.warning(
@@ -510,11 +545,16 @@ async def collect_visual_inputs(
             source=source,
             name=name,
             uri=uri,
-            animation_frame_count=animation_frame_count,
+            animation_frame_count=prepared.frames,
+            original_mime_type=original_mime,
+            native_video_data=prepared.native_data,
+            native_video_duration_seconds=prepared.duration,
+            native_video_reason=prepared.native_reason,
+            animation_preview_reason=preview_reason,
             **metadata,
         ))
         counts[source] += 1
-        used += len(data)
+        used += result[-1].retained_bytes()
         return True
 
     async def collect_message(
@@ -573,7 +613,7 @@ async def collect_visual_inputs(
             if candidate is not None:
                 remote.append((candidate[0], "sticker", candidate[1]))
 
-        async def download_and_add(url, source, name, *, allow_video=False):
+        async def download_and_add(url, source, name, *, allow_video=False, preview_reason=""):
             if not has_room(source):
                 note("quota_or_total_budget")
                 log.info("Visual skipped: source=%s reason=quota_or_total_budget", source)
@@ -596,6 +636,7 @@ async def collect_visual_inputs(
                 return False
             return await add_bytes(
                 data, source, name, metadata, uri=url, allow_video=allow_video,
+                preview_reason=preview_reason,
             )
 
         for url, source, name in remote:
@@ -604,9 +645,17 @@ async def collect_visual_inputs(
             if not has_room("embed"):
                 note("quota_or_total_budget")
                 break
+            preview_reason = ""
             for url, name, allow_video in candidates:
-                if await download_and_add(url, "embed", name, allow_video=allow_video):
+                if not allow_video and name.startswith("GIF ") and not preview_reason:
+                    preview_reason = "video_proxy_unavailable"
+                if await download_and_add(
+                    url, "embed", name, allow_video=allow_video,
+                    preview_reason=preview_reason,
+                ):
                     break  # At most one visual per embed, even with fallbacks.
+                if allow_video:
+                    preview_reason = last_failure or "video_unavailable"
         return len(result) - before
 
     await collect_message(
@@ -633,27 +682,28 @@ async def collect_visual_inputs(
             # Otherwise an already compressed image could outlive a runtime budget increase.
             key = (
                 getattr(channel, "id", None), ref.message_id, inline_emojis,
-                limits, used, tuple(counts.items()),
+                limits, used, tuple(counts.items()), retain_native_video and ref.reference_strength in {
+                    "current_message", "explicit_reply", "prior_explicit_reply",
+                },
             )
             cached = cache.get(key) if cache is not None else None
             if cached is not None:
                 seen_message_ids.add(ref.message_id)
                 before = len(result)
                 for item in cached:
-                    await add_bytes(
-                        item.data, item.source, item.name,
-                        {
-                            "context_kind": ref.context_kind,
-                            "reference_strength": ref.reference_strength,
-                            "message_id": item.message_id,
-                            "author_name": item.author_name,
-                            "author_user_id": item.author_user_id,
-                            "message_content": item.message_content,
-                            "at": item.at,
-                        },
-                        uri=item.uri,
-                        animation_frame_count=item.animation_frame_count,
-                    )
+                    # Cache key includes the remaining budgets and native retention
+                    # policy. Reuse original prepared bytes without decoding again.
+                    if not has_room(item.source) or item.retained_bytes() > min(
+                        limits.max_image_bytes, limits.max_total_bytes - used
+                    ):
+                        note("quota_or_total_budget")
+                        continue
+                    result.append(replace(
+                        item, context_kind=ref.context_kind,
+                        reference_strength=ref.reference_strength,
+                    ))
+                    counts[item.source] += 1
+                    used += item.retained_bytes()
                 if len(result) > before:
                     accepted_context_messages += 1
                 continue

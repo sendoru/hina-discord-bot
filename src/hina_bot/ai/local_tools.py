@@ -17,7 +17,7 @@ from hina_bot.core.config import DEFAULT_LOCAL_TOOL_MAX_ROUNDS, LOCAL_TOOL_ROUND
 from .openai_capabilities import supports_reference_image
 from .openrouter_capabilities import selected_provider
 from .prompts import load_prompt
-from .provider_contract import stored_interaction_id
+from .provider_contract import stored_interaction_id, supports_native_gemini_video
 from .reference_context_blocks import REFERENCE_PREFIX, WEB_MEDIA_REFERENCE_PREFIX
 
 JsonObject = dict[str, Any]
@@ -27,9 +27,7 @@ HISTORY_MEDIA_TOOL_NAME = "get_message_media"
 
 def supports_history_media(provider: str, model: str) -> bool:
     """Only known Gemini 3+ multimodal function-result models are enabled."""
-    return provider == "gemini" and str(model).removeprefix("models/").startswith(
-        ("gemini-3", "gemini-4")
-    )
+    return supports_native_gemini_video(provider, model)
 
 
 @dataclass(frozen=True)

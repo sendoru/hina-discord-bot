@@ -1,3 +1,4 @@
+import asyncio
 import shutil
 import subprocess
 from io import BytesIO
@@ -136,6 +137,7 @@ async def test_gifv_failed_video_falls_back_to_preview():
     assert result[0].animation_frame_count == 0
     assert result[0].data == preview()
     assert "GIF" in result[0].name
+    assert result[0].animation_preview_reason == "unsupported_video"
 
 
 async def test_gifv_untrusted_video_does_not_get_fetched():
@@ -206,3 +208,82 @@ async def test_gifv_video_only_is_a_visual_but_other_video_embeds_are_not(mp4):
     assert not message_has_visual(message)
     assert await collect_visual_inputs(message, embed_downloader=fetch) == []
     fetch.assert_not_awaited()
+
+
+@pytest.fixture
+def h264_with_audio(tmp_path):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg not installed")
+    path = tmp_path / "audio.mp4"
+    raw = b"".join(
+        Image.new("RGB", (32, 24), color).tobytes() * 6
+        for color in ("black", "red", "blue")
+    )
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24",
+        "-video_size", "32x24", "-framerate", "6", "-i", "pipe:0",
+        "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        "-shortest", str(path),
+    ], input=raw, check=True, timeout=10)
+    return path.read_bytes()
+
+
+async def test_native_gifv_removes_audio_tracks_and_retains_sheet(h264_with_audio, tmp_path):
+    import json
+
+    fetch = AsyncMock(return_value=h264_with_audio)
+    message = NS(id=7, content="link", attachments=[], stickers=[], embeds=[gifv()])
+    result = await collect_visual_inputs(message, embed_downloader=fetch, retain_native_video=True)
+    assert len(result) == 1
+    visual = result[0]
+    assert visual.original_mime_type == "video/mp4"
+    assert visual.animation_frame_count >= 2
+    assert visual.native_video_duration_seconds == 3
+    assert visual.native_video_data
+    path = tmp_path / "silent.mp4"
+    path.write_bytes(visual.native_video_data)
+    probe = await asyncio.to_thread(subprocess.check_output, [
+        "ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "json", str(path),
+    ], timeout=5)
+    assert json.loads(probe)["streams"] == [{"codec_type": "video"}]
+    assert len(await asyncio.to_thread(video_frames, visual.native_video_data)) >= 2
+    assert visual.retained_bytes() == len(visual.data) + len(visual.native_video_data)
+    budget = len(visual.data)
+    limited = await collect_visual_inputs(
+        message, embed_downloader=fetch, retain_native_video=True,
+        limits=VisionLimits(max_total_bytes=budget, max_image_bytes=budget),
+    )
+    assert len(limited) == 1
+    assert limited[0].native_video_reason == "native_byte_budget"
+    assert not limited[0].native_video_data
+    assert limited[0].retained_bytes() <= budget
+
+
+async def test_native_gifv_unsupported_codec_uses_frames(mp4):
+    message = NS(content="link", attachments=[], stickers=[], embeds=[gifv()])
+    [visual] = await collect_visual_inputs(
+        message, embed_downloader=AsyncMock(return_value=mp4), retain_native_video=True,
+    )
+    assert not visual.native_video_data
+    assert visual.animation_frame_count >= 2
+    assert visual.native_video_reason == "native_codec_unsupported"
+
+
+async def test_native_historical_cache_preserves_both_formats_and_policy(h264_with_audio):
+    old = NS(id=10, content="link", attachments=[], stickers=[], embeds=[gifv()])
+    channel = NS(id=1, fetch_message=AsyncMock(return_value=old))
+    message = NS(id=11, content="", channel=channel, attachments=[], stickers=[])
+    ref = VisualContextRef("10", "reply_origin_source", "prior_explicit_reply")
+    weak = VisualContextRef("10", "recent_channel_message", "passive_recent")
+    fetch = AsyncMock(return_value=h264_with_audio)
+    cache = VisionFetchCache()
+    kwargs = {"cache": cache, "embed_downloader": fetch, "retain_native_video": True}
+    first = await collect_visual_inputs(message, context_refs=[ref], **kwargs)
+    second = await collect_visual_inputs(message, context_refs=[ref], **kwargs)
+    assert first == second and first[0].native_video_data
+    assert cache.total_bytes == first[0].retained_bytes()
+    fetch.assert_awaited_once()
+    passive = await collect_visual_inputs(message, context_refs=[weak], **kwargs)
+    assert not passive[0].native_video_data
+    assert cache.total_bytes == first[0].retained_bytes() + passive[0].retained_bytes()

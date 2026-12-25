@@ -11,6 +11,7 @@ from .audio import AUDIO_INPUT_POLICY, CURRENT_AUDIO_INPUTS, augment_audio_input
 from .discord_emoji_input import normalize_custom_emoji_text
 from .openai_capabilities import supports_reference_image
 from .prompts import load_prompt
+from .provider_contract import supports_native_gemini_video
 from .reference_context_blocks import is_web_media_reference
 
 VISION_INPUT_POLICY = load_prompt("vision_input.md")
@@ -106,6 +107,21 @@ class VisualInput:
     at: str = ""
     uri: str = ""
     animation_frame_count: int = 0
+    original_mime_type: str = ""
+    native_video_data: bytes = b""
+    native_video_duration_seconds: int = 0
+    native_video_reason: str = ""
+    animation_preview_reason: str = ""
+
+    def retained_bytes(self) -> int:
+        return len(self.data) + len(self.native_video_data)
+
+    def video_block(self) -> dict:
+        return {
+            "type": "input_video",
+            "video_url": "data:video/mp4;base64," + base64.b64encode(self.native_video_data).decode("ascii"),
+            "_hina_video_limit": self.native_video_duration_seconds,
+        }
 
     def data_url(self) -> str:
         encoded = base64.b64encode(self.data).decode("ascii")
@@ -129,7 +145,7 @@ class VisualInput:
             return "high"
         return "medium"
 
-    def label(self, index: int) -> str:
+    def label(self, index: int, *, native_video: bool = False) -> str:
         source = {
             "attachment": "첨부 이미지",
             "emoji": "커스텀 이모지",
@@ -151,7 +167,10 @@ class VisualInput:
         name = " ".join(self.name.split())[:80]
         author = " ".join(self.author_name.split())[:80]
         details = [strength] if strength else []
-        if self.animation_frame_count:
+        if native_video:
+            source = "Discord GIF 애니메이션 영상"
+            details.append("무음 영상")
+        elif self.animation_frame_count:
             details.append(f"애니메이션 시간순 샘플 {self.animation_frame_count}프레임")
         if author:
             details.append(f"작성자 {author}")
@@ -167,16 +186,78 @@ CURRENT_VISUAL_INPUTS: ContextVar[tuple[VisualInput, ...]] = ContextVar(
     "current_visual_inputs", default=()
 )
 VISION_REQUEST_ACTIVE: ContextVar[bool] = ContextVar("vision_request_active", default=False)
+NATIVE_VIDEO_REJECTED: ContextVar[bool] = ContextVar("native_video_rejected", default=False)
+
+
+def _select_native_video(visuals, *, supported: bool) -> VisualInput | None:
+    if not supported or NATIVE_VIDEO_REJECTED.get():
+        return None
+    # Native video adds token/latency cost. Only one strongly referenced GIFV,
+    # preferring the current message over older explicitly referenced messages.
+    for visual in sorted(visuals, key=lambda item: item.context_kind != "current_message"):
+        if (visual.native_video_data and 0 < visual.native_video_duration_seconds <= 30
+                and visual.reference_strength in {
+                    "current_message", "explicit_reply", "prior_explicit_reply",
+                }):
+            return visual
+    return None
+
+
+def _delivery_metadata(all_visuals, delivered, native, *, supported, stored, has_target):
+    actual_ids = {id(visual) for visual in delivered}
+    rows = []
+    for visual in all_visuals:
+        if stored:
+            mode, mime, reason = "not_resent", "", "stored_interaction"
+        elif id(visual) not in actual_ids:
+            mode, mime, reason = "omitted", "", "model_image_unsupported"
+        elif not has_target:
+            mode, mime, reason = "omitted", "", "no_user_input_target"
+        elif visual is native:
+            mode, mime, reason = "native_video", "video/mp4", ""
+        elif visual.animation_frame_count:
+            mode, mime = "frame_sheet", visual.mime_type
+            if not supported:
+                reason = "native_model_unsupported"
+            elif NATIVE_VIDEO_REJECTED.get() and visual.native_video_data:
+                reason = "native_provider_rejected"
+            elif visual.native_video_data:
+                reason = "native_request_limit"
+            elif visual.reference_strength not in {
+                "current_message", "explicit_reply", "prior_explicit_reply",
+            }:
+                reason = "native_weak_context"
+            else:
+                reason = visual.native_video_reason or "native_unavailable"
+        else:
+            mode = "preview" if visual.animation_preview_reason else "image"
+            mime, reason = visual.mime_type, visual.animation_preview_reason
+        rows.append({
+            "message_id": visual.message_id, "source": visual.source,
+            "context_kind": visual.context_kind,
+            "original_mime_type": visual.original_mime_type or visual.mime_type,
+            "delivery": mode, "delivered_mime_type": mime,
+            "frame_count": visual.animation_frame_count if mode == "frame_sheet" else None,
+            "duration_seconds": visual.native_video_duration_seconds if mode == "native_video" else None,
+            "fallback_reason": reason,
+        })
+    return rows
+
 
 
 def _visual_blocks(
     visuals: list[VisualInput],
     *,
     include_media_resolution: bool = False,
+    native_video: VisualInput | None = None,
 ) -> list[dict]:
     blocks = []
     for index, visual in enumerate(visuals, 1):
-        blocks.append({"type": "input_text", "text": visual.label(index)})
+        use_native = visual is native_video
+        blocks.append({"type": "input_text", "text": visual.label(index, native_video=use_native)})
+        if use_native:
+            blocks.append(visual.video_block())
+            continue
         image = {
             "type": "input_image",
             "image_url": visual.input_url(),
@@ -199,6 +280,7 @@ def _historical_visual_blocks(
     visuals: list[VisualInput],
     *,
     include_media_resolution: bool = False,
+    native_video: VisualInput | None = None,
 ) -> list[dict]:
     """Attach historical images to reference data, not as new conversation turns."""
     grouped: dict[str, list[VisualInput]] = {}
@@ -236,7 +318,7 @@ def _historical_visual_blocks(
             ),
         })
         blocks.extend(
-            _visual_blocks(group, include_media_resolution=include_media_resolution)
+            _visual_blocks(group, include_media_resolution=include_media_resolution, native_video=native_video)
         )
     return blocks
 
@@ -301,6 +383,7 @@ def _augment_input(
     visuals: tuple[VisualInput, ...],
     *,
     include_media_resolution: bool = False,
+    native_video: VisualInput | None = None,
 ):
     if not isinstance(input_value, list):
         return input_value
@@ -338,6 +421,7 @@ def _augment_input(
         historical_blocks = _historical_visual_blocks(
             historical,
             include_media_resolution=include_media_resolution,
+            native_video=native_video,
         )
         if reference_index == target:
             # Fallback for callers without a separate reference envelope: leave the
@@ -354,7 +438,7 @@ def _augment_input(
     item = dict(items[target])
     content = _content_blocks(item.get("content", ""))
     content.extend(
-        _visual_blocks(current, include_media_resolution=include_media_resolution)
+        _visual_blocks(current, include_media_resolution=include_media_resolution, native_video=native_video)
     )
     item["content"] = content
     items[target] = item
@@ -375,6 +459,7 @@ class _VisionResponses:
 
     async def create(self, **kwargs):
         visuals = CURRENT_VISUAL_INPUTS.get()
+        all_visuals = visuals
         audios = CURRENT_AUDIO_INPUTS.get() if self._provider_name in {"gemini", "openrouter"} else ()
         if not VISION_REQUEST_ACTIVE.get() or not (visuals or audios):
             return await self._responses.create(**kwargs)
@@ -416,45 +501,87 @@ class _VisionResponses:
         stored_continuation = (
             self._provider_name == "gemini" and bool(request.get("previous_interaction_id"))
         )
-        if visuals and not stored_continuation:
-            request["input"] = _augment_input(
-                request.get("input"),
-                visuals,
-                include_media_resolution=include_media_resolution,
-            )
-        if audios and not stored_continuation:
-            request["input"] = augment_audio_input(
-                request.get("input"), audios, provider=self._provider_name,
-            )
-        # Passive recent images alone do not activate the fixed reference.
-        if (
-            (self._provider_name == "gemini" or
-             (self._provider_name == "openai" and supports_reference_image(model)) or
-             openrouter_image_supported)
-            and not stored_continuation
-            and self._reference_image_urls
-            and any(
-                visual.context_kind == "current_message"
-                or visual.reference_strength in {"explicit_reply", "prior_explicit_reply"}
-                for visual in visuals
-            )
-        ):
-            request["input"] = _with_hina_visual_reference(
-                request["input"],
-                self._reference_image_urls,
-                include_media_resolution=include_media_resolution,
-            )
-            log.info(
-                "vision.hina_visual_reference applied (count=%d)",
-                len(self._reference_image_urls),
-            )
+        native_supported = supports_native_gemini_video(self._provider_name, model)
+        native_video = _select_native_video(visuals, supported=native_supported)
+        original_input = request.get("input")
+        has_target = False
+
+        def assemble_input(native):
+            nonlocal has_target
+            value = original_input
+            if visuals and not stored_continuation:
+                value = _augment_input(
+                    value, visuals, include_media_resolution=include_media_resolution,
+                    native_video=native,
+                )
+                has_target = value is not original_input
+            if audios and not stored_continuation:
+                value = augment_audio_input(value, audios, provider=self._provider_name)
+            # Passive recent images alone do not activate the fixed reference.
+            if (
+                (self._provider_name == "gemini" or
+                 (self._provider_name == "openai" and supports_reference_image(model)) or
+                 openrouter_image_supported)
+                and not stored_continuation
+                and self._reference_image_urls
+                and any(
+                    visual.context_kind == "current_message"
+                    or visual.reference_strength in {"explicit_reply", "prior_explicit_reply"}
+                    for visual in visuals
+                )
+            ):
+                value = _with_hina_visual_reference(
+                    value, self._reference_image_urls,
+                    include_media_resolution=include_media_resolution,
+                )
+                log.info(
+                    "vision.hina_visual_reference applied (count=%d)",
+                    len(self._reference_image_urls),
+                )
+            return value
+
+        request["input"] = assemble_input(native_video)
         request["instructions"] = (
             (request.get("instructions") or "").rstrip()
             + ("\n\n" + VISION_INPUT_POLICY
                if visuals and not request.get("_hina_vision_policy_prepared") else "")
             + ("\n\n" + AUDIO_INPUT_POLICY if audios else "")
         ).strip()
-        return await self._responses.create(**request)
+        # Retrying only a media-specific client rejection before any local-tool
+        # actions is safe; do not retry timeouts, generic 400s or continuations.
+        from .providers import ProviderAPIError, _gemini_has_tool_continuation
+
+        def observations():
+            return _delivery_metadata(
+                all_visuals, visuals, native_video, supported=native_supported,
+                stored=stored_continuation, has_target=has_target,
+            )
+
+        try:
+            try:
+                response = await self._responses.create(**request)
+            except ProviderAPIError as exc:
+                if not (
+                    native_video is not None and has_target and not stored_continuation
+                    and not _gemini_has_tool_continuation(original_input)
+                    and exc.provider == "gemini"
+                    and exc.status_code in {400, 415}
+                    and "video" in (exc.error_code + " " + exc.error_message).lower()
+                    and not request.get("_hina_gemini_api")
+                ):
+                    raise
+                NATIVE_VIDEO_REJECTED.set(True)
+                native_video = None
+                request["input"] = assemble_input(None)
+                response = await self._responses.create(**request)
+                response._hina_gemini_http_attempts = getattr(response, "_hina_gemini_http_attempts", 1) + 1
+        except Exception as exc:
+            if all_visuals:
+                exc._hina_visual_delivery = observations()
+            raise
+        if all_visuals:
+            response._hina_visual_delivery = observations()
+        return response
 
 
 class VisionClient:
