@@ -20,6 +20,15 @@ from hina_bot.ai.vision import VisualInput
 from hina_bot.core.image_mime import sniff_image_mime
 from hina_bot.core.pending_visuals import MemoryVisual
 
+from .animated_visual import (
+    AnimationError,
+    frame_sheet,
+    image_frames,
+    is_mp4,
+    may_be_animated,
+    video_frames,
+)
+
 log = logging.getLogger("hina")
 
 MAX_VISUAL_BYTES = 5 * 1024 * 1024
@@ -207,10 +216,29 @@ def fit_visual_bytes(data: bytes, budget: int) -> tuple[bytes, str, str]:
     return b"", "", "compression_budget"
 
 
-def _fit_visual_in_worker(data: bytes, budget: int) -> tuple[bytes, str, str]:
-    # Preflight runs before the generation semaphore; cap concurrent image decodes.
+def _prepare_visual_in_worker(
+    data: bytes, budget: int, *, allow_video: bool = False,
+) -> tuple[bytes, str, str, int]:
+    # Preflight runs before the generation semaphore; cap concurrent image/video decodes.
     with _COMPRESSION_SLOTS:
-        return fit_visual_bytes(data, budget)
+        if len(data) > MAX_SOURCE_VISUAL_BYTES:
+            return b"", "", "source_size_limit", 0
+        try:
+            if allow_video and is_mp4(data):
+                frames = video_frames(data)
+            elif may_be_animated(data, _sniff_image_mime(data)):
+                frames = image_frames(data)
+            else:
+                frames = []
+            if frames:
+                fitted, mime, reason = fit_visual_bytes(frame_sheet(frames), budget)
+                return fitted, mime, "animation_sampled" if fitted else reason, len(frames)
+            if allow_video:
+                return b"", "", "unsupported_video", 0
+        except AnimationError as exc:
+            return b"", "", str(exc), 0
+        fitted, mime, reason = fit_visual_bytes(data, budget)
+        return fitted, mime, reason, 0
 
 
 def _emoji_candidates(content: str):
@@ -264,10 +292,10 @@ def _discord_proxy_url(media) -> str:
 
 
 def _embed_candidates(message):
-    """Images supplied by Discord embeds: main image first, fallback thumbnail.
+    """One ordered candidate group per embed; GIFV video before image/thumbnail.
 
-    Skip images already attached directly to this same message. Profile icons
-    and provider favicons are deliberately never treated as message images.
+    Only Discord-served HTTPS proxies are admitted. No arbitrary embed URLs,
+    redirects, profile icons, or provider favicons are fetched.
     """
     attached = {
         str(getattr(item, "url", "") or "")
@@ -275,19 +303,36 @@ def _embed_candidates(message):
     }
     seen = set()
     for embed in (getattr(message, "embeds", None) or ())[:2]:
-        for field, name in (("image", "미리보기 이미지"), ("thumbnail", "미리보기 썸네일")):
+        gifv = getattr(embed, "type", "") == "gifv"
+        fields = [("image", "미리보기 이미지"), ("thumbnail", "미리보기 썸네일")]
+        if gifv:
+            fields.insert(0, ("video", "GIF 애니메이션"))
+        candidates = []
+        for field, name in fields:
             media = getattr(embed, field, None)
             if media is None:
                 continue
             original = str(getattr(media, "url", "") or "")
             url = _discord_proxy_url(media)
-            if (original and original in attached) or (url and url in seen):
+            if field == "video" and not url:
+                # Discord may expose a CDN URL without a separate proxy_url.
+                url = _safe_discord_proxy_url(original)
+            if original and original in attached:
+                break
+            if url and url in seen:
+                if gifv:
+                    continue
                 break
             if not url:
                 continue
             seen.add(url)
-            yield url, name
-            break  # One media item per embed, never also a profile-like thumbnail.
+            if gifv and field != "video":
+                name = f"GIF {name}"
+            candidates.append((url, name, field == "video"))
+            if not gifv:
+                break  # Keep the existing static embed selection policy.
+        if candidates:
+            yield candidates
 
 
 async def _download_embed(url: str) -> bytes:
@@ -424,20 +469,26 @@ async def collect_visual_inputs(
         metadata: dict[str, str],
         *,
         uri: str = "",
-    ):
+        allow_video: bool = False,
+        animation_frame_count: int = 0,
+    ) -> bool:
         nonlocal used
         if not has_room(source):
             note("quota_or_total_budget")
             log.info("Visual skipped: source=%s reason=quota_or_total_budget", source)
-            return
+            return False
         if not data:
             note("empty_download")
             log.warning("Visual skipped: source=%s reason=empty_download", source)
-            return
+            return False
         budget = min(limits.max_image_bytes, limits.max_total_bytes - used)
         original_size = len(data)
-        if original_size > budget:
-            data, mime, reason = await asyncio.to_thread(_fit_visual_in_worker, data, budget)
+        if (allow_video or original_size > budget
+                or may_be_animated(data, _sniff_image_mime(data))):
+            data, mime, reason, sampled = await asyncio.to_thread(
+                _prepare_visual_in_worker, data, budget, allow_video=allow_video,
+            )
+            animation_frame_count = sampled or animation_frame_count
         else:
             data, mime, reason = fit_visual_bytes(data, budget)
         if not data:
@@ -446,7 +497,7 @@ async def collect_visual_inputs(
                 "Visual skipped: source=%s reason=%s bytes=%d budget=%d",
                 source, reason, original_size, budget,
             )
-            return
+            return False
         if reason != "original":
             note(reason)
             log.info(
@@ -459,10 +510,12 @@ async def collect_visual_inputs(
             source=source,
             name=name,
             uri=uri,
+            animation_frame_count=animation_frame_count,
             **metadata,
         ))
         counts[source] += 1
         used += len(data)
+        return True
 
     async def collect_message(
         target,
@@ -519,25 +572,41 @@ async def collect_visual_inputs(
             candidate = _sticker_candidate(sticker)
             if candidate is not None:
                 remote.append((candidate[0], "sticker", candidate[1]))
-        remote.extend((url, "embed", name) for url, name in _embed_candidates(target))
 
-        for url, source, name in remote:
+        async def download_and_add(url, source, name, *, allow_video=False):
             if not has_room(source):
                 note("quota_or_total_budget")
                 log.info("Visual skipped: source=%s reason=quota_or_total_budget", source)
-                continue
+                return False
             try:
-                data = await (embed_downloader if source == "embed" else downloader)(url)
+                if allow_video:
+                    # A slow video CDN must not block the preview fallback.
+                    async with asyncio.timeout(5):
+                        data = await embed_downloader(url)
+                else:
+                    data = await (embed_downloader if source == "embed" else downloader)(url)
             except VisualSourceTooLarge:
                 note("source_size_limit")
                 log.warning("Visual skipped: source=%s reason=source_size_limit", source)
-                continue
+                return False
             except Exception as exc:  # noqa: BLE001 - do not log Discord CDN URLs
                 note("download_failed")
                 log.warning("Visual skipped: source=%s reason=download_failed error=%s",
                             source, type(exc).__name__)
-                continue
-            await add_bytes(data, source, name, metadata, uri=url)
+                return False
+            return await add_bytes(
+                data, source, name, metadata, uri=url, allow_video=allow_video,
+            )
+
+        for url, source, name in remote:
+            await download_and_add(url, source, name)
+        for candidates in _embed_candidates(target):
+            if not has_room("embed"):
+                note("quota_or_total_budget")
+                break
+            for url, name, allow_video in candidates:
+                if await download_and_add(url, "embed", name, allow_video=allow_video):
+                    break  # At most one visual per embed, even with fallbacks.
         return len(result) - before
 
     await collect_message(
@@ -583,6 +652,7 @@ async def collect_visual_inputs(
                             "at": item.at,
                         },
                         uri=item.uri,
+                        animation_frame_count=item.animation_frame_count,
                     )
                 if len(result) > before:
                     accepted_context_messages += 1

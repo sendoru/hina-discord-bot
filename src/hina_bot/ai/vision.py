@@ -105,14 +105,16 @@ class VisualInput:
     message_content: str = ""
     at: str = ""
     uri: str = ""
+    animation_frame_count: int = 0
 
     def data_url(self) -> str:
         encoded = base64.b64encode(self.data).decode("ascii")
         return f"data:{self.mime_type};base64,{encoded}"
 
     def input_url(self) -> str:
-        # Discord proxy links can expire; use the validated bytes already fetched.
-        if self.source == "embed":
+        # Discord proxy links can expire; sampled animations must never be replaced
+        # with the original GIF/MP4 URI at the provider boundary.
+        if self.source == "embed" or self.animation_frame_count:
             return self.data_url()
         return self.uri if self.uri.startswith("https://") else self.data_url()
 
@@ -149,6 +151,8 @@ class VisualInput:
         name = " ".join(self.name.split())[:80]
         author = " ".join(self.author_name.split())[:80]
         details = [strength] if strength else []
+        if self.animation_frame_count:
+            details.append(f"애니메이션 시간순 샘플 {self.animation_frame_count}프레임")
         if author:
             details.append(f"작성자 {author}")
         if self.message_id:
