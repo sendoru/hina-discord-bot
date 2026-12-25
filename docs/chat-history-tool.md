@@ -3,7 +3,7 @@
 일반 답변 모델에는 채널 종류나 사용자 발화 내용으로 사전 판별하지 않고 **항상**
 `get_chat_history` 스키마를 제공합니다. 실제 조회는 모델이 `tool_choice=auto`로
 선택한 경우에만 실행하며, **현재 guild 텍스트 채널·공개/비공개 스레드 또는 현재 1:1 DM**에서
-허용된 기록을 읽을 수 있습니다. 실제 함수 호출 전에는
+허용된 원문을 읽거나, DM의 개인 보존 대화(`mode=owner`)를 찾을 수 있습니다. 실제 함수 호출 전에는
 이 도구의 Discord history·원문 repository 조회가 실행되지 않습니다. 멤버 조회 도구와 같은
 요청별 registry 및 기존 Gemini Interactions adapter/local-function loop를 사용합니다.
 
@@ -39,13 +39,13 @@
   커서와 `before_message_id`를 함께 쓰거나 다른 요청의 커서를 재사용할 수 없습니다.
 
 모델은 임의 guild ID, 저장소 또는 조회 한도를 지정할 수 없습니다. 다만 현재 서버에서 확인 가능한
-명시적 channel ID와 author ID를 최대 5개까지 필터로 지정할 수 있습니다. 기본 검색 범위는
+명시적 channel ID와 author ID를 최대 5개까지 필터로 지정할 수 있습니다. 기존 원문 모드의 기본 검색 범위는
 현재 guild 텍스트 채널·공개/비공개 스레드 또는 1:1 DM이며, 다른 서버와 다른 DM으로 확대할 수 없습니다.
 비공개 스레드에서는 요청자와 봇이 스레드에 참여했거나 `manage_threads` 권한을 가졌는지
 실제 참여자 목록을 확인해 검증합니다. group DM이나 기타 채널 유형에서도
 도구 스키마는 제공되지만, 지원하지 않는 범위에서 호출되면 `unsupported_scope`를 반환하며
 Discord 기록은 읽지 않습니다. 현재 서버의 명시적으로 선택한 복수 채널 검색만 지원하며 서버 전체 자동 탐색은 지원하지 않습니다.
-현재 요청 메시지와 이후 메시지는 반환하지 않습니다.
+현재 요청 메시지와 이후 메시지는 반환하지 않습니다. DM의 개인 보존 대화 검색은 아래 별도 모드를 참고하세요.
 
 ## Reset과 자료 출처
 
@@ -156,6 +156,40 @@ archive 선별, 페이지 경계, 출력·호출 예산, Gemini 답변의 on-dem
 - 현재 채널/DM의 권한과 memory/chatlog read gate를 적용합니다. 다른 채널은 캡처 당시 공개였던 완료 턴만 후보로 삼으며, 현재도 공개인 텍스트 채널과 요청자/봇의 열람 권한을 확인합니다. 서버에서는 현재 서버만, DM에서는 PUBLIC_SERVER_MEMORY_IN_DM 및 guild allowlist를 따르는 서버 공개 채널만 허용합니다. 다른 DM, 다른 서버의 비공개 채널, 자동 발견한 스레드는 제외합니다. membership/cache 부재 및 권한 실패는 차단합니다.
 - 현재 화자의 실제 Discord 메시지와 직접 호출 근거를 검증합니다. 알려진 전달 ID 또는 명시적 Discord reply 연결이 확인된 히나 원문만 반환합니다. 구형 기록의 ID가 없으면 제한된 직후 구간에서 명시적인 답장 연결만 찾습니다. 유사한 문구·시간상 인접성만으로 답변을 연결하지 않습니다. 확인되지 않은 답변은 reply_verified=false입니다.
 - 기존 요청당 3회/600개 검사/문자/시간 예산을 공유합니다. 호출당 최대 24개 후보, 최대 12개 메시지, 최대 5개 상호작용을 반환합니다. 별도 무제한 검색이나 전체 채널 순회는 하지 않습니다. 반환 status는 항상 partial이며, 후보가 없거나 모두 접근 불가해도 처음 만났다는 뜻이 아닙니다. chronology를 자동 변경하거나 원문을 기억으로 복제하지 않습니다.
+
+## DM 개인 보존 대화 검색 (mode=owner)
+
+본인 DM에서 과거 히나와 나눈 대화를 찾을 때 우선 사용하는 조회 모드입니다. 원문 확인이
+필요한 기존 조회와 달리 Discord API를 호출하지 않고 보존된 완료 `turns`만 읽습니다.
+
+- `mode=owner`는 현재 1:1 DM에서만 지원합니다. 현재 DM과 #707의 자동 주입과 동일한
+  개인 소스 허용 정책(설정 PUBLIC_SERVER_MEMORY_IN_DM, guild allowlist, 원천 memory/chatlog
+  read gate)을 적용합니다. 공개·비공개 채널/스레드나 탈퇴한 서버라도 보존된 본인 완료
+  대화는 허용하지만 다른 DM, 다른 사용자, 주변 채팅, 실패 턴, withdrawn/bot 기록,
+  debug archive는 읽지 않습니다. DM 자체의 memory/chatlog read gate도 적용합니다.
+- `query`는 선택적 Unicode 대소문자 무시 부분 문자열이며 입력/응답 양쪽에서 검색합니다.
+  `start_at/end_at`는 사용자 메시지 ID의 Discord timestamp 기준 시작 포함/끝 제외입니다.
+  `sort_order=desc|asc`(기본 desc), 선택적 `channel_ids`(최대 5개), `before_message_id`,
+  `cursor`로 검색을 이어갈 수 있습니다. 커서는 요청 내부에서만 유효하며 조건 변경이나
+  다른 mode로 전환할 수 없습니다. 현재 권한과 reset cutoff는 매 페이지 다시 확인합니다.
+- 자동 주입의 세션 간격, 최근 소스/턴 수 및 문자 예산에 제한되지 않습니다. 대신 기존
+  조회의 요청당 호출/시간/문자 예산과 호출당 최대 12개 메시지(6개 교환)를 공유합니다.
+  결과는 선택한 정렬 순서의 사용자/응답 쌍이며, 문자 예산에 맞춰 잘릴 수 있습니다.
+  키워드가 잘리는 경우 일치 구절 주변을 반환하며 content_offset은 저장 본문 내 시작 위치입니다.
+  별도 서버 전체 원문 검색, 의미 검색, 원문 통계는 아닙니다.
+- 결과 backend는 `owner_retained`, source는 `sqlite`입니다. `stored_user_input`은
+  저장된 처리 본문, `stored_reply`는 저장된 답변입니다. 답변의 message_id는 null,
+  timestamp는 턴 완료 시각입니다. 원문 검증이 아니므로 media 도구의 확인된 ID로
+  등록하지 않고, 조회 결과는 기존과 동일하게 과거 참고 자료 provenance로 표시합니다.
+- `include_before_reset=true`, `interaction_order`, `interaction_scope`, 작성자/첨부 등
+  다른 모드의 전용 필드는 지원하지 않습니다. 과거 원문 확인은 기존 live 조회 모드를
+  사용하세요. 결과는 보존 상태에 의존하므로 항상 partial이며 전체 대화 또는 실제 첫
+  만남을 증명하지 않습니다. 결과가 비어 있어도 대화 자체가 없었다고 단정하지 않습니다.
+- DM의 Discord Gateway 채널 객체는 recipient가 비어 있을 수 있습니다. 이 경우 현재
+  1:1 DM의 인증된 사용자 메시지와 봇 ID를 확인하며, 알려진 recipient 불일치, bot/webhook
+  요청, 다른 DM/그룹 DM은 계속 거부합니다. 이 공통 검사는 count/media에도 적용됩니다.
+  잘못된 조회 파라미터 조합은 모드별 힌트와 값 없는 필드 이름만 기록하며 검색 문자열이나
+  임의 필드 이름을 오류 telemetry에 남기지 않습니다.
 
 ## 공식 Discord 검색 및 메시지 문맥 (#693)
 
