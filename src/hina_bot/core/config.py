@@ -221,6 +221,7 @@ def parse_openai_effort(value: str) -> str:
 GEMINI_THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
 GEMINI_SERVICE_TIERS = frozenset({"standard", "flex"})
 GEMINI_SEARCH_API_MODES = frozenset({"auto", "interactions", "generate_content"})
+HISTORY_SEARCH_BACKENDS = frozenset({"auto", "discord", "local"})
 WEB_TOOL_BACKENDS = frozenset({"auto", "native", "local", "off"})
 DEFAULT_WEB_TOOL_MAX_CALLS = 4
 DEFAULT_LOCAL_TOOL_MAX_ROUNDS = 4
@@ -483,6 +484,7 @@ class Settings:
     audio_input_enabled: bool = True
     audio_max_attachments: int = 2
     audio_max_seconds: int = 300
+    history_search_backend: str = "auto"
     history_media_tool_enabled: bool = False
     history_media_max_calls: int = 2
     history_media_max_images: int = 3
@@ -777,6 +779,9 @@ class Settings:
             raise ValueError("AUDIO_INPUT_ENABLED은 on 또는 off여야 합니다.")
         audio_max_attachments = int(os.getenv("AUDIO_MAX_ATTACHMENTS", "2"))
         audio_max_seconds = int(os.getenv("AUDIO_MAX_SECONDS", "300"))
+        history_search_backend = os.getenv("CHAT_HISTORY_SEARCH_BACKEND", "auto").strip().lower()
+        if history_search_backend not in HISTORY_SEARCH_BACKENDS:
+            raise ValueError("CHAT_HISTORY_SEARCH_BACKEND must be auto, discord or local")
         history_media_enabled = os.getenv("HISTORY_MEDIA_TOOL_ENABLED", "off").strip().lower()
         if history_media_enabled not in {"on", "off"}:
             raise ValueError("HISTORY_MEDIA_TOOL_ENABLED must be on or off")
@@ -912,6 +917,7 @@ class Settings:
             audio_input_enabled=audio_input_enabled == "on",
             audio_max_attachments=audio_max_attachments,
             audio_max_seconds=audio_max_seconds,
+            history_search_backend=history_search_backend,
             history_media_tool_enabled=history_media_enabled == "on",
             history_media_max_calls=int(os.getenv("HISTORY_MEDIA_MAX_CALLS", "2")),
             history_media_max_images=int(os.getenv("HISTORY_MEDIA_MAX_IMAGES", "3")),

@@ -18,6 +18,7 @@ from .config import (
     GEMINI_SEARCH_API_MODES,
     GEMINI_SERVICE_TIERS,
     GEMINI_THINKING_LEVELS,
+    HISTORY_SEARCH_BACKENDS,
     LOCAL_TOOL_ROUND_LIMIT,
     MODEL_ROUTING_MODES,
     OPENAI_REASONING_EFFORTS,
@@ -52,6 +53,7 @@ class RuntimeSettingSpec:
 
 
 _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
+    "history_search_backend": "서버 검색: auto는 Discord 인덱스 우선 및 보존 기록 fallback, discord는 인덱스만, local은 보존 기록 후보 검색 우선. DM 개인 기록 조회는 독립적입니다.",
     "history_media_tool_enabled": "Gemini Interactions 과거 이미지/음성 원본 조회 도구 활성화 (기본 off).",
     "history_media_max_calls": "답변 한 건의 과거 미디어 조회 최대 호출 수.",
     "history_media_max_images": "답변 한 건의 과거 이미지 최대 개수.",
@@ -147,6 +149,10 @@ def _runtime_spec(
 
 
 RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
+    "history_search_backend": _runtime_spec(
+        "history_search_backend", "CHAT_HISTORY_SEARCH_BACKEND", "string",
+        choices=tuple(sorted(HISTORY_SEARCH_BACKENDS)),
+    ),
     "history_media_tool_enabled": _runtime_spec(
         "history_media_tool_enabled", "HISTORY_MEDIA_TOOL_ENABLED", "bool"
     ),

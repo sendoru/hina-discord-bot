@@ -170,19 +170,29 @@ class ConversationRepository:
             for row in rows
         ]
 
-    def dm_owner_history_page(self, scope, sources, *, lower, upper, oldest, query, limit):
-        """Project only retained exchange text and source labels; no internal prompt or archive."""
+    @staticmethod
+    def _retained_owner_scopes(scope, sources):
         if scope.guild_id is not None:
             raise ValueError("Owner history requires a DM destination")
-        allowed = {
+        return {
             source.conversation: source for source in sources
             if source.user_id == scope.user_id
             and (source.guild_id is not None or source.conversation == scope.conversation)
         }
+
+    # Apply the same retained-record selection to lookup, count and source revalidation.
+    _RETAINED_FILTER = """message_id=CAST(CAST(message_id AS INTEGER) AS TEXT)
+        AND COALESCE(json_extract(CASE WHEN json_valid(context_provenance)
+            THEN context_provenance ELSE '{}' END, '$.source_trigger_kind'), '')
+            NOT IN ('withdrawn','bot')"""
+    _OWNER_RANGE = """user_id=? AND scope IN (SELECT value FROM json_each(?))
+        AND CAST(message_id AS INTEGER)>? AND CAST(message_id AS INTEGER)<?"""
+
+    def dm_owner_history_page(self, scope, sources, *, lower, upper, oldest, query, limit):
+        """Project only retained exchange text and source labels; no internal prompt or archive."""
+        allowed = self._retained_owner_scopes(scope, sources)
         if not allowed or lower >= upper:
             return []
-        # SQLite's built-in lower() is ASCII-only. Use literal Unicode casefold
-        # matching on the retained text, not LIKE wildcards or Discord's search index.
         conditions = ""
         params = [str(scope.user_id), json.dumps(list(allowed)), lower, upper]
         if query:
@@ -193,17 +203,103 @@ class ConversationRepository:
         direction = "ASC" if oldest else "DESC"
         rows = self.db.execute(
             f"""SELECT scope, message_id, name, content, reply, created_at FROM turns
-                WHERE user_id=? AND scope IN (SELECT value FROM json_each(?))
-                AND message_id=CAST(CAST(message_id AS INTEGER) AS TEXT)
-                AND CAST(message_id AS INTEGER)>? AND CAST(message_id AS INTEGER)<?
-                AND COALESCE(json_extract(CASE WHEN json_valid(context_provenance)
-                    THEN context_provenance ELSE '{{}}' END, '$.source_trigger_kind'), '')
-                    NOT IN ('withdrawn','bot')
-                {conditions}
+                WHERE {self._OWNER_RANGE} AND {self._RETAINED_FILTER} {conditions}
                 ORDER BY CAST(message_id AS INTEGER) {direction} LIMIT ?""",
             (*params, limit),
         ).fetchall()
         return [(allowed[row["scope"]], row) for row in rows]
+
+    def dm_owner_history_counts(
+        self, scope, sources, *, lower, upper, query, group_by, offset_seconds,
+    ):
+        """Aggregate stored halves using the user-message date for both halves of a turn."""
+        allowed = self._retained_owner_scopes(scope, sources)
+        if not allowed or lower >= upper:
+            return []
+        self.db.create_function(
+            "hina_history_count", 2, lambda value, needle: value.casefold().count(needle),
+            deterministic=True,
+        )
+        day = ("strftime('%Y-%m-%d', ((CAST(message_id AS INTEGER) >> 22) + "
+               "1420070400000) / 1000.0 + ?, 'unixepoch')") if 'day' in group_by else "''"
+        scope_expr = "scope" if "channel" in group_by or "guild" in group_by else "''"
+        params = [offset_seconds] if 'day' in group_by else []
+        counts = ("hina_history_count(content, ?) AS user_hits, "
+                  "hina_history_count(reply, ?) AS reply_hits") if query else "1 AS user_hits, 1 AS reply_hits"
+        if query:
+            params.extend((query, query))
+        rows = self.db.execute(
+            f"""WITH eligible AS (
+                SELECT {scope_expr} AS origin, {day} AS day, {counts}
+                FROM turns WHERE {self._OWNER_RANGE} AND {self._RETAINED_FILTER}
+            )
+            SELECT origin, day, COUNT(*) AS exchange_count,
+                   SUM(user_hits>0) AS user_message_count, SUM(reply_hits>0) AS assistant_message_count,
+                   SUM(user_hits+reply_hits) AS occurrence_count
+            FROM eligible WHERE user_hits>0 OR reply_hits>0
+            GROUP BY origin, day""",
+            (*params, str(scope.user_id), json.dumps(list(allowed)), lower, upper),
+        ).fetchall()
+        return [(allowed.get(row["origin"]), row) for row in rows]
+
+    def guild_retained_search_scopes(self, scope, channel_ids):
+        if scope.guild_id is None:
+            return []
+        rows = self.db.execute(
+            """SELECT DISTINCT t.scope, t.user_id, c.value AS cid
+               FROM turns t JOIN json_each(?) c
+                 ON t.scope=t.realm || ':channel:' || c.value || ':user:' || t.user_id
+               WHERE t.realm=?""",
+            (json.dumps(list(map(str, channel_ids))), scope.realm),
+        ).fetchall()
+        return [
+            Scope(scope.guild_id, int(row["cid"]), int(row["user_id"]))
+            for row in rows if row["user_id"].isascii() and row["user_id"].isdecimal()
+            and 0 < int(row["user_id"]) < 2**63
+            and str(int(row["user_id"])) == row["user_id"]
+        ]
+
+    def guild_retained_search_candidates(
+        self, scope, *, sources, lower, upper, oldest, query, authors, bot_id, limit,
+    ):
+        """Search retained text to find IDs, never project stored text into a guild reply."""
+        allowed = {source.conversation: str(source.channel_id) for source in sources
+                   if source.guild_id == scope.guild_id}
+        if scope.guild_id is None or not allowed or lower >= upper:
+            return []
+        self.db.create_function("hina_history_casefold", 1, str.casefold, deterministic=True)
+        direction = "ASC" if oldest else "DESC"
+        # Match on the stored input/reply, then expose only candidate IDs. A reply
+        # may be split into multiple delivered messages; each must be fetched and
+        # independently matched. No archive, arbitrary channel, or synthetic ID.
+        rows = self.db.execute(
+            f"""WITH retained AS (
+                SELECT t.message_id, t.content, t.reply, t.user_id, t.context_provenance, c.value AS cid
+                FROM turns t JOIN json_each(?) c ON t.scope=c.key
+                WHERE t.realm=?
+                    AND {self._RETAINED_FILTER}
+                AND CAST(t.message_id AS INTEGER)<?
+            ), candidates AS (
+                SELECT cid, message_id AS mid, user_id AS author, message_id AS origin,
+                       user_id AS owner
+                FROM retained WHERE instr(hina_history_casefold(content), ?) > 0
+                UNION ALL
+                SELECT cid, CAST(j.value AS TEXT), ?, message_id, user_id
+                FROM retained, json_each(CASE WHEN json_valid(context_provenance)
+                     THEN context_provenance ELSE '{{}}' END, '$.assistant_message_ids') j
+                WHERE instr(hina_history_casefold(reply), ?) > 0 AND j.type IN ('text','integer')
+                  AND CAST(j.value AS INTEGER)>CAST(message_id AS INTEGER)
+            )
+            SELECT DISTINCT cid, mid, author, origin, owner FROM candidates
+            WHERE mid=CAST(CAST(mid AS INTEGER) AS TEXT)
+                AND CAST(mid AS INTEGER)>? AND CAST(mid AS INTEGER)<?
+                AND (? OR author IN (SELECT value FROM json_each(?)))
+            ORDER BY CAST(mid AS INTEGER) {direction}, CAST(origin AS INTEGER) {direction}
+            LIMIT ?""",
+            (json.dumps(allowed), scope.realm, upper, query, str(bot_id),
+             query, lower, upper, authors is None, json.dumps(list(map(str, authors or ()))), limit),
+        ).fetchall()
+        return rows
 
     def chat_history_records(self, scope: Scope, message_ids):
         """Read bounded source records; callers must verify live access before disclosure.

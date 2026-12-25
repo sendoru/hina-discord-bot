@@ -11,6 +11,10 @@ import discord
 from discord.http import Route
 
 from hina_bot.ai.local_tools import LocalToolError
+from hina_bot.core.routing import Scope
+
+from .owner_history_lookup import _excerpt
+from .owner_history_original import owner_original_channel, valid_owner_original
 
 HAS = ('image', 'sound', 'video', 'file', 'sticker', 'embed', 'link', 'poll', 'snapshot')
 ID_FILTERS = {
@@ -21,7 +25,7 @@ ID_FILTERS = {
 }
 TEXT_FILTERS = ('link_hostname', 'attachment_filename', 'attachment_extension')
 EXTENDED_PROPERTIES = {
-    'mode': {'type': 'string', 'enum': ['indexed', 'message', 'around', 'channels']},
+    'mode': {'type': 'string', 'enum': ['indexed', 'local', 'message', 'around', 'channels']},
     'search_scope': {'type': 'string', 'enum': ['current', 'server']},
     'message_id': {'type': 'string', 'pattern': '^[0-9]{1,19}$'},
     'around_message_id': {'type': 'string', 'pattern': '^[0-9]{1,19}$'},
@@ -262,7 +266,8 @@ def _attachments(message):
     return rows
 
 
-def _row(lookup, channel, old, origin, cutoff, *, match, remaining):
+def _row(lookup, channel, old, origin, cutoff, *, match, remaining, source_guild_id=None,
+         literal_query=''):
     content = str(getattr(old, 'content', '') or '').strip()
     attachments = _attachments(old)
     role = 'assistant' if old.author.id == lookup.bot_id else 'user'
@@ -275,7 +280,7 @@ def _row(lookup, channel, old, origin, cutoff, *, match, remaining):
         'reply_to_message_id': (str(origin.id) if origin is not None and
                                 getattr(getattr(old, 'reference', None), 'message_id', None)
                                 == origin.id else None),
-        'jump_url': f'https://discord.com/channels/{lookup.scope.guild_id or "@me"}/{channel.id}/{old.id}',
+        'jump_url': f'https://discord.com/channels/{source_guild_id or lookup.scope.guild_id or "@me"}/{channel.id}/{old.id}',
         'at': old.created_at.isoformat(), 'timestamp_basis': 'discord_message',
         'content_kind': 'discord_original', 'source': 'discord',
         'before_reset': bool(cutoff and old.id <= cutoff),
@@ -287,23 +292,31 @@ def _row(lookup, channel, old, origin, cutoff, *, match, remaining):
     }
     # Charge additional model output against the same character budget. Never
     # expose attachment URLs, raw embeds, or binary data here.
+    if literal_query:
+        # Reserve the offset metadata before choosing the bounded text excerpt.
+        row['content_offset'] = len(content)
     overhead = len(json.dumps(row, ensure_ascii=False, separators=(',', ':')))
     if overhead > remaining:
         return None, 0
     available = min(2000, remaining - overhead)
-    row['content'] = content[:available]
+    if literal_query:
+        row['content'], row['content_offset'] = _excerpt(content, available, literal_query)
+    else:
+        row['content'] = content[:available]
     row['truncated'] = len(content) > available or len(getattr(old, 'attachments', ())) > 4
     return row, overhead + len(row['content'])
 
 
-def _append(lookup, rows, channel, old, origin, cutoff, *, match, chars, allow_repeat=False):
+def _append(lookup, rows, channel, old, origin, cutoff, *, match, chars, allow_repeat=False,
+            source_guild_id=None, literal_query=''):
     if not allow_repeat and str(old.id) in lookup.returned_ids:
         return chars, True
     if len(rows) >= lookup.MAX_ROWS:
         return chars, False
     remaining = min(lookup.MAX_CHARS_PER_CALL - chars,
                     lookup.MAX_CHARS_PER_REQUEST - lookup.returned_chars - chars)
-    row, cost = _row(lookup, channel, old, origin, cutoff, match=match, remaining=remaining)
+    row, cost = _row(lookup, channel, old, origin, cutoff, match=match, remaining=remaining,
+                     source_guild_id=source_guild_id, literal_query=literal_query)
     if row is None:
         return chars, False
     rows.append(row)
@@ -541,11 +554,216 @@ async def _indexed(lookup, args, deadline):
                    search_scope=args.get('search_scope', 'current'), **base)
 
 
+# The SQLite path is an older-retained-candidate search, not an alternative
+# permission system or a replacement for Discord's attachment/mention index.
+LOCAL_KEYS = {
+    'mode', 'query', 'channel_ids', 'search_scope', 'author_user_ids', 'start_at', 'end_at',
+    'before_message_id', 'include_before_reset', 'sort_by', 'sort_order', 'cursor',
+}
+
+
+def _local_compatible(args):
+    return (not set(args) - LOCAL_KEYS and args.get('include_before_reset', False) is False
+            and args.get('sort_by', 'timestamp') == 'timestamp')
+
+
+def _local_readable(lookup, scope):
+    return (lookup.store.memory_mode(scope) in {'normal', 'read_only'}
+            and lookup.store.chat_log_enabled(scope))
+
+
+async def _local_search(lookup, args, *, fallback_reason=None, call_initial=None):
+    if lookup.scope.guild_id is None:
+        raise LocalToolError('unsupported_scope')
+    allowed = getattr(lookup.settings, 'allowed_guild_ids', ())
+    if not _local_readable(lookup, lookup.scope) or (allowed and lookup.scope.guild_id not in allowed):
+        raise LocalToolError('permission_denied')
+    cursor = args.get('cursor')
+    saved = None
+    if cursor is not None:
+        if not isinstance(cursor, str) or len(cursor) > 64:
+            raise LocalToolError('invalid_cursor')
+        saved = lookup.local_cursors.get(cursor)
+        if saved is None or any(k != 'cursor' and saved['args'].get(k) != v for k, v in args.items()):
+            raise LocalToolError('invalid_cursor')
+        args = saved['args']
+        fallback_reason = saved['fallback_reason']
+    if not _local_compatible(args):
+        raise LocalToolError('invalid_arguments', detail='Local search supports retained text, dates, '
+                             'channels, authors and timestamp ordering only.')
+    # Reuse the index argument validator, preserving the caller's selected mode
+    # in the cursor (including mode=indexed for an automatic fallback).
+    validated, _, _ = _index_args(lookup, args)
+    args = dict(validated, mode=args.get('mode', 'indexed'))
+    channels = await _selected_channels(lookup, args)
+    channel_ids = tuple(channel.id for channel in channels)
+    if saved and saved['channels'] != channel_ids:
+        raise LocalToolError('invalid_cursor')
+    cutoff, lower, upper = _bounds(lookup, args)
+    oldest = args.get('sort_order', 'desc') == 'asc'
+    if saved:
+        lower = max(lower, saved['last']) if oldest else lower
+        upper = min(upper, saved['last']) if not oldest else upper
+    initial = lookup.scanned if call_initial is None else call_initial
+    visibility = {c.id: await _check(lookup, c) for c in channels}
+    selected = {c.id: c for c in channels}
+    query = _text(args.get('query', '')).casefold()
+    try:
+        candidates = lookup.store.guild_retained_search_candidates(
+            lookup.scope, channel_ids=channel_ids, lower=lower, upper=upper,
+            oldest=oldest, query=query, authors=lookup._ids(args.get('author_user_ids')),
+            bot_id=lookup.bot_id, limit=PAGE_SIZE + 1,
+        )
+    except ValueError:
+        raise LocalToolError('permission_denied') from None
+    # Reply origins may predate the search window, but not the reset boundary.
+    # Candidate IDs themselves are still constrained to the selected date range.
+    reads = LiveReads(lookup, cutoff, lookup.message.id)
+    reads.limit = min(reads.limit, initial + lookup.MAX_SCAN_PER_CALL)
+    rows, chars, consumed, last, sources, seen = [], 0, 0, None, set(), set()
+    for candidate in candidates[:PAGE_SIZE]:
+        if lookup.scanned + 3 > reads.limit:
+            break
+        reads.charge()
+        cid, mid, author, origin_id, owner = (
+            _snowflake(candidate[k]) for k in ('cid', 'mid', 'author', 'origin', 'owner')
+        )
+        if None in (cid, mid, author, origin_id, owner) or cid not in selected:
+            break  # Invalid locator cannot advance the verified boundary.
+        source = Scope(lookup.scope.guild_id, cid, owner)
+        if (str(mid) not in lookup.returned_ids and mid not in seen
+                and lower < mid < upper and _local_readable(lookup, source)):
+            channel = selected[cid]
+            old = await reads.fetch(channel, mid)
+            if old is not None and old.author.id == author:
+                eligible, origin = await reads.eligible(channel, old, visibility[cid], resolve_reply=True)
+                # A stored delivery is only a locator. Verify its owner/origin as
+                # well as the literal in the current original before disclosure.
+                linked = (author == owner and mid == origin_id) or (
+                    author == lookup.bot_id and origin is not None
+                    and origin.id == origin_id and origin.author.id == owner
+                )
+                if eligible and linked and query in str(old.content or '').casefold():
+                    chars, accepted = _append(lookup, rows, channel, old, origin, cutoff,
+                                              match=True, chars=chars, literal_query=query)
+                    if not accepted:
+                        break
+                    sources.add(source)
+                    seen.add(mid)
+        consumed += 1
+        last = mid
+    for channel in channels:
+        if await _check(lookup, channel) != visibility[channel.id]:
+            raise LocalToolError('permission_denied')
+    await _check(lookup, lookup.message.channel)
+    if (lookup.store.latest_conversation_reset_cutoff() != cutoff
+            or not _local_readable(lookup, lookup.scope)
+            or any(not _local_readable(lookup, source) for source in sources)):
+        raise LocalToolError('permission_denied')
+    more = consumed < len(candidates)
+    next_cursor = None
+    if more and last is not None:
+        next_cursor = secrets.token_urlsafe(18)
+        lookup.local_cursors[next_cursor] = {
+            'args': args, 'channels': channel_ids, 'last': last,
+            'fallback_reason': fallback_reason,
+        }
+    _commit_rows(lookup, rows, chars)
+    return _result(
+        lookup, backend='retained_candidates', rows=rows, initial=initial, lower=lower, upper=upper,
+        reason=('retained_page_limit' if next_cursor else 'budget_exhausted')
+        if more else 'retained_candidates_exhausted',
+        more=more, cursor=next_cursor, history_completeness='partial',
+        search_scope=args.get('search_scope', 'current'), fallback_reason=fallback_reason,
+        match_kind='live_casefolded_substring',
+    )
+
+
+async def _search_backend(lookup, args, deadline):
+    config = getattr(lookup.settings, 'history_search_backend', 'auto')
+    cursor = args.get('cursor')
+    if isinstance(cursor, str) and cursor in lookup.local_cursors:
+        if config == 'discord':
+            raise LocalToolError('backend_disabled')
+        return await _local_search(lookup, args)
+    if args.get('mode') == 'local':
+        if config == 'discord':
+            raise LocalToolError('backend_disabled')
+        return await _local_search(lookup, args)
+    if cursor is not None:
+        # Never switch a cursor between backends.
+        return await _indexed(lookup, args, deadline)
+    if config == 'local' and _local_compatible(args):
+        return await _local_search(lookup, args)
+    if config != 'auto' or not _local_compatible(args):
+        return await _indexed(lookup, args, deadline)
+    initial = lookup.scanned
+    # Reserve part of the existing call deadline for a verified local fallback.
+    # The outer timeout still bounds the combined search; never add a new budget.
+    now = asyncio.get_running_loop().time()
+    index_deadline = now + max(0.0, deadline - now) * 0.7
+    try:
+        async with asyncio.timeout_at(index_deadline):
+            result = await _indexed(lookup, args, index_deadline)
+    except TimeoutError:
+        reason = 'index_timeout'
+    except LocalToolError as exc:
+        if exc.code not in {'index_not_ready', 'source_unavailable'}:
+            raise
+        reason = exc.code
+    except (discord.Forbidden, discord.NotFound):
+        raise
+    except discord.HTTPException as exc:
+        if exc.status < 500:
+            raise
+        reason = 'source_unavailable'
+    else:
+        if result['messages'] or result['has_more'] or result['stop_reason'] != 'index_page_end':
+            return result
+        reason = 'index_empty'
+    # If local access is disabled, keep the index result/error contract rather
+    # than discovering candidates in a memory-disabled context.
+    if not _local_readable(lookup, lookup.scope):
+        if reason == 'index_empty':
+            return result
+        raise LocalToolError(reason)
+    return await _local_search(lookup, args, fallback_reason=reason, call_initial=initial)
+
+
 async def _targeted(lookup, args, mode):
     key = 'message_id' if mode == 'message' else 'around_message_id'
     if set(args) - {'mode', key, 'channel_ids', 'include_before_reset'} or key not in args:
         raise LocalToolError('invalid_arguments')
     mid = lookup._ids([args[key]])[0]
+    source = lookup.owner_locators.get(str(mid))
+    if (lookup.scope.guild_id is None and mode == 'message'
+            and source is not None and source.guild_id is not None):
+        channel_ids = lookup._ids(args.get('channel_ids'))
+        if ((channel_ids is not None and channel_ids != (source.channel_id,))
+                or ('channel_ids' in args and channel_ids is None) or _include(args)):
+            raise LocalToolError('invalid_arguments')
+        cutoff, lower, upper = _bounds(lookup, args)
+        channel = await owner_original_channel(lookup, source, mid)
+        reads = LiveReads(lookup, lower, upper)
+        anchor = await reads.fetch(channel, mid)
+        if not valid_owner_original(anchor, source, mid):
+            raise LocalToolError('message_unavailable')
+        rows = []
+        chars, accepted = _append(
+            lookup, rows, channel, anchor, None, cutoff, match=True, chars=0,
+            allow_repeat=True, source_guild_id=source.guild_id,
+        )
+        if not accepted:
+            raise LocalToolError('budget_exhausted')
+        await owner_original_channel(lookup, source, mid)
+        if lookup.store.latest_conversation_reset_cutoff() != cutoff:
+            raise LocalToolError('permission_denied')
+        _commit_rows(lookup, rows, chars)
+        return _result(
+            lookup, backend='owner_original', rows=rows, initial=reads.initial,
+            reason='message_verified', lower=lower, upper=upper,
+            status='partial' if rows[0]['truncated'] else 'ok',
+        )
     channels = await _selected_channels(lookup, args)
     if len(channels) != 1:
         raise LocalToolError('invalid_arguments')
@@ -622,8 +840,8 @@ async def lookup_extended(lookup, args):
     try:
         async with asyncio.timeout_at(deadline):
             await _check(lookup, lookup.message.channel)
-            if mode == 'indexed':
-                return await _indexed(lookup, args, deadline)
+            if mode in ('indexed', 'local'):
+                return await _search_backend(lookup, args, deadline)
             if mode in ('message', 'around'):
                 return await _targeted(lookup, args, mode)
             if mode == 'channels':
