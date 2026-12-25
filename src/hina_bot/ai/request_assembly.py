@@ -303,7 +303,7 @@ class RequestAssembler(BaseLLM):
         if source == scope.conversation:
             relation = "current_channel"
         elif scope.guild_id is None:
-            relation = "public_server_in_dm"
+            relation = "owner_guild_in_dm"
         else:
             relation = "same_server_other_channel"
         return {"source": source, "scope_relation": relation}

@@ -220,7 +220,7 @@ class UnifiedPersonalHistoryTests(unittest.TestCase):
         self.assertEqual([r["content"] for r in self.store.personal_history(current, sources)],
                          ["다른 채널", "현재 채널"])
         self.assertEqual([r["content"] for r in self.store.personal_history(dm, sources)],
-                         ["다른 채널", "다른 서버", "DM"])
+                         ["공개 전 기록", "다른 채널", "다른 서버", "비공개 채널", "DM"])
         self.store.set_chat_log_mode_override(own.channel, "off")
         self.assertEqual([r["content"] for r in self.store.personal_history(current, sources)], ["현재 채널"])
         self.store.set_chat_log_mode_override(own.channel, "on")
@@ -245,6 +245,44 @@ class UnifiedPersonalHistoryTests(unittest.TestCase):
         self.assertEqual(len({r["scope"] for r in rows}), 4)
         self.store.history_turns = 12
         self.assertEqual(len(self.store.personal_history(dm, sources)), 11)
+
+    def test_dm_owner_sources_keep_private_history_but_respect_read_policies(self):
+        dm = self.add_call(None, 90, 100, 201, "current DM", minutes=1, public=False)
+        private = self.add_call(1, 20, 100, 202, "private", minutes=2, public=False)
+        read_only = self.add_call(1, 30, 100, 203, "read only", minutes=3, public=False)
+        off = self.add_call(1, 40, 100, 204, "memory off", minutes=4, public=False)
+        no_chatlog = self.add_call(1, 50, 100, 205, "chatlog off", minutes=5, public=False)
+        self.add_call(2, 60, 100, 206, "disallowed guild", minutes=6, public=False)
+        self.add_call(1, 20, 200, 207, "other owner", minutes=7, public=False)
+        self.add_call(None, 91, 100, 208, "other DM", minutes=8, public=False)
+        stale = self.add_call(1, 70, 100, 209, "past day", minutes=1500, public=False)
+        self.store.set_memory_mode_override(read_only.channel, "read_only")
+        self.store.set_memory_mode_override(off.channel, "off")
+        self.store.set_chat_log_mode_override(no_chatlog.channel, "off")
+        sources = self.store.dm_owner_history_sources(100, since=self.since, allowed_guild_ids={1})
+        self.assertEqual(sources, [private, read_only])
+        self.assertEqual([r["content"] for r in self.store.personal_history(dm, sources)],
+                         ["read only", "private", "current DM"])
+        self.assertIn(stale, self.store.dm_owner_history_sources(100, since=None, allowed_guild_ids={1}))
+        # A source's policy may change after candidate discovery. Recheck when reading.
+        self.store.set_memory_mode_override(private.channel, "write_only")
+        self.assertEqual([r["content"] for r in self.store.personal_history(dm, sources)],
+                         ["read only", "current DM"])
+        self.store.set_user_memory_mode(100, "off")
+        self.assertEqual(self.store.dm_owner_history_sources(100, since=self.since), [])
+        self.assertEqual(self.store.personal_history(dm, sources), [])
+
+    def test_dm_owner_candidates_do_not_consume_budget_with_denied_sources(self):
+        self.store.history_turns = 2
+        first = self.add_call(1, 20, 100, 201, "first", minutes=15, public=False)
+        second = self.add_call(1, 30, 100, 202, "second", minutes=10, public=False)
+        for i in range(4):
+            source = self.add_call(1, 40 + i, 100, 210 + i, "denied", minutes=i, public=False)
+            self.store.set_memory_mode_override(source.channel, "off")
+        sources = self.store.dm_owner_history_sources(100, since=self.since)
+        self.assertEqual(sources, [second, first])
+        self.assertEqual([r["content"] for r in self.store.personal_history(Scope(None, 90, 100), sources)],
+                         ["first", "second"])
 
     def test_shared_session_and_full_exchange_character_budget(self):
         from hina_bot.core.conversation_session import budgeted_session_turns
@@ -277,6 +315,7 @@ class UnifiedPersonalHistoryTests(unittest.TestCase):
         with self.store.db:
             self.store._conversations.write_shared_call(source, 123, "A", "orphan")
         self.assertEqual(self.store.personal_public_candidates(100, None, since=None), [])
+        self.assertEqual(self.store.dm_owner_history_sources(100, since=None), [])
 
 
 class FakeHistoryChannel:

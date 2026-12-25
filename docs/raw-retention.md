@@ -3,7 +3,7 @@
 ## Policy
 
 `HISTORY_TURNS` (default 20) limits the unified automatic personal-history timeline across the
-current and authorized public channels (see [recent personal conversations](cross-channel-recent-context.md)).
+current and authorized source spaces (see [recent personal conversations](cross-channel-recent-context.md)).
 `HISTORY_MAX_CHARS` and `CONVERSATION_SESSION_GAP_MINUTES` also bound this timeline.
 These prompt limits do not delete raw data. Retention and server shared-memory
 extraction are separate policies.
