@@ -10,7 +10,7 @@ from hina_bot.ai.prompts import load_prompt
 
 OWNER_KEYS = {
     "mode", "query", "start_at", "end_at", "channel_ids", "sort_order",
-    "cursor", "before_message_id", "include_before_reset",
+    "cursor", "before_message_id", "include_before_reset", "interaction_limit",
 }
 
 
@@ -26,8 +26,11 @@ def _filters(lookup, args):
         raise LocalToolError("invalid_arguments")
     query = args.get("query", "")
     order = args.get("sort_order", "desc")
+    limit = args.get("interaction_limit", 6)
     if (not isinstance(query, str) or len(query) > 200
             or order not in ("asc", "desc")
+            or type(limit) is not int or not 1 <= limit <= 6
+            or ("interaction_limit" in args and limit > 5)
             or args.get("include_before_reset", False) is not False
             or any(key in args and args[key] is None for key in (
                 "start_at", "end_at", "channel_ids", "before_message_id", "cursor"))):
@@ -38,7 +41,8 @@ def _filters(lookup, args):
         raise LocalToolError("invalid_arguments")
     channel_ids = lookup._ids(args.get("channel_ids"))
     filters = {"query": query.strip().casefold(), "sort_order": order,
-               "start_at": start, "end_at": end, "channel_ids": channel_ids}
+               "start_at": start, "end_at": end, "channel_ids": channel_ids,
+               "interaction_limit": limit}
     if "cursor" in args:
         cursor = args["cursor"]
         if not isinstance(cursor, str) or len(cursor) > 64 or "before_message_id" in args:
@@ -121,7 +125,7 @@ def lookup_owner_history(lookup, args):
     lower = max(lower, lookup.store.latest_conversation_reset_cutoff())
     upper = min(upper, lookup.message.id)
     oldest = filters["sort_order"] == "asc"
-    limit = lookup.MAX_ROWS // 2
+    limit = min(filters["interaction_limit"], lookup.MAX_ROWS // 2)
     candidates = lookup.store.dm_owner_history_page(
         lookup.scope, include_guilds=getattr(lookup.settings, "public_memory_in_dm", False),
         allowed_guild_ids=getattr(lookup.settings, "allowed_guild_ids", ()),
@@ -137,6 +141,7 @@ def lookup_owner_history(lookup, args):
             break
         pair = _rows(lookup, scope, turn, remaining, filters["query"])
         rows.extend(pair)
+        lookup.owner_locators[turn["message_id"]] = scope
         chars += sum(len(row["content"]) for row in pair)
         accepted += 1
     more = accepted < len(candidates)

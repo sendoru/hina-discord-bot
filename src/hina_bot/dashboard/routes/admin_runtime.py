@@ -87,6 +87,7 @@ RUNTIME_CONFIG_SECTIONS = (
         (
             "external_context_policy",
             "public_memory_in_dm",
+            "history_search_backend",
             "channel_context_chars",
             "channel_related_context_max_chars",
             "channel_related_context_max_messages",

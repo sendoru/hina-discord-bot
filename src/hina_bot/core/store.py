@@ -255,11 +255,7 @@ class Store:
                 break
         return sources
 
-    def dm_owner_history_page(
-        self, scope: Scope, *, include_guilds, allowed_guild_ids, channel_ids,
-        lower, upper, oldest, query, limit,
-    ):
-        """Read only current DM and authorized retained owner guild turns, never archives."""
+    def _dm_owner_retained_scopes(self, scope, *, include_guilds, allowed_guild_ids, channel_ids):
         if (scope.guild_id is not None or self.memory_mode(scope) not in {"normal", "read_only"}
                 or not self.chat_log_enabled(scope)):
             return []
@@ -270,8 +266,44 @@ class Store:
             ))
         if channel_ids is not None:
             sources = [source for source in sources if source.channel_id in channel_ids]
+        return sources
+
+    def dm_owner_history_page(
+        self, scope: Scope, *, include_guilds, allowed_guild_ids, channel_ids,
+        lower, upper, oldest, query, limit,
+    ):
+        """Read only current DM and authorized retained owner guild turns, never archives."""
+        sources = self._dm_owner_retained_scopes(
+            scope, include_guilds=include_guilds, allowed_guild_ids=allowed_guild_ids,
+            channel_ids=channel_ids,
+        )
         return self._conversations.dm_owner_history_page(
             scope, sources, lower=lower, upper=upper, oldest=oldest, query=query, limit=limit,
+        )
+
+    def dm_owner_history_counts(
+        self, scope, *, include_guilds, allowed_guild_ids, channel_ids,
+        lower, upper, query, group_by, offset_seconds,
+    ):
+        sources = self._dm_owner_retained_scopes(
+            scope, include_guilds=include_guilds, allowed_guild_ids=allowed_guild_ids,
+            channel_ids=channel_ids,
+        )
+        return self._conversations.dm_owner_history_counts(
+            scope, sources, lower=lower, upper=upper, query=query,
+            group_by=group_by, offset_seconds=offset_seconds,
+        )
+
+    def guild_retained_search_candidates(self, scope, *, channel_ids, **filters):
+        """Locators only; the Discord adapter must verify current access and live text."""
+        if self.memory_mode(scope) not in {"normal", "read_only"} or not self.chat_log_enabled(scope):
+            raise ValueError("Local history is disabled")
+        sources = [
+            source for source in self._conversations.guild_retained_search_scopes(scope, channel_ids)
+            if self.memory_mode(source) in {"normal", "read_only"} and self.chat_log_enabled(source)
+        ]
+        return self._conversations.guild_retained_search_candidates(
+            scope, sources=sources, **filters,
         )
 
     def interaction_history(self, scope: Scope) -> dict | None:
