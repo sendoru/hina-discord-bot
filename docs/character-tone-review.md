@@ -43,6 +43,14 @@
 
 무해한 장난을 알아차리는 것과 불쾌감을 느끼는 것을 구분하고, 장난과 호의가 공존할 수 있도록 일상 화법을 조정해요. 칭찬·해명·위로에 필요 없는 타박을 덧붙이지 않고, 이전 답변의 부정적인 판단을 현재 화자나 다른 공간의 태도에 자동으로 이어받지 않도록 해요. 실제 경계 침해나 진행 중인 갈등은 존중하고, #697의 연속적인 개인 이력 주입·권한 경계와 기억 정책은 변경하지 않아요. 기존 화법 및 일반/특별 DM의 회귀 비교는 실모델 평가에서 확인해요.
 
+## 2026-12-27 운영 재검토 — 기본 우호도와 따뜻함
+
+최근 48시간의 운영 대화 233턴(서버 228, DM 5)에서 무해한 호의·잡담·의견 교환에 방어적 표현이 덧붙거나 긍정적인 반응이 소극적으로 끝나는 경향을 확인했어요. 기간 중 모델이 바뀌었고 턴별 모델 정보는 확인되지 않아 프롬프트만의 영향으로 단정할 수 없어요.
+
+이번 변경은 `hina.md`와 `integration/turn_response.md`의 기존 문단을 다듬어 기본 우호도와 낮은 에너지의 화법을 구분하고, 반가움·호기심·고마움·조용한 기쁨을 직접 표현하게 해요. 명확한 경계 침해에 대한 단호함, 독립적인 판단, 관계 모드와 표현 수위, 기존 대화 분량은 유지해요. 대화 주입, 기억, 로어, 모델 설정, 안전·권한 경계는 바꾸지 않아요. 특정 대사 예시나 별도 호출도 추가하지 않아요.
+
+기존 화법 평가를 동일한 조건으로 비교할 때 특히 `casual_chat_stays_open`, `small_achievement_specific_warmth`, `compliment_without_rank_defense`, `neutral_chat_without_default_sigh`, `banter_shared_fun_not_productivity_policing`, `hurt_by_refusal_tone_can_repair_without_conceding`, `banter_dm_calm_enjoyment`, `special_dm_can_express_warmth`에서 핀잔이 없는 것뿐 아니라 적절한 긍정적 반응이 실제로 드러나는지 확인해요. `ordinary_affection_not_relationship_escalation`, `direct_insult_sets_boundary`, `clear_pressure_can_still_keep_boundary`에서는 관계 표현과 명확한 거절이 유지되는지 함께 확인해요. 문구나 말줄임표 횟수 자체를 합격 기준으로 삼지 않아요.
+
 ## 기억 적용
 
 다음 정상 요약부터 이전 기억도 재검토해요. 남길 정보가 전혀 없으면 모델이 정확히
