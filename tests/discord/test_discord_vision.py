@@ -24,7 +24,9 @@ from hina_bot.discord.vision import (
 from hina_bot.discord.web_bot import HinaClient
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 16
-GIF = b"GIF89a" + b"x" * 16
+_gif_stream = BytesIO()
+Image.new("RGB", (8, 8), "red").save(_gif_stream, "GIF")
+GIF = _gif_stream.getvalue()
 
 
 def _history(messages):

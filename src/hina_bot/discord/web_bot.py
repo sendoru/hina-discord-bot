@@ -519,6 +519,7 @@ class HinaClient(BaseHinaClient):
                 limits=VisionLimits.from_settings(self.settings),
                 cache=self.visual_cache,
                 diagnostics=visual_diagnostics,
+                retain_native_video=self.settings.provider == "gemini",
             )
             if text is not None
             else []

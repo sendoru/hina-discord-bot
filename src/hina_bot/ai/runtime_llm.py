@@ -7,7 +7,7 @@ from .information_pipeline import InformationPipeline
 from .memory_summary import SHARED_SUMMARY_POLICY
 from .providers import create_provider_client
 from .routing_plan import build_routing_plan
-from .vision import VISION_REQUEST_ACTIVE, wrap_vision_client
+from .vision import NATIVE_VIDEO_REJECTED, VISION_REQUEST_ACTIVE, wrap_vision_client
 
 # Keep transport limits above the configurable 300s answer deadline, including
 # clients constructed by the production entrypoint and injected into LLM.
@@ -68,6 +68,7 @@ class LLM(InformationPipeline):
             "public_blocked": len(raw_public_context) - len(safe_public_context),
         })
         vision_token = VISION_REQUEST_ACTIVE.set(True)
+        native_video_token = NATIVE_VIDEO_REJECTED.set(False)
         try:
             memory_reader = getattr(store, "memory_mode", None)
             reads = use_memory and (
@@ -107,6 +108,7 @@ class LLM(InformationPipeline):
                 personal_turns=personal_turns,
             )
         finally:
+            NATIVE_VIDEO_REJECTED.reset(native_video_token)
             VISION_REQUEST_ACTIVE.reset(vision_token)
             CURRENT_EGRESS_DECISION.reset(egress_token)
 

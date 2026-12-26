@@ -304,16 +304,19 @@ def _gemini_generate_content_parts(value):
         if block_type == "text":
             parts.append({"text": block["text"]})
             continue
-        if block_type not in {"image", "audio", "document"}:
+        if block_type not in {"image", "audio", "document", "video"}:
             continue
         mime_type = block.get("mime_type") or ("audio/ogg" if block_type == "audio" else "image/png")
         if block.get("data"):
-            parts.append({
+            part = {
                 "inline_data": {
                     "mime_type": mime_type,
                     "data": block["data"],
                 }
-            })
+            }
+            if block_type == "video":
+                part["videoMetadata"] = {"endOffset": block["processing"]["end_offset"]}
+            parts.append(part)
         elif block.get("uri"):
             parts.append({
                 "file_data": {

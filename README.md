@@ -40,6 +40,9 @@ uv run hina-prepare-db --yes --offline-confirmed
 uv run hina-bot
 ```
 
+Docker 외 환경에서 Discord GIF 검색 결과의 MP4를 읽으려면 `ffmpeg`와 `ffprobe`가 PATH에 필요합니다.
+Ubuntu/Debian: `sudo apt install ffmpeg`. 미설치 시 정적 미리보기로 폴백합니다.
+
 ## CLI 명령어 도움말
 
 등록된 관리·평가 명령어를 확인하려면 통합 CLI를 사용하세요.

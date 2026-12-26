@@ -112,6 +112,34 @@ async def test_vision_client_prefers_validated_remote_uri_over_inline_base64():
 
 
 @pytest.mark.asyncio
+async def test_vision_client_delivers_sampled_animation_bytes_not_original_uri():
+    create = AsyncMock(return_value=NS(status="completed"))
+    raw = NS(
+        responses=NS(create=create, media_support=AsyncMock(return_value={"image": True})),
+        close=AsyncMock(), provider_name="openrouter",
+    )
+    client = VisionClient(raw)
+    visual = VisualInput(
+        b"\x89PNG\r\n\x1a\nabc", "image/png", "attachment", "reaction.gif",
+        uri="https://cdn.discordapp.com/attachments/1/2/reaction.gif",
+        animation_frame_count=4,
+    )
+    visual_token = CURRENT_VISUAL_INPUTS.set((visual,))
+    active_token = VISION_REQUEST_ACTIVE.set(True)
+    try:
+        await client.responses.create(
+            model="test", instructions="base policy",
+            input=[{"role": "user", "content": "이거 뭐야?"}],
+        )
+    finally:
+        VISION_REQUEST_ACTIVE.reset(active_token)
+        CURRENT_VISUAL_INPUTS.reset(visual_token)
+    content = create.await_args.kwargs["input"][-1]["content"]
+    assert "4프레임" in content[1]["text"]
+    assert content[2]["image_url"] == visual.data_url()
+
+
+@pytest.mark.asyncio
 async def test_vision_client_does_not_modify_summary_requests():
     create = AsyncMock(return_value=NS(status="completed"))
     raw = NS(responses=NS(create=create), close=AsyncMock())
@@ -735,3 +763,161 @@ async def test_stored_gemini_continuation_does_not_replay_visuals(prepared):
     assert kwargs["input"] == input_items
     assert kwargs["previous_interaction_id"] == "stored-id"
     assert (VISION_INPUT_POLICY.strip() in kwargs["instructions"]) is not prepared
+
+
+def _gifv_visual(**kwargs):
+    return VisualInput(
+        b"sheet", "image/png", "embed",
+        animation_frame_count=6, original_mime_type="video/mp4",
+        native_video_data=b"silent-video", native_video_duration_seconds=3, **kwargs,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("provider", "model", "mode", "reason"), [
+    ("gemini", "gemini-3.8-flash", "native_video", ""),
+    ("gemini", "models/gemini-4-flash", "native_video", ""),
+    ("gemini", "gemini-2.5-flash", "frame_sheet", "native_model_unsupported"),
+    ("openrouter", "google/gemini-3.8-flash", "frame_sheet", "native_model_unsupported"),
+    ("openai", "gpt-test", "frame_sheet", "native_model_unsupported"),
+])
+async def test_gifv_delivery_selected_by_actual_model(provider, model, mode, reason):
+    create = AsyncMock(return_value=NS(status="completed"))
+    client = VisionClient(NS(
+        responses=NS(create=create, media_support=AsyncMock(return_value={"image": True})),
+        provider_name=provider,
+    ))
+    token = CURRENT_VISUAL_INPUTS.set((_gifv_visual(message_id="123"),))
+    active = VISION_REQUEST_ACTIVE.set(True)
+    try:
+        result = await client.responses.create(
+            model=model, input=[{"role": "user", "content": "gif"}],
+        )
+    finally:
+        VISION_REQUEST_ACTIVE.reset(active)
+        CURRENT_VISUAL_INPUTS.reset(token)
+    media = create.await_args.kwargs["input"][-1]["content"][-1]
+    assert media["type"] == ("input_video" if mode == "native_video" else "input_image")
+    assert result._hina_visual_delivery[0]["delivery"] == mode
+    assert result._hina_visual_delivery[0]["fallback_reason"] == reason
+    assert result._hina_visual_delivery[0]["frame_count"] == (None if mode == "native_video" else 6)
+    assert "silent-video" not in str(result._hina_visual_delivery)
+
+
+@pytest.mark.asyncio
+async def test_gifv_current_priority_and_stored_continuation():
+    create = AsyncMock(side_effect=[NS(status="completed"), NS(status="completed")])
+    client = VisionClient(NS(responses=NS(create=create), provider_name="gemini"))
+    token = CURRENT_VISUAL_INPUTS.set((
+        _gifv_visual(message_id="1", context_kind="replied_message", reference_strength="explicit_reply"),
+        _gifv_visual(message_id="2"),
+    ))
+    active = VISION_REQUEST_ACTIVE.set(True)
+    try:
+        initial = await client.responses.create(
+            model="gemini-3", input=[{"role": "user", "content": "gif"}],
+        )
+        continuation = await client.responses.create(
+            model="gemini-3", previous_interaction_id="old",
+            input=[{"type": "function_call_output", "call_id": "tool", "output": "done"}],
+        )
+    finally:
+        VISION_REQUEST_ACTIVE.reset(active)
+        CURRENT_VISUAL_INPUTS.reset(token)
+    assert [row["delivery"] for row in initial._hina_visual_delivery] == ["frame_sheet", "native_video"]
+    assert initial._hina_visual_delivery[0]["fallback_reason"] == "native_request_limit"
+    assert all(row["delivery"] == "not_resent" for row in continuation._hina_visual_delivery)
+    assert "input_video" not in str(create.await_args.kwargs["input"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "message", "retries"), [
+    (400, "Unsupported video/mp4 input", True),
+    (415, "Video format unsupported", True),
+    (400, "Unknown model", False),
+    (429, "Video quota exceeded", False),
+])
+async def test_gifv_retry_only_explicit_media_rejection(status, message, retries):
+    from hina_bot.ai.providers import ProviderAPIError
+    from hina_bot.ai.vision import NATIVE_VIDEO_REJECTED
+
+    create = AsyncMock(side_effect=[
+        ProviderAPIError("gemini", status, message=message), NS(status="completed"),
+        NS(status="completed"),
+    ])
+    client = VisionClient(NS(responses=NS(create=create), provider_name="gemini"))
+    token = CURRENT_VISUAL_INPUTS.set((_gifv_visual(),))
+    active = VISION_REQUEST_ACTIVE.set(True)
+    rejected = NATIVE_VIDEO_REJECTED.set(False)
+    try:
+        kwargs = {"model": "gemini-3", "input": [{"role": "user", "content": "gif"}]}
+        if retries:
+            result = await client.responses.create(**kwargs)
+            assert result._hina_gemini_http_attempts == 2
+            assert result._hina_visual_delivery[0]["fallback_reason"] == "native_provider_rejected"
+            assert create.await_count == 2
+            assert create.await_args_list[0].kwargs["input"][-1]["content"][-1]["type"] == "input_video"
+            assert create.await_args_list[1].kwargs["input"][-1]["content"][-1]["type"] == "input_image"
+            again = await client.responses.create(**kwargs)
+            assert again._hina_visual_delivery[0]["delivery"] == "frame_sheet"
+        else:
+            with pytest.raises(ProviderAPIError) as raised:
+                await client.responses.create(**kwargs)
+            assert create.await_count == 1
+            assert raised.value._hina_visual_delivery[0]["delivery"] == "native_video"
+    finally:
+        NATIVE_VIDEO_REJECTED.reset(rejected)
+        VISION_REQUEST_ACTIVE.reset(active)
+        CURRENT_VISUAL_INPUTS.reset(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("api", ["interactions", "generate_content"])
+async def test_gifv_native_video_on_both_gemini_wire_paths(api):
+    import json
+
+    import httpx
+
+    from hina_bot.ai.providers import _GeminiResponses
+
+    payloads = []
+
+    async def handler(request):
+        payloads.append(json.loads(request.content))
+        if api == "generate_content":
+            return httpx.Response(200, json={
+                "candidates": [{"content": {"parts": [{"text": "OK"}]}, "finishReason": "STOP"}],
+                "usageMetadata": {},
+            })
+        return httpx.Response(200, json={
+            "status": "completed",
+            "steps": [{"type": "model_output", "content": [{"type": "text", "text": "OK"}]}],
+            "usage": {},
+        })
+
+    token = CURRENT_VISUAL_INPUTS.set((_gifv_visual(),))
+    active = VISION_REQUEST_ACTIVE.set(True)
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            adapter = _GeminiResponses(http, settings=NS(gemini_search_api_mode=api))
+            client = VisionClient(NS(responses=adapter, provider_name="gemini"))
+            result = await client.responses.create(
+                model="gemini-3", input=[{"role": "user", "content": "gif"}],
+                tools=[{"type": "web_search"}],
+            )
+    finally:
+        VISION_REQUEST_ACTIVE.reset(active)
+        CURRENT_VISUAL_INPUTS.reset(token)
+    encoded = base64.b64encode(b"silent-video").decode()
+    if api == "interactions":
+        content = payloads[0]["input"][-1]["content"]
+        assert content[-1] == {
+            "type": "video", "mime_type": "video/mp4", "data": encoded,
+            "processing": {"type": "static", "end_offset": "3s"},
+        }
+    else:
+        assert payloads[0]["contents"][-1]["parts"][-1] == {
+            "inline_data": {"mime_type": "video/mp4", "data": encoded},
+            "videoMetadata": {"endOffset": "3s"},
+        }
+    assert result._hina_visual_delivery[0]["delivery"] == "native_video"

@@ -24,6 +24,13 @@ def operation_options(settings, domain, model, tier, *, provider=None, thinking_
     return options
 
 
+def supports_native_gemini_video(provider: str, model: str) -> bool:
+    """Conservative allowlist shared by Gemini multimodal media paths."""
+    return provider == "gemini" and str(model).lower().removeprefix("models/").startswith(
+        ("gemini-3", "gemini-4")
+    )
+
+
 def stored_interaction_id(response) -> str:
     """Stored Gemini interaction handle, empty for stateless responses."""
     return str(getattr(response, "_hina_interaction_id", "") or "")

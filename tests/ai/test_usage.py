@@ -668,3 +668,47 @@ def test_context_size_event_keeps_only_numeric_attribution(tmp_path):
     assert row["request_input_chars"] == 900
     assert row["request_chars_total"] == 2300
     assert row["visible_input_chars"] == 30
+
+
+@pytest.mark.asyncio
+async def test_visual_delivery_is_recorded_on_success_and_provider_rejection(tmp_path):
+    from hina_bot.ai.vision import (
+        CURRENT_VISUAL_INPUTS,
+        VISION_REQUEST_ACTIVE,
+        VisionClient,
+        VisualInput,
+    )
+
+    path = tmp_path / "usage.jsonl"
+    logger = UsageLogger(str(path))
+    visual = VisualInput(
+        b"secret-image-bytes", "image/png", "embed", uri="https://example.com/secret-uri",
+        animation_frame_count=6, original_mime_type="video/mp4",
+    )
+    completed = response(10, 2)
+    completed.output_text = "OK"
+    client = VisionClient(NS(
+        provider_name="gemini",
+        responses=NS(create=AsyncMock(side_effect=[
+            completed, ProviderAPIError("gemini", 400, message="unrelated error"),
+        ])),
+    ))
+    active = VISION_REQUEST_ACTIVE.set(True)
+    token = CURRENT_VISUAL_INPUTS.set((visual,))
+    try:
+        kwargs = {"model": "gemini-2", "input": [{"role": "user", "content": "gif"}]}
+        await logger.request(client, "answer", **kwargs)
+        with pytest.raises(ProviderAPIError):
+            await logger.request(client, "answer", **kwargs)
+    finally:
+        CURRENT_VISUAL_INPUTS.reset(token)
+        VISION_REQUEST_ACTIVE.reset(active)
+        logger.close()
+
+    text = path.read_text()
+    assert "secret-image-bytes" not in text and "secret-uri" not in text
+    first, second = map(json.loads, text.splitlines())
+    assert first["visual_delivery"] == second["visual_delivery"]
+    assert first["visual_delivery"][0]["delivery"] == "frame_sheet"
+    assert first["visual_delivery"][0]["frame_count"] == 6
+    assert second["status"] == "error"
