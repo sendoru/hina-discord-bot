@@ -242,6 +242,38 @@ class Store:
             user_id, guild_id, since=since, exclude_channel_id=exclude_channel_id,
         )
 
+    def dm_owner_history_sources(self, user_id, *, since, allowed_guild_ids=(), recent_only=True):
+        """Admit the owner's locally retained guild exchanges for a private DM only."""
+        sources = []
+        for source in self._conversations.dm_owner_guild_candidates(user_id, since=since):
+            if (allowed_guild_ids and source.guild_id not in allowed_guild_ids
+                    or self.memory_mode(source) not in {"normal", "read_only"}
+                    or not self.chat_log_enabled(source)):
+                continue
+            sources.append(source)
+            if recent_only and len(sources) >= self.history_turns:
+                break
+        return sources
+
+    def dm_owner_history_page(
+        self, scope: Scope, *, include_guilds, allowed_guild_ids, channel_ids,
+        lower, upper, oldest, query, limit,
+    ):
+        """Read only current DM and authorized retained owner guild turns, never archives."""
+        if (scope.guild_id is not None or self.memory_mode(scope) not in {"normal", "read_only"}
+                or not self.chat_log_enabled(scope)):
+            return []
+        sources = [scope]
+        if include_guilds:
+            sources.extend(self.dm_owner_history_sources(
+                scope.user_id, since=None, allowed_guild_ids=allowed_guild_ids, recent_only=False,
+            ))
+        if channel_ids is not None:
+            sources = [source for source in sources if source.channel_id in channel_ids]
+        return self._conversations.dm_owner_history_page(
+            scope, sources, lower=lower, upper=upper, oldest=oldest, query=query, limit=limit,
+        )
+
     def interaction_history(self, scope: Scope) -> dict | None:
         from .interaction_chronology import read_history
 

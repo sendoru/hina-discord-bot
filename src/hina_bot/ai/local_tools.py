@@ -41,8 +41,9 @@ class ToolMediaSupport:
 class LocalToolError(RuntimeError):
     """Expected local-tool failure with a model-safe error code."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, detail: str | None = None):
         self.code = str(code or "tool_error")[:80]
+        self.detail = detail
         super().__init__(self.code)
 
 
@@ -205,7 +206,9 @@ class LocalToolRegistry:
             json.dumps(output, ensure_ascii=False)
             return LocalToolResult(call.call_id, call.name, output)
         except LocalToolError as exc:
-            return LocalToolResult(call.call_id, call.name, {"error": exc.code}, True)
+            return LocalToolResult(call.call_id, call.name, {
+                "error": exc.code, **({"detail": exc.detail} if exc.detail else {}),
+            }, True)
         except Exception:  # noqa: BLE001 - isolate arbitrary registered handler failures
             return LocalToolResult(
                 call.call_id,

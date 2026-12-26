@@ -1237,3 +1237,222 @@ async def test_interaction_mode_obeys_reset_and_memory_gate(runtime):
     runtime.store.set_memory_mode_override(runtime.scope.channel, "off")
     with pytest.raises(LocalToolError, match="permission_denied"):
         await runtime.lookup()({"interaction_order": "oldest_first", "include_before_reset": True})
+
+
+@pytest.mark.asyncio
+async def test_uncached_gateway_dm_allows_history_and_count(runtime, monkeypatch):
+    # Use the real discord.py constructor, not a mock with recipient populated.
+    channel = discord.DMChannel._from_message(NS(user=NS(id=99)), runtime.channel.id)
+    assert channel.recipient is None
+    runtime.message.guild = None
+    runtime.message.channel = channel
+    args, add = count_fixture(runtime)
+    runtime.messages.clear()
+    user_message = add(datetime(2026, 1, 2, tzinfo=UTC), 'history marker')
+    user_message.channel = channel
+    user_message.guild = None
+    def history(self, **kwargs):
+        return runtime.channel.history(**kwargs)
+    monkeypatch.setattr(discord.DMChannel, 'history', history)
+    result = await runtime.lookup()({'query': 'history marker'})
+    assert [row['message_id'] for row in result['messages']] == [str(user_message.id)]
+    result = await HistoryCountLookup(runtime.lookup())({**args, 'query': 'history marker'})
+    assert result['message_count'] == 1
+    channel.recipients = [NS(id=200)]
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await runtime.lookup()({})
+    channel.recipients = []
+    runtime.message.author.bot = True
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await runtime.lookup()({})
+    runtime.message.author.bot = False
+    runtime.message.webhook_id = 123
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await runtime.lookup()({})
+
+
+def owner_dm(runtime):
+    runtime.message.guild = None
+    runtime.message.channel = discord.DMChannel._from_message(NS(user=NS(id=99)), 10)
+    runtime.settings.public_memory_in_dm = True
+    return Scope(None, 10, 100)
+
+
+@pytest.mark.asyncio
+async def test_owner_search_retained_public_private_and_threads_independent_of_recent_budget(runtime):
+    dm = owner_dm(runtime)
+    runtime.store.history_turns = 1
+    for scope, mid, text, reply in [
+        (Scope(1, 11, 100, True), 11, 'public', 'reply'),
+        (Scope(2, 22, 100, False), 22, 'private', 'reply'),
+        (Scope(3, 33, 100, False), 33, 'thread', 'reply'),
+        (dm, 44, 'DM', 'reply'),
+        (Scope(None, 12, 100), 55, 'different DM', 'reply'),
+        (Scope(1, 11, 200, True), 66, 'other owner', 'reply'),
+    ]:
+        runtime.store.record_completed_turn(
+            scope, mid, text, reply, memory_context={'private': 'never inject'},
+            context_provenance={'assistant_message_ids': [str(mid + 1)], 'internal': 'never inject'},
+        )
+    lookup = runtime.lookup()
+    lookup.client = NS(get_guild=MagicMock(side_effect=AssertionError('no live guild access')))
+    result = await lookup({'mode': 'owner'})
+    assert [row['content'] for row in result['messages'][::2]] == ['DM', 'thread', 'private', 'public']
+    assert all(row['source'] == 'sqlite' for row in result['messages'])
+    assert all(row['message_id'] is None and row['content_kind'] == 'stored_reply'
+               for row in result['messages'][1::2])
+    assert result['range']['discord_messages_scanned'] == 0
+    assert result['history_completeness'] == 'partial'
+    assert 'never inject' not in json.dumps(result)
+    assert lookup.confirmed_ids == set()
+    assert CURRENT_CONTEXT_PROVENANCE.get()['history_lookup']['message_ids'] == ['44', '33', '22', '11']
+    assert runtime.calls == []
+    lookup.client.get_guild.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_owner_search_dates_literal_query_both_halves_and_source_filter(runtime):
+    dm = owner_dm(runtime)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    def mid(offset):
+        return discord.utils.time_snowflake(base + timedelta(days=offset))
+    runtime.message.id = mid(10)
+    for scope, offset, text, reply in [
+        (dm, 0, 'Straße 100%', 'reply'),
+        (Scope(1, 20, 100), 1, 'hi', 'STRASSE 100%'),
+        (Scope(1, 20, 100), 2, 'strasse 100X', 'other'),
+        (Scope(1, 20, 100), 3, 'strasse 100%', 'out of range'),
+        (Scope(1, 21, 100), 1.5, 'strasse 100%', 'other channel'),
+    ]:
+        runtime.store.record_completed_turn(scope, mid(offset), text, reply)
+    result = await runtime.lookup()({
+        'mode': 'owner', 'query': 'strasse 100%', 'sort_order': 'asc',
+        'start_at': (base + timedelta(days=1)).isoformat(),
+        'end_at': (base + timedelta(days=3)).isoformat(), 'channel_ids': ['20'],
+    })
+    assert [row['content'] for row in result['messages']] == ['hi', 'STRASSE 100%']
+    assert result['messages'][0]['at'] == (base + timedelta(days=1)).isoformat()
+    assert result['messages'][1]['timestamp_basis'] == 'turn_completed_at'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('order', ['asc', 'desc'])
+async def test_owner_search_cursor_preserves_filters_and_pairs(runtime, order):
+    dm = owner_dm(runtime)
+    for mid in range(1, 10):
+        runtime.store.record_completed_turn(dm, mid, f'needle {mid}', 'answer')
+    runtime.store.record_completed_turn(dm, 50, 'unmatched', 'answer')
+    lookup = runtime.lookup()
+    first = await lookup({'mode': 'owner', 'query': 'needle', 'sort_order': order})
+    assert first['has_more'] and first['next_cursor']
+    second = await lookup({'cursor': first['next_cursor']})
+    ids = [int(row['message_id']) for row in first['messages'][::2] + second['messages'][::2]]
+    assert ids == sorted(range(1, 10), reverse=order == 'desc')
+    assert not second['has_more']
+    assert all(row['role'] == 'assistant' for row in first['messages'][1::2] + second['messages'][1::2])
+    with pytest.raises(LocalToolError, match='invalid_cursor'):
+        await lookup({'mode': 'owner', 'cursor': first['next_cursor'], 'query': 'different'})
+    with pytest.raises(LocalToolError, match='invalid_cursor'):
+        await runtime.lookup()({'mode': 'owner', 'cursor': first['next_cursor']})
+
+
+@pytest.mark.asyncio
+async def test_owner_search_respects_gates_reset_and_withdrawal(runtime):
+    dm = owner_dm(runtime)
+    runtime.settings.allowed_guild_ids = [1]
+    for scope, mid, text, provenance in [
+        (dm, 1, 'archived', {}),
+        (dm, 2, 'before reset', {}),
+        (dm, 20, 'own DM', {}),
+        (Scope(1, 20, 100), 21, 'allowed', {}),
+        (Scope(1, 30, 100), 22, 'memory off', {}),
+        (Scope(1, 40, 100), 23, 'chat log off', {}),
+        (Scope(2, 50, 100), 24, 'guild not allowed', {}),
+        (dm, 25, 'withdrawn', {'source_trigger_kind': 'withdrawn'}),
+        (dm, 26, 'bot', {'source_trigger_kind': 'bot'}),
+        (dm, 1001, 'future', {}),
+    ]:
+        runtime.store.record_completed_turn(scope, mid, text, 'reply', context_provenance=provenance)
+    with runtime.store.db:
+        _archive_debug_rows(runtime.store.db, 1)
+        runtime.store.db.execute("DELETE FROM turns WHERE message_id='1'")
+    reset_cutoff(runtime, 10)
+    runtime.store.set_memory_mode_override(Scope(1, 30, 100).channel, 'off')
+    runtime.store.set_chat_log_mode_override(Scope(1, 40, 100).channel, 'off')
+    result = await runtime.lookup()({'mode': 'owner'})
+    assert [row['content'] for row in result['messages'][::2]] == ['allowed', 'own DM']
+    with pytest.raises(LocalToolError, match='invalid_arguments'):
+        await runtime.lookup()({'mode': 'owner', 'include_before_reset': True})
+    runtime.settings.public_memory_in_dm = False
+    result = await runtime.lookup()({'mode': 'owner'})
+    assert [row['content'] for row in result['messages'][::2]] == ['own DM']
+    runtime.store.set_user_memory_mode(100, 'off')
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await runtime.lookup()({'mode': 'owner'})
+
+
+@pytest.mark.asyncio
+async def test_owner_cursor_rechecks_source_policy_and_keeps_complete_pairs(runtime):
+    dm = owner_dm(runtime)
+    private = Scope(1, 20, 100)
+    for i in range(1, 6):
+        runtime.store.record_completed_turn(private, i, 'u' * 3000, 'r' * 3000)
+    runtime.store.record_completed_turn(dm, 20, 'DM', 'reply')
+    lookup = runtime.lookup()
+    first = await lookup({'mode': 'owner', 'sort_order': 'asc'})
+    assert len(first['messages']) == 2
+    assert all(row['truncated'] for row in first['messages'])
+    assert first['next_cursor']
+    runtime.store.set_chat_log_mode_override(private.channel, 'off')
+    second = await lookup({'cursor': first['next_cursor']})
+    assert [row['content'] for row in second['messages']] == ['DM', 'reply']
+
+
+@pytest.mark.asyncio
+async def test_owner_search_guild_denied_and_argument_diagnostics_model_safe(runtime):
+    runtime.store.record_completed_turn(runtime.scope, 20, 'not for guild', 'reply')
+    lookup = runtime.lookup()
+    with pytest.raises(LocalToolError, match='unsupported_scope'):
+        await lookup({'mode': 'owner'})
+    owner_dm(runtime)
+    registry = LocalToolRegistry()
+    events = NS(emit=MagicMock())
+    register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings, events=events)
+    result = await registry.execute(LocalToolCall('invalid', 'get_chat_history', {
+        'interaction_order': 'latest_first', 'query': 'private secret', 'unknown secret key': True,
+    }))
+    assert result.is_error and result.output['error'] == 'invalid_arguments'
+    assert 'mode=owner' in result.output['detail']
+    assert 'private secret' not in str(events.emit.call_args)
+    assert 'unknown secret key' not in str(events.emit.call_args)
+    assert events.emit.call_args.kwargs['argument_fields'] == ['interaction_order', 'query']
+
+
+@pytest.mark.asyncio
+async def test_owner_search_truncated_excerpt_keeps_literal_hit(runtime):
+    dm = owner_dm(runtime)
+    runtime.store.record_completed_turn(dm, 1, 'ß' * 2500 + 'unique needle', 'reply')
+    result = await runtime.lookup()({'mode': 'owner', 'query': 'unique needle'})
+    row = result['messages'][0]
+    assert 'unique needle' in row['content']
+    assert row['content_offset'] > 0 and row['truncated']
+    assert len(row['content']) <= 2000
+
+
+@pytest.mark.asyncio
+async def test_uncached_gateway_dm_allows_live_media(runtime, monkeypatch):
+    lookup, _, message, _, _ = media_fixture(runtime)
+    dm = discord.DMChannel._from_message(NS(user=NS(id=99)), 10)
+    runtime.message.guild = None
+    runtime.message.channel = dm
+    message.guild = None
+    message.channel = dm
+    async def fetch(self, mid):
+        return await runtime.channel.fetch_message(mid)
+    monkeypatch.setattr(discord.DMChannel, 'fetch_message', fetch)
+    # Media fixture was constructed in a guild; use a DM-scoped adapter.
+    history = runtime.lookup()
+    adapter = HistoryMediaLookup(runtime.lookup(), history, confirmed_ids=['20'])
+    adapter._download = lookup._download
+    result = await adapter({'message_id': '20', 'attachment_ids': ['45']})
+    assert result.media[0]['type'] == 'input_image'

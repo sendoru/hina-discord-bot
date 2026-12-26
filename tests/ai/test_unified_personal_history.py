@@ -32,7 +32,7 @@ async def test_runtime_uses_one_authorized_history_snapshot(dm, enabled, monkeyp
                        usage_log_path="", chat_web_search=False, routing_classifier_mode="off",
                        public_memory_in_dm=enabled), client=client)
     llm.lore = LoreIndex([])
-    store = Store.create(":memory:", history_turns=4)
+    store = Store.create(":memory:", history_turns=5)
     current = Scope(None if dm else 1, 10, 100)
     source = Scope(1, 20, 100, True)
     another = Scope(2, 30, 100, True)
@@ -41,6 +41,13 @@ async def test_runtime_uses_one_authorized_history_snapshot(dm, enabled, monkeyp
         store.record_completed_turn(source, 200, "저쪽 채널 질문", "저쪽 채널 답변")
         store.add(source, 250, "비공개일 때 질문", "비공개 답변")
         store.record_completed_turn(another, 300, "다른 서버 대화", "다른 서버 답변")
+        private = Scope(2, 40, 100, False)
+        store.record_completed_turn(
+            private, 400, "비공개 스레드 질문", "비공개 스레드 답변",
+            memory_context=[{"content": "unrelated-third-party-ambient-text"}],
+        )
+        other_owner = Scope(2, 40, 200, False)
+        store.record_completed_turn(other_owner, 500, "타인의 비공개 대화", "타인의 답변")
         original = store.personal_history
         reads = []
 
@@ -49,7 +56,7 @@ async def test_runtime_uses_one_authorized_history_snapshot(dm, enabled, monkeyp
             return original(*args)
 
         monkeypatch.setattr(store, "personal_history", history)
-        await llm.answer(store, current, "A", "그럼 왜?", history_sources=[source, another])
+        await llm.answer(store, current, "A", "그럼 왜?", history_sources=[source, another, private, other_owner])
         context = read_reference_context(payloads[-1]["input"][0]["content"])
         field = "conversation_history" if dm else "personal_recent_conversation"
         rows = context[field]
@@ -57,16 +64,19 @@ async def test_runtime_uses_one_authorized_history_snapshot(dm, enabled, monkeyp
         if enabled:
             expected.append(source.conversation)
             if dm:
-                expected.append(another.conversation)
+                expected.extend([source.conversation, another.conversation, private.conversation])
         assert [row["source"] for row in rows] == expected
         assert all(row["user_message"]["author_user_id"] == "100" for row in rows)
         assert all(row["assistant_reply"]["reply_target_user_id"] == "100" for row in rows)
-        assert "비공개일 때 질문" not in str(rows)
+        assert ("비공개일 때 질문" in str(rows)) is (dm and enabled)
+        assert ("비공개 스레드 질문" in str(rows)) is (dm and enabled)
+        assert "타인의 비공개 대화" not in str(rows)
+        assert "unrelated-third-party-ambient-text" not in str(context)
         assert not context.get("public_server_context")
         assert len(reads) == 1
         assert rows[0]["scope_relation"] == "current_channel"
         if enabled:
-            assert rows[1]["scope_relation"] == ("public_server_in_dm" if dm else "same_server_other_channel")
+            assert rows[1]["scope_relation"] == ("owner_guild_in_dm" if dm else "same_server_other_channel")
     finally:
         store.close()
         await client.close()

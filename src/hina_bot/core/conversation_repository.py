@@ -97,10 +97,10 @@ class ConversationRepository:
             (scope.conversation, self.history_turns)).fetchall()))
 
     def personal_history(self, scope: Scope, allowed_scopes):
-        """Newest completed owner turns across the current and authorized public scopes.
+        """Newest completed owner turns across the current and authorized source scopes.
 
-        Cross-channel rows must also have their capture-time public projection. The
-        Discord adapter authenticates the live channel before supplying its scope.
+        Guild answers require the capture-public projection as well as live authorization.
+        The owner's DM can read their own retained exchanges regardless of capture visibility.
         """
         allowed = list(dict.fromkeys(
             source.conversation for source in allowed_scopes
@@ -108,13 +108,15 @@ class ConversationRepository:
             and (scope.guild_id is None or source.guild_id == scope.guild_id)
             and source.conversation != scope.conversation
         ))
+        capture_public = """
+                    AND EXISTS (SELECT 1 FROM shared_calls c
+                        WHERE c.scope=t.scope AND c.message_id=t.message_id
+                        AND c.user_id=t.user_id AND c.realm=t.realm)""" if scope.guild_id is not None else ""
         rows = self.db.execute(
             """SELECT t.* FROM turns t WHERE t.user_id=? AND (
                 t.scope=? OR (
                     t.scope IN (SELECT value FROM json_each(?))
-                    AND EXISTS (SELECT 1 FROM shared_calls c
-                        WHERE c.scope=t.scope AND c.message_id=t.message_id
-                        AND c.user_id=t.user_id AND c.realm=t.realm)
+                    """ + capture_public + """
                 )
             ) ORDER BY julianday(t.created_at) DESC,t.id DESC LIMIT ?""",
             (str(scope.user_id), scope.conversation, json.dumps(allowed), self.history_turns),
@@ -126,6 +128,20 @@ class ConversationRepository:
         exclude_channel_id: int | None = None,
     ) -> list[Scope]:
         """Find sources with retained completed, capture-public owner turns, not summaries."""
+        return self._personal_guild_candidates(
+            user_id, guild_id, since=since, exclude_channel_id=exclude_channel_id, public_only=True,
+        )
+
+    def dm_owner_guild_candidates(self, user_id: int, *, since: str | None) -> list[Scope]:
+        """Find retained guild exchanges by owner, without a capture-public requirement."""
+        return self._personal_guild_candidates(
+            user_id, None, since=since, exclude_channel_id=None, public_only=False,
+        )
+
+    def _personal_guild_candidates(
+        self, user_id: int, guild_id: int | None, *, since: str | None,
+        exclude_channel_id: int | None, public_only: bool,
+    ) -> list[Scope]:
         conditions = ["t.user_id=?", "t.realm LIKE 'guild:%'"]
         params: list[object] = [str(user_id)]
         if since is not None:
@@ -137,12 +153,15 @@ class ConversationRepository:
             if exclude_channel_id is not None:
                 conditions.append("t.scope<>?")
                 params.append(f"guild:{guild_id}:channel:{exclude_channel_id}:user:{user_id}")
+        if public_only:
+            conditions.append(
+                "EXISTS (SELECT 1 FROM shared_calls c WHERE c.scope=t.scope "
+                "AND c.message_id=t.message_id AND c.user_id=t.user_id AND c.realm=t.realm)"
+            )
         rows = self.db.execute(
             "SELECT scope FROM (SELECT t.scope,julianday(t.created_at) AS completed_at,t.id, "
             "ROW_NUMBER() OVER (PARTITION BY t.scope ORDER BY julianday(t.created_at) DESC,t.id DESC) AS rank "
-            "FROM turns t WHERE " + " AND ".join(conditions) +
-            " AND EXISTS (SELECT 1 FROM shared_calls c WHERE c.scope=t.scope "
-            "AND c.message_id=t.message_id AND c.user_id=t.user_id AND c.realm=t.realm)) "
+            "FROM turns t WHERE " + " AND ".join(conditions) + ") "
             "WHERE rank=1 ORDER BY completed_at DESC,id DESC",
             params,
         ).fetchall()
@@ -150,6 +169,41 @@ class ConversationRepository:
             Scope(int(row["scope"].split(":")[1]), int(row["scope"].split(":")[3]), user_id)
             for row in rows
         ]
+
+    def dm_owner_history_page(self, scope, sources, *, lower, upper, oldest, query, limit):
+        """Project only retained exchange text and source labels; no internal prompt or archive."""
+        if scope.guild_id is not None:
+            raise ValueError("Owner history requires a DM destination")
+        allowed = {
+            source.conversation: source for source in sources
+            if source.user_id == scope.user_id
+            and (source.guild_id is not None or source.conversation == scope.conversation)
+        }
+        if not allowed or lower >= upper:
+            return []
+        # SQLite's built-in lower() is ASCII-only. Use literal Unicode casefold
+        # matching on the retained text, not LIKE wildcards or Discord's search index.
+        conditions = ""
+        params = [str(scope.user_id), json.dumps(list(allowed)), lower, upper]
+        if query:
+            self.db.create_function("hina_history_casefold", 1, str.casefold, deterministic=True)
+            conditions = """AND (instr(hina_history_casefold(content), ?) > 0
+                                 OR instr(hina_history_casefold(reply), ?) > 0)"""
+            params.extend((query, query))
+        direction = "ASC" if oldest else "DESC"
+        rows = self.db.execute(
+            f"""SELECT scope, message_id, name, content, reply, created_at FROM turns
+                WHERE user_id=? AND scope IN (SELECT value FROM json_each(?))
+                AND message_id=CAST(CAST(message_id AS INTEGER) AS TEXT)
+                AND CAST(message_id AS INTEGER)>? AND CAST(message_id AS INTEGER)<?
+                AND COALESCE(json_extract(CASE WHEN json_valid(context_provenance)
+                    THEN context_provenance ELSE '{{}}' END, '$.source_trigger_kind'), '')
+                    NOT IN ('withdrawn','bot')
+                {conditions}
+                ORDER BY CAST(message_id AS INTEGER) {direction} LIMIT ?""",
+            (*params, limit),
+        ).fetchall()
+        return [(allowed[row["scope"]], row) for row in rows]
 
     def chat_history_records(self, scope: Scope, message_ids):
         """Read bounded source records; callers must verify live access before disclosure.

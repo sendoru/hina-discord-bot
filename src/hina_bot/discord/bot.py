@@ -650,15 +650,21 @@ class HinaClient(discord.Client):
             return None
         return guild, channel
 
-    async def public_sources(
+    async def personal_history_sources(
         self, user_id: int, guild_id: int | None = None, *,
         since: str | None = None, exclude_channel_id: int | None = None,
     ):
-        """Recent owner-only public sources; revalidate after asynchronous membership reads."""
-        if guild_id is None and not self.settings.public_memory_in_dm:
-            return []
+        """Choose owner history sources under the destination's disclosure policy."""
         if since is None and self.settings.conversation_session_gap_minutes:
             since = (datetime.now(UTC) - MAX_AUTOMATIC_SESSION_AGE).strftime("%Y-%m-%d %H:%M:%S")
+        if guild_id is None:
+            if not self.settings.public_memory_in_dm:
+                return []
+            # A private DM is the owner's retention space, not a new read of a
+            # Discord channel. Do not require public capture or live membership.
+            return self.store.dm_owner_history_sources(
+                user_id, since=since, allowed_guild_ids=self.settings.allowed_guild_ids,
+            )
         allowed, members = [], {}
 
         def admitted(scope):
@@ -705,8 +711,6 @@ class HinaClient(discord.Client):
                 # Each candidate has at least one completed turn. No fixed per-source quota.
                 if len(allowed) >= self.store.history_turns:
                     break
-        if guild_id is None and not self.settings.public_memory_in_dm:
-            return []
         # No suspension point between this check and returning the sources.
         return [scope for scope in allowed if admitted(scope)][:self.store.history_turns]
 
@@ -1037,13 +1041,15 @@ class HinaClient(discord.Client):
                                 context_started = time.perf_counter()
                                 emoji_catalog = await self.emoji_registry.catalog(message.channel)
                                 sources = (
-                                    await self.public_sources(
+                                    await self.personal_history_sources(
                                         scope.user_id, guild_id,
                                         exclude_channel_id=(
                                             scope.channel_id if guild_id is not None else None
                                         ),
                                     )
-                                    if use_memory and self.settings.history_max_chars > 0
+                                    if (use_memory and self.settings.history_max_chars > 0
+                                        and (guild_id is not None
+                                             or isinstance(message.channel, discord.DMChannel)))
                                     else []
                                 )
                                 timings["context_ms"] = round(
