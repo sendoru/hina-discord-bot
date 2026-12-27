@@ -146,7 +146,7 @@ class EvalRunnerTests(unittest.TestCase):
 
         self.assertEqual(settings.provider, "gemini")
         self.assertEqual(settings.gemini_thinking_level, "minimal")
-        self.assertFalse(settings.chat_web_search)
+        self.assertEqual(settings.web_search_backend, "off")
 
     def test_eval_settings_uses_personal_history_defaults(self):
         args = SimpleNamespace(

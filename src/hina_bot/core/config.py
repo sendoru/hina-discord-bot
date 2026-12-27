@@ -220,17 +220,12 @@ def parse_openai_effort(value: str) -> str:
 
 
 GEMINI_THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
-GEMINI_SERVICE_TIERS = frozenset({"standard", "flex"})
-GEMINI_SEARCH_API_MODES = frozenset({"auto", "interactions", "generate_content"})
 WEB_TOOL_BACKENDS = frozenset({"auto", "native", "local", "off"})
 DEFAULT_WEB_TOOL_MAX_CALLS = 4
 DEFAULT_LOCAL_TOOL_MAX_ROUNDS = 4
 WEB_TOOL_CALL_LIMIT = 64
 LOCAL_TOOL_ROUND_LIMIT = 16
-CODE_EXECUTION_BACKENDS = frozenset({"auto", "native", "delegated"})
-GEMINI_STORE_DOMAINS = frozenset({
-    "answer", "memory", "classifier", "output_repair", "knowledge",
-})
+GEMINI_STORE_DOMAINS = ("answer", "memory", "classifier", "output_repair", "knowledge")
 
 
 def parse_tool_budget(value: str, variable: str, maximum: int) -> int:
@@ -244,15 +239,15 @@ def parse_tool_budget(value: str, variable: str, maximum: int) -> int:
 
 
 def gemini_store_enabled(settings, domain: str, *, provider: str | None = None) -> bool:
-    """Resolve an optional domain-specific storage override over the global switch."""
+    """Resolve the explicit storage scope; non-Gemini calls never store."""
     if domain not in GEMINI_STORE_DOMAINS:
         raise ValueError(f"Unknown Gemini logging domain: {domain}")
     if (provider or getattr(settings, "provider", None)) != "gemini":
         return False
-    override = getattr(settings, f"gemini_store_{domain}_interactions", None)
-    if override is not None:
-        return override
-    return bool(getattr(settings, "gemini_store_interactions", False))
+    scopes = getattr(settings, "gemini_store_scopes", "off").split(",")
+    return "all" in scopes or domain in scopes
+
+
 EXTERNAL_CONTEXT_POLICIES = frozenset({"full", "bot_interactions_only"})
 MODEL_ROUTING_MODES = frozenset({"fixed", "adaptive"})
 ROUTING_CLASSIFIER_MODES = frozenset({"off", "shadow", "active"})
@@ -314,25 +309,30 @@ def canonical_memory_read_mode(value: str) -> str:
 GEMINI_PDF_SCOPES = ("answer", "memory", "knowledge", "decisions")
 
 
-def parse_pdf_scope(value: str) -> str:
-    parts = [part.strip().lower() for part in value.split(",")]
-    if parts == ["all"]:
-        return "all"
-    if not parts or any(part not in GEMINI_PDF_SCOPES for part in parts):
-        raise ValueError("Invalid GEMINI_PDF_SCOPE")
-    selected = set(parts)
-    return "all" if selected == set(GEMINI_PDF_SCOPES) else ",".join(
-        domain for domain in GEMINI_PDF_SCOPES if domain in selected
+def canonical_scopes(selected, domains) -> str:
+    selected = set(selected)
+    if not selected:
+        return "off"
+    return "all" if selected == set(domains) else ",".join(
+        domain for domain in domains if domain in selected
     )
 
 
-def parse_pdf_transport(value: str, *, legacy=False) -> str:
-    mode = value.strip().lower()
-    if legacy and mode == "auto":
-        return "text"
-    if mode not in {"text", "pdf"}:
-        raise ValueError("GEMINI_PDF_TRANSPORT must be text or pdf")
-    return mode
+def parse_scopes(value: str, domains, variable: str) -> str:
+    parts = [part.strip().lower() for part in value.split(",")]
+    if parts in (["all"], ["off"]):
+        return parts[0]
+    if any(part not in domains for part in parts):
+        raise ValueError(f"Invalid {variable}")
+    return canonical_scopes(parts, domains)
+
+
+def parse_pdf_scope(value: str) -> str:
+    return parse_scopes(value, GEMINI_PDF_SCOPES, "GEMINI_PDF_SCOPE")
+
+
+def parse_store_scopes(value: str) -> str:
+    return parse_scopes(value, GEMINI_STORE_DOMAINS, "GEMINI_STORE_SCOPES")
 
 
 def migrate_legacy_env_values(values, *, warn: bool = False) -> dict[str, str]:
@@ -355,15 +355,14 @@ def migrate_legacy_env_values(values, *, warn: bool = False) -> dict[str, str]:
             converted = canonical(raw)
             if converted != raw:
                 result[key] = converted
-    if "GEMINI_PDF_TRANSPORT" in result:
-        result["GEMINI_PDF_TRANSPORT"] = parse_pdf_transport(
-            result["GEMINI_PDF_TRANSPORT"].strip() or "text", legacy=True,
-        )
-    if "GEMINI_PDF_SCOPE" in result:
-        result["GEMINI_PDF_SCOPE"] = parse_pdf_scope(result["GEMINI_PDF_SCOPE"].strip() or "all")
+    from .retired_config import migrate_simplified_env
+    result = migrate_simplified_env(result)
     if warn and any(values.get(key) != result.get(key) for key in (
         "OPENAI_MODEL", "MEMORY_SESSION_FOLLOWUP", "RAG_MODE", "PERSONAL_MEMORY_READ_MODE",
         "GEMINI_PDF_TRANSPORT", "GEMINI_PDF_SCOPE", "CONTEXT_INPUT_MODE",
+        "PUBLIC_SERVER_MEMORY_IN_DM", "GEMINI_SERVICE_TIER", "GEMINI_SEARCH_API_MODE",
+        "CHAT_WEB_SEARCH", "CODE_EXECUTION_BACKEND", "AUDIO_INPUT_ENABLED",
+        "GEMINI_STORE_INTERACTIONS", *("GEMINI_STORE_" + d.upper() + "_INTERACTIONS" for d in GEMINI_STORE_DOMAINS),
     )):
         logging.getLogger("hina").warning(
             "Retired configuration migrated on read; update the environment or run hina-env-normalize"
@@ -423,15 +422,6 @@ class Settings:
     gemini_thinking_level: str = "low"
     gemini_fast_thinking_level: str = "minimal"
     gemini_smart_thinking_level: str = "medium"
-    gemini_store_interactions: bool = False
-    gemini_store_answer_interactions: bool | None = None
-    gemini_store_memory_interactions: bool | None = None
-    gemini_store_classifier_interactions: bool | None = None
-    gemini_store_output_repair_interactions: bool | None = None
-    gemini_store_knowledge_interactions: bool | None = None
-    gemini_service_tier: str = "standard"
-    gemini_search_api_mode: str = "auto"
-    code_execution_backend: str = "auto"
     db_path: str = "data/hina.sqlite3"
     prompt_path: str = ""
     call_prefixes: tuple[str, ...] = ("히나야",)
@@ -440,7 +430,6 @@ class Settings:
     empty_response_reply: str = "..."
     dm_always_reply: bool = False
     always_reply_channel_ids: frozenset[int] = frozenset()
-    public_memory_in_dm: bool = True
     external_context_policy: str = "bot_interactions_only"
     allowed_guild_ids: frozenset[int] = frozenset()
     cooldown: float = 5
@@ -479,15 +468,14 @@ class Settings:
     channel_target_deep_lookup_days: int = CHANNEL_CONTEXT_SETTINGS["channel_target_deep_lookup_days"].default
     recent_context_window_minutes: int = 60
     conversation_session_gap_minutes: int = DEFAULT_SESSION_GAP_MINUTES
-    gemini_pdf_scope: str = "all"
-    gemini_pdf_transport: str = "text"
+    gemini_pdf_scope: str = "off"
+    gemini_store_scopes: str = "off"
     special_dm_user_id: int | None = None
     bot_admin_ids: frozenset[int] = frozenset()
     lore_path: str = ""
     lore_max_items: int = 6
     lore_max_chars: int = 3200
     community_lore: bool = True
-    chat_web_search: bool = True
     web_search_backend: str = "native"
     url_context_backend: str = "native"
     web_tool_max_calls: int = DEFAULT_WEB_TOOL_MAX_CALLS
@@ -500,7 +488,6 @@ class Settings:
     personal_memory_read_mode: str = "full"
     runtime_locale: str = "ko-KR"
     runtime_default_location: str = ""
-    audio_input_enabled: bool = True
     audio_max_attachments: int = 2
     audio_max_seconds: int = 300
     history_media_tool_enabled: bool = False
@@ -700,57 +687,20 @@ class Settings:
             if level not in GEMINI_THINKING_LEVELS:
                 allowed = ", ".join(sorted(GEMINI_THINKING_LEVELS))
                 raise ValueError(f"{variable}은 {allowed} 중 하나여야 합니다.")
-        gemini_service_tier = os.getenv("GEMINI_SERVICE_TIER", "standard").strip().lower()
-        if gemini_service_tier not in GEMINI_SERVICE_TIERS:
-            raise ValueError("GEMINI_SERVICE_TIER은 standard 또는 flex여야 합니다.")
-        gemini_search_api_mode = os.getenv(
-            "GEMINI_SEARCH_API_MODE", "auto"
-        ).strip().lower()
-        if gemini_search_api_mode not in GEMINI_SEARCH_API_MODES:
-            allowed = ", ".join(sorted(GEMINI_SEARCH_API_MODES))
-            raise ValueError(f"GEMINI_SEARCH_API_MODE는 {allowed} 중 하나여야 합니다.")
-        code_execution_backend = os.getenv("CODE_EXECUTION_BACKEND", "auto").strip().lower()
-        if code_execution_backend not in CODE_EXECUTION_BACKENDS:
-            allowed = ", ".join(sorted(CODE_EXECUTION_BACKENDS))
-            raise ValueError(f"CODE_EXECUTION_BACKEND는 {allowed} 중 하나여야 합니다.")
-        gemini_store_interactions = os.getenv(
-            "GEMINI_STORE_INTERACTIONS", "false"
-        ).strip().lower()
-        if gemini_store_interactions not in {"true", "false"}:
-            raise ValueError("GEMINI_STORE_INTERACTIONS는 true 또는 false여야 합니다.")
-        store_overrides = {}
-        for domain in ("ANSWER", "MEMORY", "CLASSIFIER", "OUTPUT_REPAIR", "KNOWLEDGE"):
-            variable = f"GEMINI_STORE_{domain}_INTERACTIONS"
-            raw = os.getenv(variable)
-            if raw is None:
-                store_overrides[domain] = None
-                continue
-            value = raw.strip().lower()
-            if value not in {"true", "false"}:
-                raise ValueError(f"{variable}는 true 또는 false여야 합니다.")
-            store_overrides[domain] = value == "true"
-
         dm = os.getenv("DM_ALWAYS_REPLY", "false").lower()
         if dm not in {"true", "false"}:
             raise ValueError("DM_ALWAYS_REPLY는 true 또는 false여야 합니다.")
-        public_memory = os.getenv("PUBLIC_SERVER_MEMORY_IN_DM", "true").lower()
-        if public_memory not in {"true", "false"}:
-            raise ValueError("PUBLIC_SERVER_MEMORY_IN_DM은 true 또는 false여야 합니다.")
         external_context_policy = parse_external_context_policy(
             os.getenv("EXTERNAL_CONTEXT_POLICY", "bot_interactions_only")
         )
         community_lore = os.getenv("COMMUNITY_LORE", "true").lower()
         if community_lore not in {"true", "false"}:
             raise ValueError("COMMUNITY_LORE는 true 또는 false여야 합니다.")
-        web_search_backend = os.getenv("WEB_SEARCH_BACKEND", "native").strip().lower()
+        web_search_backend = migrated_env.get("WEB_SEARCH_BACKEND", "native").strip().lower()
         url_context_backend = os.getenv("URL_CONTEXT_BACKEND", "native").strip().lower()
         for variable, value in (("WEB_SEARCH_BACKEND", web_search_backend), ("URL_CONTEXT_BACKEND", url_context_backend)):
             if value not in WEB_TOOL_BACKENDS:
                 raise ValueError(f"{variable}는 auto/native/local/off 중 하나여야 합니다.")
-        chat_web_search = os.getenv("CHAT_WEB_SEARCH", "true").lower()
-        if chat_web_search not in {"true", "false"}:
-            raise ValueError("CHAT_WEB_SEARCH는 true 또는 false여야 합니다.")
-
         empty_call_reply = os.getenv("EMPTY_CALL_REPLY", "무슨 일이야?").strip()
         special_dm_empty_call_reply = os.getenv("SPECIAL_DM_EMPTY_CALL_REPLY", "").strip()
         empty_response_reply = os.getenv("EMPTY_RESPONSE_REPLY", "...").strip()
@@ -777,8 +727,8 @@ class Settings:
             raise ValueError("RUNTIME_LOCALE은 32자, RUNTIME_DEFAULT_LOCATION은 100자 이하여야 합니다.")
 
         # The environment migration boundary has already parsed these values.
-        pdf_scope = migrated_env.get("GEMINI_PDF_SCOPE", "all")
-        pdf_mode = migrated_env.get("GEMINI_PDF_TRANSPORT", "text")
+        pdf_scope = migrated_env.get("GEMINI_PDF_SCOPE", "off")
+        store_scopes = migrated_env.get("GEMINI_STORE_SCOPES", "off")
         personal_memory_cross_scope = os.getenv("PERSONAL_MEMORY_CROSS_SCOPE", "on").strip().lower()
         if personal_memory_cross_scope not in {"on", "off"}:
             raise ValueError("PERSONAL_MEMORY_CROSS_SCOPE must be on or off")
@@ -792,10 +742,7 @@ class Settings:
             allowed = ", ".join(sorted(PERSONAL_MEMORY_READ_MODES))
             raise ValueError(f"PERSONAL_MEMORY_READ_MODE는 {allowed} 중 하나여야 합니다.")
 
-        audio_input_enabled = os.getenv("AUDIO_INPUT_ENABLED", "on").strip().lower()
-        if audio_input_enabled not in {"on", "off"}:
-            raise ValueError("AUDIO_INPUT_ENABLED은 on 또는 off여야 합니다.")
-        audio_max_attachments = int(os.getenv("AUDIO_MAX_ATTACHMENTS", "2"))
+        audio_max_attachments = int(migrated_env.get("AUDIO_MAX_ATTACHMENTS", "2"))
         audio_max_seconds = int(os.getenv("AUDIO_MAX_SECONDS", "300"))
         history_media_enabled = os.getenv("HISTORY_MEDIA_TOOL_ENABLED", "off").strip().lower()
         if history_media_enabled not in {"on", "off"}:
@@ -853,15 +800,6 @@ class Settings:
             gemini_thinking_level=gemini_thinking_level,
             gemini_fast_thinking_level=gemini_fast_thinking_level,
             gemini_smart_thinking_level=gemini_smart_thinking_level,
-            gemini_store_interactions=gemini_store_interactions == "true",
-            gemini_service_tier=gemini_service_tier,
-            gemini_search_api_mode=gemini_search_api_mode,
-            code_execution_backend=code_execution_backend,
-            gemini_store_answer_interactions=store_overrides["ANSWER"],
-            gemini_store_memory_interactions=store_overrides["MEMORY"],
-            gemini_store_classifier_interactions=store_overrides["CLASSIFIER"],
-            gemini_store_output_repair_interactions=store_overrides["OUTPUT_REPAIR"],
-            gemini_store_knowledge_interactions=store_overrides["KNOWLEDGE"],
             special_dm_user_id=int(os.environ["SPECIAL_DM_USER_ID"])
             if os.getenv("SPECIAL_DM_USER_ID", "").strip() else None,
             bot_admin_ids=frozenset(int(x.strip()) for x in
@@ -879,7 +817,6 @@ class Settings:
                 os.getenv("ALWAYS_REPLY_CHANNEL_IDS", ""),
                 "ALWAYS_REPLY_CHANNEL_IDS",
             ),
-            public_memory_in_dm=public_memory == "true",
             external_context_policy=external_context_policy,
             personal_memory_cross_scope=personal_memory_cross_scope,
             server_memory_read=server_memory_read,
@@ -903,8 +840,8 @@ class Settings:
             },
             recent_context_window_minutes=int(os.getenv("RECENT_CONTEXT_WINDOW_MINUTES", "60")),
             conversation_session_gap_minutes=int(os.getenv("CONVERSATION_SESSION_GAP_MINUTES", str(DEFAULT_SESSION_GAP_MINUTES))),
-            gemini_pdf_transport=pdf_mode,
             gemini_pdf_scope=pdf_scope,
+            gemini_store_scopes=store_scopes,
             history_turns=int(os.getenv("HISTORY_TURNS", str(DEFAULT_HISTORY_TURNS))),
             raw_retention_turns=int(os.getenv("RAW_RETENTION_TURNS", "1000")),
             history_max_chars=int(os.getenv("HISTORY_MAX_CHARS", str(DEFAULT_HISTORY_MAX_CHARS))),
@@ -914,7 +851,6 @@ class Settings:
             lore_max_items=int(os.getenv("LORE_MAX_ITEMS", "6")),
             lore_max_chars=int(os.getenv("LORE_MAX_CHARS", "3200")),
             community_lore=community_lore == "true",
-            chat_web_search=chat_web_search == "true",
             web_search_backend=web_search_backend,
             url_context_backend=url_context_backend,
             web_tool_max_calls=parse_tool_budget(
@@ -930,7 +866,6 @@ class Settings:
             runtime_timezone=runtime_timezone,
             runtime_locale=runtime_locale,
             runtime_default_location=runtime_default_location,
-            audio_input_enabled=audio_input_enabled == "on",
             audio_max_attachments=audio_max_attachments,
             audio_max_seconds=audio_max_seconds,
             history_media_tool_enabled=history_media_enabled == "on",

@@ -4,6 +4,7 @@ Construction performs no SQL. Each write keeps its existing transaction boundary
 callers must not wrap unrelated settings writes in a memory extraction batch.
 """
 
+import os
 import sqlite3
 
 from .config import (
@@ -11,6 +12,7 @@ from .config import (
     migrate_openrouter_provider_json,
     migrate_openrouter_reasoning_rows,
 )
+from .retired_config import migrate_simplified_rows
 from .scope_overrides import CHATLOG_CAPTURE_NOTE_PREFIX
 
 
@@ -180,6 +182,32 @@ class SettingsRepository:
             self.db.execute(
                 "DELETE FROM runtime_config_startup WHERE key='_openrouter_provider_preferences_from_file'"
             )
+
+    def migrate_simplified_config(self, base) -> None:
+        """Remove retired runtime rows and preserve the effective consolidated settings."""
+        tables = ("runtime_config_startup", "runtime_config")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            rows = [dict(self.db.execute(f"SELECT key,value FROM {table}").fetchall()) for table in tables]
+            before = [row.copy() for row in rows]
+            migrate_simplified_rows(
+                *rows, env=os.environ,
+                baseline={key: getattr(base, key) for key in (
+                    "gemini_store_scopes", "gemini_pdf_scope", "web_search_backend",
+                )},
+            )
+            for table, timestamp, prior, current in zip(
+                tables, ("captured_at", "updated_at"), before, rows, strict=True,
+            ):
+                for key in prior.keys() - current.keys():
+                    self.db.execute(f"DELETE FROM {table} WHERE key=?", (key,))
+                for key, value in current.items():
+                    if prior.get(key) != value:
+                        self.db.execute(
+                            f"INSERT INTO {table}(key,value,{timestamp}) VALUES (?,?,CURRENT_TIMESTAMP) "
+                            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            (key, value),
+                        )
 
     def runtime_values(self) -> dict[str, str]:
         rows = self.db.execute(

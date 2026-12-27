@@ -1,6 +1,6 @@
 import base64
 
-from hina_bot.ai.providers import InlinePDF, _gemini_generate_content_contents, _gemini_input
+from hina_bot.ai.providers import InlinePDF, _gemini_input
 
 
 def test_document_stays_between_reference_and_current_turn():
@@ -14,12 +14,6 @@ def test_document_stays_between_reference_and_current_turn():
     assert document["type"] == "document"
     assert document["mime_type"] == "application/pdf"
     assert base64.b64decode(document["data"]) == pdf
-    turns = _gemini_generate_content_contents(messages)
-    assert [turn["role"] for turn in turns] == ["model", "user"]
-    before, document, after = turns[1]["parts"]
-    assert (before["text"], after["text"]) == ("before", "after")
-    assert document["inline_data"]["mime_type"] == "application/pdf"
-    assert base64.b64decode(document["inline_data"]["data"]) == pdf
 
 
 def test_direct_reply_is_eligible_but_current_speaker_remains_native():
@@ -43,8 +37,8 @@ async def test_text_decisions_send_once_with_native_control_and_exact_candidate_
     from hina_bot.ai.decisions import DecisionsClient
     from hina_bot.ai.pdf_transport import pdf_enabled
 
-    assert pdf_enabled(SimpleNamespace(gemini_pdf_transport="pdf", gemini_pdf_scope="all"), "decisions")
-    assert not pdf_enabled(SimpleNamespace(gemini_pdf_transport="pdf", gemini_pdf_scope="answer"), "decisions")
+    assert pdf_enabled(SimpleNamespace(gemini_pdf_scope="all"), "decisions")
+    assert not pdf_enabled(SimpleNamespace(gemini_pdf_scope="answer"), "decisions")
     sent = []
     def capture(request):
         body = json.loads(request.content)
@@ -77,13 +71,12 @@ async def test_reference_transport_requires_local_marker_and_preserves_original(
     messages = [{"role": "user", "content": [reference, dict(reference)]}]
     kwargs = {"input": messages}
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: None)) as http:
-        settings = SimpleNamespace(gemini_pdf_transport="pdf")
+        settings = SimpleNamespace(gemini_pdf_scope="all")
         adapter = _GeminiResponses(http, settings=settings)
-        for mode, stored, expected in [("pdf", False, True), ("auto", False, False),
-                                       ("text", False, False), ("pdf", True, True)]:
-            settings.gemini_pdf_transport = mode
+        for mode, stored, expected in [("all", False, True), ("off", False, False), ("memory", False, False), ("all", True, True)]:
+            settings.gemini_pdf_scope = mode
             payload = {"input": _gemini_input(messages), "store": stored}
-            metrics = await adapter._reference_transport(payload, kwargs, "input", _gemini_input)
+            metrics = await adapter._reference_transport(payload, kwargs)
             first, second = payload["input"][0]["content"]
             assert (first["type"] == "document") == expected
             assert second == {"type": "text", "text": "abc123"}
@@ -127,7 +120,7 @@ async def test_rejected_pdf_does_not_retry_or_log_echoed_document():
         return httpx.Response(429, json={"error": {"message": "private-echo-of-request"}})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(reject)) as http:
-        adapter = _GeminiResponses(http, settings=SimpleNamespace(gemini_pdf_transport="pdf"))
+        adapter = _GeminiResponses(http, settings=SimpleNamespace(gemini_pdf_scope="all"))
         with pytest.raises(ProviderAPIError) as error:
             await adapter.create(model="fixture", tools=[{"type": "web_search"}],
                                  input=[{"role": "user", "content": [
@@ -155,7 +148,7 @@ async def test_stored_pdf_answer_preserves_wire_flag_and_continuation_id():
         return httpx.Response(200, json={"id": "fixture-id", "status": "completed", "steps": []})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as http:
-        adapter = _GeminiResponses(http, settings=SimpleNamespace(gemini_pdf_transport="pdf"))
+        adapter = _GeminiResponses(http, settings=SimpleNamespace(gemini_pdf_scope="all"))
         response = await adapter.create(model="fixture", store=True, input=[
             {"role": "user", "content": [PDFReferenceText(type="input_text", text="sample")]},
         ])
@@ -164,7 +157,7 @@ async def test_stored_pdf_answer_preserves_wire_flag_and_continuation_id():
     assert response._hina_interaction_id == "fixture-id"
 
 
-async def test_code_execution_preserves_native_references_on_both_apis(monkeypatch):
+async def test_code_execution_preserves_native_references(monkeypatch):
     import json
     from types import SimpleNamespace
 
@@ -183,17 +176,15 @@ async def test_code_execution_preserves_native_references_on_both_apis(monkeypat
         return httpx.Response(200, json={"steps": [], "candidates": []})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as http:
-        adapter = providers._GeminiResponses(http, settings=SimpleNamespace(gemini_pdf_transport="pdf"))
-        for api in ("interactions", "generate_content"):
+        adapter = providers._GeminiResponses(http, settings=SimpleNamespace(gemini_pdf_scope="all"))
+        for _ in range(1):
             response = await adapter.create(
-                model="fixture", _hina_gemini_api=api, store=True,
+                model="fixture", store=True,
                 input=[{"role": "user", "content": [PDFReferenceText(type="input_text", text="record123")]}],
                 tools=[{"type": "code_execution"}],
             )
             assert response._hina_reference_transport[0]["fallback"] == "code_execution_incompatible"
-    first, second = bodies
+    (first,) = bodies
     assert first["input"][0]["content"] == [{"type": "text", "text": "record123"}]
-    assert second["contents"][0]["parts"] == [{"text": "record123"}]
     assert first["tools"] == [{"type": "code_execution"}]
-    assert second["tools"] == [{"code_execution": {}}]
-    assert first["store"] and second["store"]
+    assert first["store"]

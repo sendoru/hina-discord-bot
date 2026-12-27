@@ -22,7 +22,7 @@ def test_provider_citations_are_always_hidden():
 
 def test_source_request_is_left_open_for_semantic_routing():
     llm = object.__new__(InformationPipeline)
-    llm.settings = SimpleNamespace(chat_web_search=True)
+    llm.settings = SimpleNamespace(web_search_backend="native")
     decision = llm._web_search_decision("그거 출처 어디야?", [])
     assert decision.mode == "none"
     assert decision.locked is False
@@ -31,5 +31,5 @@ def test_source_request_is_left_open_for_semantic_routing():
 
 def test_personal_context_does_not_offer_external_search():
     llm = object.__new__(InformationPipeline)
-    llm.settings = SimpleNamespace(chat_web_search=True)
+    llm.settings = SimpleNamespace(web_search_backend="native")
     assert llm._web_search_decision("내 생일 기억하고 있어?", []).mode == "none"

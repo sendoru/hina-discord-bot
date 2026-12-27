@@ -41,7 +41,7 @@ def settings(**overrides):
         "routing_classifier_model": "classifier",
         "routing_classifier_api_key": "classifier-key",
         "usage_log_path": "",
-        "chat_web_search": False,
+        "web_search_backend": "off",
     }
     values.update(overrides)
     return Settings(**values)
@@ -223,8 +223,7 @@ async def test_classifier_store_follows_global_or_separate_opt_in(
     global_enabled, classifier_enabled, expected,
 ):
     config = settings(
-        gemini_store_interactions=global_enabled,
-        gemini_store_classifier_interactions=classifier_enabled,
+        gemini_store_scopes=("classifier" if (global_enabled if classifier_enabled is None else classifier_enabled) else "off"),
     )
     classifier_client = client(response(classification()))
     router = SemanticModelRouter(config, classifier_client, UsageLogger(""))
@@ -252,7 +251,7 @@ async def test_answer_store_is_opt_in_and_gemini_only(provider, enabled, expecte
             provider=provider,
             model_routing_mode="fixed",
             routing_classifier_mode="off",
-            gemini_store_interactions=enabled,
+            gemini_store_scopes="all" if enabled else "off",
         ),
         client=primary,
     )

@@ -114,9 +114,8 @@ def test_common_input_preserves_textless_turn_and_media_sources(scenario):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("api", ["interactions", "generate_content"])
 @pytest.mark.parametrize("transport", ["text", "pdf", "fallback"])
-async def test_gemini_textless_embed_wire(monkeypatch, api, transport):
+async def test_gemini_textless_embed_wire(monkeypatch, transport):
     messages, visual = make_input("reply_embed")
     async def encode(source):
         obs = text_reference_observation(source, "")
@@ -143,16 +142,11 @@ async def test_gemini_textless_embed_wire(monkeypatch, api, transport):
     monkeypatch.setattr(providers, "encode_reference", AsyncMock(side_effect=encode))
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as http:
         adapter = providers._GeminiResponses(http, settings=SimpleNamespace(
-            gemini_pdf_transport="pdf" if transport != "text" else "text",
+            gemini_pdf_scope="all" if transport != "text" else "off",
         ))
-        await adapter.create(model="fixture", input=messages, instructions=EMPTY_CURRENT_TURN_POLICY,
-                             _hina_gemini_api=api)
+        await adapter.create(model="fixture", input=messages, instructions=EMPTY_CURRENT_TURN_POLICY)
     body = bodies[0]
-    if api == "interactions":
-        texts = [part["text"] for row in body["input"] for part in row["content"]
-                 if part["type"] == "text"]
-    else:
-        texts = [part["text"] for row in body["contents"] for part in row["parts"] if "text" in part]
+    texts = [part["text"] for row in body["input"] for part in row["content"] if part["type"] == "text"]
     assert_turn(texts, "reply_embed")
     assert ("application/pdf" in json.dumps(body)) == (transport == "pdf")
 

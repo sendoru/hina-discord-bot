@@ -78,9 +78,8 @@ async def test_partial_consolidation_transmits_only_one_document():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("api", ["interactions", "generate_content"])
 @pytest.mark.parametrize("fallback", ["none", "size", "boundary"])
-async def test_app_instruction_moves_only_when_document_is_transmitted(monkeypatch, api, fallback):
+async def test_app_instruction_moves_only_when_document_is_transmitted(monkeypatch, fallback):
     persona = "app persona description"
     instructions = "native policy\n" + (persona if fallback != "boundary" else "different persona") + "\ncurrent time"
     doc = b"X" * 8_000_000 if fallback == "size" else b"pdf"
@@ -106,9 +105,8 @@ async def test_app_instruction_moves_only_when_document_is_transmitted(monkeypat
                                          "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "ok"}]}}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as http:
-        adapter = providers._GeminiResponses(http, settings=SimpleNamespace(gemini_pdf_transport="pdf"))
-        result = await adapter.create(model="fixture", input=projected, instructions=instructions,
-                                      _hina_gemini_api=api)
+        adapter = providers._GeminiResponses(http, settings=SimpleNamespace(gemini_pdf_scope="all"))
+        result = await adapter.create(model="fixture", input=projected, instructions=instructions)
     body = bodies[0]
     system = body["system_instruction"]
     if isinstance(system, dict):
@@ -127,8 +125,8 @@ async def test_app_instruction_moves_only_when_document_is_transmitted(monkeypat
 
 
 def test_provider_modality_tokens_do_not_invent_unobserved_document_tokens():
-    output = providers._gemini_generate_content_output({
-        "usageMetadata": {"promptTokensDetails": [
+    output = providers._gemini_output({
+        "usage": {"input_tokens_details": [
             {"modality": "TEXT", "tokenCount": 100}, {"modality": "IMAGE", "tokenCount": 200},
         ]},
     })
@@ -159,9 +157,9 @@ async def test_whole_memory_and_vision_resources_preserve_native_boundaries(succ
     assert has_pdf is success
     payload = {"input": providers._gemini_input(projected), "system_instruction": instructions}
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: None)) as http:
-        adapter = providers._GeminiResponses(http, settings=SimpleNamespace(gemini_pdf_transport="pdf"))
+        adapter = providers._GeminiResponses(http, settings=SimpleNamespace(gemini_pdf_scope="all"))
         metrics = await adapter._reference_transport(
-            payload, {"input": projected}, "input", providers._gemini_input,
+            payload, {"input": projected},
         )
     system = payload["system_instruction"]
     if success:

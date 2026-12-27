@@ -33,7 +33,7 @@ async def _channel(lookup, scope):
             raise LocalToolError("permission_denied")
         guild = lookup.message.guild
     else:
-        if not getattr(lookup.settings, "public_memory_in_dm", False) or lookup.client is None:
+        if lookup.client is None:
             raise LocalToolError("permission_denied")
         guild = lookup.client.get_guild(scope.guild_id)
     if guild is None or getattr(guild, "unavailable", True):

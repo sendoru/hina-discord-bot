@@ -14,10 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .channel_context_config import CHANNEL_CONTEXT_SETTINGS
 from .config import (
-    CODE_EXECUTION_BACKENDS,
     EXTERNAL_CONTEXT_POLICIES,
-    GEMINI_SEARCH_API_MODES,
-    GEMINI_SERVICE_TIERS,
     GEMINI_THINKING_LEVELS,
     LOCAL_TOOL_ROUND_LIMIT,
     MODEL_ROUTING_MODES,
@@ -36,7 +33,7 @@ from .config import (
     parse_openai_effort,
     parse_openrouter_request_options,
     parse_pdf_scope,
-    parse_pdf_transport,
+    parse_store_scopes,
 )
 
 
@@ -62,15 +59,13 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "call_prefixes": "메시지 시작에서 히나 호출로 인식할 접두어 목록입니다. 순서가 유지되며 각 접두어는 최대 32자입니다.",
     "dm_always_reply": "DM에서 호출어·멘션 없이 보낸 일반 메시지에도 항상 답할지 정합니다.",
     "always_reply_channel_ids": "호출어 없이도 사람의 일반 메시지에 답하는 서버 채널 ID 목록입니다.",
-    "public_memory_in_dm": "본인 DM에서 공개/비공개 서버에서 같은 사용자와 나눈 완료 대화를 자동 참고하거나 mode=owner로 조회할지 정합니다. 출처의 memory/chatlog 및 서버 허용 설정은 유지되며, Discord 원문의 열람 정책과는 별개입니다.",
     "external_context_policy": "외부 LLM provider로 보낼 수 있는 대화 문맥의 최종 프라이버시 경계를 정합니다.",
-    "chat_web_search": "일반 답변의 웹 검색을 허용할지 정합니다.",
     "web_search_backend": "웹 검색 실행 방식입니다. local은 Brave API 키가 필요합니다.",
     "url_context_backend": "URL 조회 실행 방식입니다. auto는 native 우선, 미지원 provider에서는 local입니다.",
     "web_tool_max_calls": "한 답변에서 local 웹 검색과 URL 조회를 합산한 최대 실행 시도 횟수입니다. Native 도구에는 적용하지 않습니다.",
     "local_tool_max_rounds": "한 답변에서 모든 local function의 최대 실행 라운드 수입니다. 마지막 라운드 이후 도구 없이 최종 답변을 요청합니다.",
-    "gemini_pdf_scope": "PDF 전송 범위: all 또는 answer,memory,knowledge,decisions 중 쉼표로 구분한 선택. decisions는 Native Gemini만 지원합니다.",
-    "gemini_pdf_transport": "Gemini Native 및 PDF 지원 OpenRouter Gemini 입력 전송 방식. text가 기본, pdf는 통합 문서 변환을 사용합니다.",
+    "gemini_store_scopes": "Gemini 호출 저장 범위: off, all 또는 answer,memory,classifier,output_repair,knowledge 중 쉼표 구분 선택.",
+    "gemini_pdf_scope": "PDF 전송 범위: off, all 또는 answer,memory,knowledge,decisions 중 쉼표로 구분한 선택. decisions는 Native Gemini만 지원합니다.",
     "rag_mode": "RAG 모드입니다. full(기본)은 검수된 정적 lore 전체를 compact 고정 문맥으로 보내고 runtime knowledge만 제한적으로 검색합니다. tool은 LLM이 필요할 때 search_lore를 호출해 정적 lore와 동적 지식을 로컬 키워드 검색합니다. decision은 메인 provider의 Decision 선택을 적용하고, off는 지식 검색을 끕니다.",
     "personal_memory_cross_scope": "서버에서 본인의 다른 공간 기억을 읽는 기본값입니다. off이면 직접 동의한 사용자만 허용합니다.",
     "server_memory_read": "서버 공유 기억의 응답 주입과 조회를 제어합니다.",
@@ -98,15 +93,6 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "gemini_thinking_level": "Gemini fixed routing에서 사용할 추론 강도입니다.",
     "gemini_fast_thinking_level": "Gemini adaptive fast tier에서 사용할 추론 강도입니다.",
     "gemini_smart_thinking_level": "Gemini adaptive smart tier에서 사용할 추론 강도입니다.",
-    "gemini_store_interactions": "Gemini API 호출 저장의 전역 기본값입니다. 영역별 설정이 inherit일 때 적용됩니다.",
-    "gemini_store_answer_interactions": "대화 답변의 호출 저장 설정입니다. inherit이면 전역 기본값을 사용합니다.",
-    "gemini_store_memory_interactions": "기억 추출·요약 호출 저장 설정입니다. inherit이면 전역 기본값을 사용합니다.",
-    "gemini_store_output_repair_interactions": "출력 후처리 호출 저장 설정입니다. inherit이면 전역 기본값을 사용합니다.",
-    "gemini_store_knowledge_interactions": "지식 등록 호출 저장 설정입니다. inherit이면 전역 기본값을 사용합니다.",
-    "gemini_service_tier": "Gemini 답변·기억·knowledge 호출의 서비스 등급입니다. flex는 비용을 줄이지만 지연과 실패율이 증가할 수 있습니다.",
-    "gemini_search_api_mode": "Gemini 검색에 사용할 API 선택입니다. auto는 Interactions 우선·특정 도구 오류 시 GenerateContent 폴백, interactions/generate_content는 강제 모드입니다.",
-    "code_execution_backend": "Gemini 코드 실행 방식입니다. auto: Answer PDF 설정 또는 오디오 입력은 delegated, 나머지는 native. native: 내장 도구만 사용(비호환 입력에서는 미제공). delegated: 필요할 때 별도 Gemini 계산 호출. 다른 provider는 기존 방식 유지.",
-    "gemini_store_classifier_interactions": "semantic/web routing classifier 호출 저장 설정입니다. inherit이면 전역 기본값을 사용합니다.",
     "model_routing_smart_threshold": "채팅 routing score가 이 값 이상일 때 smart tier를 선택합니다.",
     "memory_routing_smart_threshold": "장기 기억 routing score가 이 값 이상일 때 smart tier를 선택합니다.",
     "recent_context_window_minutes": "현재 서버 채널의 주변 문맥을 자동 참고할 시간 범위(분)입니다. 변경하면 기존 채널 버퍼를 비우고 Discord 히스토리를 다시 수집합니다. 다른 공개 채널의 직접 대화는 통합 개인 대화 세션 경계를 따릅니다. 메시지 수·문자 예산 및 privacy/reset 경계는 유지됩니다.",
@@ -181,16 +167,12 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
         maximum=100,
         empty_allowed=True,
     ),
-    "public_memory_in_dm": _runtime_spec(
-        "public_memory_in_dm", "PUBLIC_SERVER_MEMORY_IN_DM", "bool"
-    ),
     "external_context_policy": _runtime_spec(
         "external_context_policy",
         "EXTERNAL_CONTEXT_POLICY",
         "string",
         choices=tuple(sorted(EXTERNAL_CONTEXT_POLICIES)),
     ),
-    "chat_web_search": _runtime_spec("chat_web_search", "CHAT_WEB_SEARCH", "bool"),
     "web_search_backend": _runtime_spec("web_search_backend", "WEB_SEARCH_BACKEND", "string", choices=tuple(sorted(WEB_TOOL_BACKENDS))),
     "url_context_backend": _runtime_spec("url_context_backend", "URL_CONTEXT_BACKEND", "string", choices=tuple(sorted(WEB_TOOL_BACKENDS))),
     "web_tool_max_calls": _runtime_spec(
@@ -199,11 +181,9 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
     "local_tool_max_rounds": _runtime_spec(
         "local_tool_max_rounds", "LOCAL_TOOL_MAX_ROUNDS", "int", minimum=1, maximum=LOCAL_TOOL_ROUND_LIMIT,
     ),
+    "gemini_store_scopes": _runtime_spec("gemini_store_scopes", "GEMINI_STORE_SCOPES", "string"),
     "gemini_pdf_scope": _runtime_spec(
         "gemini_pdf_scope", "GEMINI_PDF_SCOPE", "string",
-    ),
-    "gemini_pdf_transport": _runtime_spec(
-        "gemini_pdf_transport", "GEMINI_PDF_TRANSPORT", "string", choices=("text", "pdf"),
     ),
     "rag_mode": _runtime_spec(
         "rag_mode",
@@ -301,44 +281,6 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
         "GEMINI_SMART_THINKING_LEVEL",
         "gemini_thinking_level",
         choices=tuple(sorted(GEMINI_THINKING_LEVELS)),
-    ),
-    "gemini_store_interactions": _runtime_spec(
-        "gemini_store_interactions", "GEMINI_STORE_INTERACTIONS", "bool"
-    ),
-    "gemini_store_answer_interactions": _runtime_spec(
-        "gemini_store_answer_interactions", "GEMINI_STORE_ANSWER_INTERACTIONS", "optional_bool"
-    ),
-    "gemini_store_memory_interactions": _runtime_spec(
-        "gemini_store_memory_interactions", "GEMINI_STORE_MEMORY_INTERACTIONS", "optional_bool"
-    ),
-    "gemini_store_output_repair_interactions": _runtime_spec(
-        "gemini_store_output_repair_interactions",
-        "GEMINI_STORE_OUTPUT_REPAIR_INTERACTIONS", "optional_bool"
-    ),
-    "gemini_store_knowledge_interactions": _runtime_spec(
-        "gemini_store_knowledge_interactions",
-        "GEMINI_STORE_KNOWLEDGE_INTERACTIONS", "optional_bool"
-    ),
-    "gemini_service_tier": _runtime_spec(
-        "gemini_service_tier", "GEMINI_SERVICE_TIER", "string",
-        choices=tuple(sorted(GEMINI_SERVICE_TIERS)),
-    ),
-    "gemini_search_api_mode": _runtime_spec(
-        "gemini_search_api_mode",
-        "GEMINI_SEARCH_API_MODE",
-        "string",
-        choices=tuple(sorted(GEMINI_SEARCH_API_MODES)),
-    ),
-    "code_execution_backend": _runtime_spec(
-        "code_execution_backend",
-        "CODE_EXECUTION_BACKEND",
-        "string",
-        choices=tuple(sorted(CODE_EXECUTION_BACKENDS)),
-    ),
-    "gemini_store_classifier_interactions": _runtime_spec(
-        "gemini_store_classifier_interactions",
-        "GEMINI_STORE_CLASSIFIER_INTERACTIONS",
-        "optional_bool",
     ),
     "model_routing_smart_threshold": _runtime_spec(
         "model_routing_smart_threshold",
@@ -444,10 +386,8 @@ def parse_runtime_value(spec: RuntimeSettingSpec, raw: str, *, settings=None) ->
     if spec.kind == "prefixes":
         return parse_call_prefixes(raw)
     text = raw.strip()
-    if spec.kind in {"bool", "optional_bool"}:
+    if spec.kind == "bool":
         lowered = text.lower()
-        if spec.kind == "optional_bool" and lowered == "inherit":
-            return None
         if lowered in _TRUE:
             return True
         if lowered in _FALSE:
@@ -497,9 +437,9 @@ def parse_runtime_value(spec: RuntimeSettingSpec, raw: str, *, settings=None) ->
             return parse_pdf_scope(text)
         if spec.attr.startswith("openai_") and spec.attr.endswith("reasoning_effort"):
             return parse_openai_effort(text)
-        if spec.attr == "gemini_pdf_transport":
-            return parse_pdf_transport(text)
-        if spec.attr in {"gemini_search_api_mode", "gemini_service_tier", "code_execution_backend", "web_search_backend", "url_context_backend"}:
+        if spec.attr == "gemini_store_scopes":
+            return parse_store_scopes(text)
+        if spec.attr in {"web_search_backend", "url_context_backend"}:
             text = text.lower()
         if spec.empty_allowed and text.lower() in {"none", "null", "off", "-"}:
             text = ""
@@ -534,9 +474,7 @@ def decode_runtime_value(spec: RuntimeSettingSpec, encoded: str, *, settings=Non
     if spec.kind == "openrouter_request_options":
         return parse_openrouter_request_options(encoded)
     value = json.loads(encoded)
-    if spec.kind in {"bool", "optional_bool"}:
-        if spec.kind == "optional_bool" and value is None:
-            return None
+    if spec.kind == "bool":
         if type(value) is not bool:
             raise ValueError("stored value is not boolean")
         return value
@@ -567,8 +505,6 @@ def decode_runtime_value(spec: RuntimeSettingSpec, encoded: str, *, settings=Non
             value = canonical_memory_read_mode(value)
         elif spec.attr == "rag_mode":
             value = canonical_rag_mode(value)
-        elif spec.attr == "gemini_pdf_transport":
-            value = parse_pdf_transport(value, legacy=True)
         return parse_runtime_value(spec, value or "none", settings=settings)
     raise ValueError(f"unsupported runtime setting kind: {spec.kind}")
 
@@ -619,7 +555,7 @@ _PROVIDER_SNAPSHOT_KEYS = frozenset(PROVIDER_ROUTE_KEYS) | frozenset(
         "model_routing_mode", "model_routing_smart_threshold", "memory_routing_smart_threshold",
         "output_tokens", "fast_output_tokens", "smart_output_tokens", "memory_output_tokens",
         "answer_timeout_seconds", "decision_timeout_seconds", "output_repair_mode",
-        "output_repair_timeout_seconds", "chat_web_search", "code_execution_backend",
+        "output_repair_timeout_seconds",
         "web_search_backend", "url_context_backend", "web_tool_max_calls", "local_tool_max_rounds",
     }
 )
@@ -651,6 +587,7 @@ class RuntimeSettings:
         object.__setattr__(self, "_store", store)
         object.__setattr__(self, "_overrides", {})
         object.__setattr__(self, "_provider_snapshot", ContextVar("provider_route", default=None))
+        self._store.settings.migrate_simplified_config(base)
         self.reload()
 
     def capture_startup_snapshot(self) -> None:
@@ -679,7 +616,7 @@ class RuntimeSettings:
                 continue
             try:
                 loaded[attr] = decode_runtime_value(spec, encoded, settings=self._base)
-                if attr in {"gemini_pdf_transport", "gemini_pdf_scope"}:
+                if attr in {"gemini_store_scopes", "gemini_pdf_scope"}:
                     canonical = encode_runtime_value(loaded[attr])
                     if canonical != encoded:
                         self._store.settings.set_runtime_value(attr, canonical)

@@ -604,7 +604,7 @@ async def test_history_and_member_schemas_reach_model_regardless_of_channel_type
     client = NS(provider_name='gemini', responses=NS(), close=AsyncMock())
     llm = LLM(Settings(discord_token='test', provider='gemini',
                        model='gemini-3-flash-preview', model_routing_mode='fixed',
-                       routing_classifier_mode='off', chat_web_search=False), client=client)
+                       routing_classifier_mode='off', web_search_backend="off"), client=client)
     llm.usage.request = AsyncMock(return_value=NS(
         status='completed', output_text='확인했어.', output=[],
     ))
@@ -980,7 +980,7 @@ async def test_gemini_answer_requests_history_only_after_model_function_call(run
     client = NS(provider_name='gemini', responses=NS(), close=AsyncMock())
     llm = LLM(Settings(discord_token='test', provider='gemini', model='gemini-3-flash-preview',
                        model_routing_mode='fixed', routing_classifier_mode='off',
-                       chat_web_search=False), client=client)
+                       web_search_backend="off"), client=client)
     responses = [NS(status='completed', output_text='확인했어.', output=[])]
     if use_tool:
         responses.insert(0, NS(status='completed', output_text='', output=[{
@@ -1274,7 +1274,6 @@ async def test_uncached_gateway_dm_allows_history_and_count(runtime, monkeypatch
 def owner_dm(runtime):
     runtime.message.guild = None
     runtime.message.channel = discord.DMChannel._from_message(NS(user=NS(id=99)), 10)
-    runtime.settings.public_memory_in_dm = True
     return Scope(None, 10, 100)
 
 
@@ -1383,9 +1382,6 @@ async def test_owner_search_respects_gates_reset_and_withdrawal(runtime):
     assert [row['content'] for row in result['messages'][::2]] == ['allowed', 'own DM']
     with pytest.raises(LocalToolError, match='invalid_arguments'):
         await runtime.lookup()({'mode': 'owner', 'include_before_reset': True})
-    runtime.settings.public_memory_in_dm = False
-    result = await runtime.lookup()({'mode': 'owner'})
-    assert [row['content'] for row in result['messages'][::2]] == ['own DM']
     runtime.store.set_user_memory_mode(100, 'off')
     with pytest.raises(LocalToolError, match='permission_denied'):
         await runtime.lookup()({'mode': 'owner'})

@@ -757,7 +757,6 @@ class RequestAssembler(BaseLLM):
                 rag_full_chars=compact_lore.chars,
                 rag_full_audience_excluded=compact_lore.excluded_audience_items,
             )
-        code_mode = self.settings.code_execution_backend
         has_pdf = False
         pdf_active = False
         if pdf_enabled(self.settings, "answer"):
@@ -796,7 +795,7 @@ class RequestAssembler(BaseLLM):
                     "static_lore", compact_lore.text, guidance=False,
                 ))
             messages, has_pdf = await prepare_answer_references(
-                messages, native_only=self.settings.provider == "gemini" and code_mode == "native",
+                messages,
                 instruction_parts=[part for part in document_instructions if part.source],
             )
         history_media_available = (
@@ -805,7 +804,7 @@ class RequestAssembler(BaseLLM):
             and any(s["name"] == HISTORY_MEDIA_TOOL_NAME for s in local_tool_registry.schemas())
         )
         code_backend = code_execution_backend(
-            self.settings.provider, mode=code_mode,
+            self.settings.provider,
             has_audio=bool(CURRENT_AUDIO_INPUTS.get()) or history_media_available,
             has_pdf=has_pdf, pdf_requested=pdf_active,
         )
@@ -1001,8 +1000,6 @@ class RequestAssembler(BaseLLM):
 
         route_metadata = model_plan.telemetry()
         route_metadata["code_execution_backend"] = code_backend
-        if self.settings.provider == "gemini":
-            route_metadata["code_execution_mode"] = code_mode
         if self.settings.provider != "gemini":
             route_metadata.pop("requested_thinking_level", None)
         transient_retry_used = False

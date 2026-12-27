@@ -11,7 +11,7 @@ from hina_bot.ai.provider_contract import operation_options
 @pytest.mark.parametrize("domain", ["answer", "memory", "knowledge", "classifier", "output_repair"])
 @pytest.mark.parametrize("provider", ["gemini", "openai", "openrouter"])
 def test_options_follow_operation_provider(domain, provider):
-    settings = SimpleNamespace(provider="gemini", gemini_store_interactions=True,
+    settings = SimpleNamespace(provider="gemini", gemini_store_scopes="all",
                                openai_fast_reasoning_effort="low")
     options = operation_options(settings, domain, "gpt-5-mini", "fast",
                                 provider=provider, thinking_level="minimal")
@@ -44,11 +44,7 @@ def test_openrouter_operation_does_not_supply_reasoning(tier):
 
 
 
-def test_gemini_flex_operation_scope():
-    settings = SimpleNamespace(provider="gemini", gemini_service_tier="flex")
-    for domain in ("answer", "memory", "knowledge"):
-        assert operation_options(settings, domain, "gemini-test", "fixed")["service_tier"] == "flex"
-    for domain in ("classifier", "output_repair"):
+def test_gemini_standard_operation_all_scopes():
+    settings = SimpleNamespace(provider="gemini")
+    for domain in ("answer", "memory", "knowledge", "classifier", "output_repair"):
         assert "service_tier" not in operation_options(settings, domain, "gemini-test", "fixed")
-    settings.gemini_service_tier = "standard"
-    assert "service_tier" not in operation_options(settings, "answer", "gemini-test", "fixed")

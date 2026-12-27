@@ -87,10 +87,8 @@ RUNTIME_CONFIG_SECTIONS = (
         "Conversation history, context collection, and privacy boundaries",
         (
             "external_context_policy",
-            "public_memory_in_dm",
             "conversation_session_gap_minutes",
             "history_max_chars",
-            "gemini_pdf_transport",
             "gemini_pdf_scope",
         ),
     ),
@@ -142,14 +140,10 @@ RUNTIME_CONFIG_SECTIONS = (
         "Search & Tools",
         "Web search and tool execution modes",
         (
-            "chat_web_search",
             "web_search_backend",
             "url_context_backend",
             "web_tool_max_calls",
             "local_tool_max_rounds",
-            "gemini_service_tier",
-            "gemini_search_api_mode",
-            "code_execution_backend",
         ),
     ),
     (
@@ -165,14 +159,9 @@ RUNTIME_CONFIG_SECTIONS = (
     (
         "logging",
         "Interactions Logging",
-        "Gemini interactions storage and per-call overrides",
+        "Gemini interactions storage scopes",
         (
-            "gemini_store_interactions",
-            "gemini_store_answer_interactions",
-            "gemini_store_memory_interactions",
-            "gemini_store_output_repair_interactions",
-            "gemini_store_knowledge_interactions",
-            "gemini_store_classifier_interactions",
+            "gemini_store_scopes",
         ),
     ),
     (
@@ -255,12 +244,6 @@ def _collection_meta(spec) -> dict[str, object]:
 
 
 def _scalar_editor_meta(spec) -> dict[str, object]:
-    if spec.kind == "optional_bool":
-        return {
-            "editor_type": "select",
-            "editor_choices": ("inherit", "off", "on"),
-            "editor_required": True,
-        }
     if spec.kind == "bool":
         return {
             "editor_type": "select",
@@ -303,7 +286,6 @@ def _scalar_editor_meta(spec) -> dict[str, object]:
 def _runtime_help_meta(spec) -> dict[str, object]:
     type_labels = {
         "bool": "boolean",
-        "optional_bool": "inherit / boolean",
         "int": "integer",
         "float": "number",
         "string": "string",
@@ -314,9 +296,7 @@ def _runtime_help_meta(spec) -> dict[str, object]:
     }
     constraints: list[str] = []
 
-    if spec.kind == "optional_bool":
-        constraints.append("inherit / on / off")
-    elif spec.kind == "bool":
+    if spec.kind == "bool":
         constraints.append("on / off")
     elif spec.choices:
         constraints.append("choices: " + " / ".join(spec.choices))

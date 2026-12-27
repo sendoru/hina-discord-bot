@@ -27,7 +27,7 @@ async def test_memory_requests_respect_global_gemini_store(
     worker = MemorySummaryMixin()
     worker.settings = Settings(
         discord_token="token", provider=provider,
-        gemini_store_interactions=enabled,
+        gemini_store_scopes="all" if enabled else "off",
     )
     worker.client = object()
     worker.usage = NS(request=AsyncMock(return_value=NS(status="completed")))
