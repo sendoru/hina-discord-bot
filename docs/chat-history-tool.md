@@ -191,6 +191,28 @@ archive 선별, 페이지 경계, 출력·호출 예산, Gemini 답변의 on-dem
   잘못된 조회 파라미터 조합은 모드별 힌트와 값 없는 필드 이름만 기록하며 검색 문자열이나
   임의 필드 이름을 오류 telemetry에 남기지 않습니다.
 
+## DM 개인 집계와 최초/최종 대화 및 첨부
+
+- `count_chat_history(mode=owner)`: DM에서 `mode=owner` 조회와 동일한 보존 기록/권한/
+  reset 기준으로 집계. 시작/끝 시각은 필수이며 31일 제한은 live 모드에만 적용합니다.
+  `group_by=none|day|guild|channel|day_guild|day_channel` 및 선택적 `query/channel_ids`
+  지원. query 일치 교환 수(exchange_count), 일치 입력과 저장 답변 수(message_count),
+  각각의 수(user_message_count, assistant_message_count), 겹치지 않는 부분 문자열 출현
+  수(occurrence_count)를 구분합니다. query가 없으면 전체 적격 교환과 두 본문 수를 셉니다.
+  서버/채널 및 날짜는 교환의 사용자 메시지 기준입니다. 집계의 complete는 보존된 적격
+  범위에서만 유효하며, 실제 Discord 전체 대화나 split reply의 발송 수를 뜻하지 않습니다.
+- `interaction_order=oldest_first|latest_first` + `interaction_scope=owner`는 DM에서
+  보존된 개인 교환을 대상으로 기존 owner 경로와 연결합니다. interaction_limit(1~5),
+  기간 제한 및 owner 커서를 지원합니다. 기존 current/accessible scope는 Discord 원문
+  검증 경로이며 reset 이전 명시 조회도 기존처럼 유지합니다.
+- DM의 owner 결과에 나온 **본인 원본 발언 ID**를 `mode=message`로 명시 조회하면 서버
+  원문/첨부 메타데이터를 확인할 수 있습니다. 사용자가 해당 서버/채널의 현재 열람권을
+  보유하고 봇도 접근 가능해야 하며 비공개 스레드는 실제 참여자 검사까지 합니다.
+  연령 제한 채널, 타인 메시지, 주변/인용 확장 및 확인되지 않은 히나 응답 ID에는 적용하지
+  않습니다. 권한이 없어도 DB의 저장 본문은 기존 owner 정책에 따라 읽을 수 있지만 원본
+  첨부 접근은 허용하지 않습니다. get_message_media는 검증된 원문 및 첨부 ID에 한해
+  실제 파일을 요청하고 다운로드 후 원문/권한/보존 상태를 재검증합니다.
+
 ## 공식 Discord 검색 및 메시지 문맥 (#693)
 
 `get_chat_history`에 선택적 `mode`를 추가합니다. 생략한 기존 호출과 `interaction_order`는
@@ -199,6 +221,7 @@ archive 선별, 페이지 경계, 출력·호출 예산, Gemini 답변의 on-dem
 | mode | 입력 | 동작 |
 | --- | --- | --- |
 | `indexed` | `query`, `start_at/end_at`, `author_user_ids`, `channel_ids`, `before_message_id`, `include_before_reset`, `search_scope`, 검색 필터, `cursor` | Discord 공식 guild 인덱스에서 후보를 찾고 실제 원문을 재검증 |
+| `local` | `query`, 날짜/작성자/채널 범위, `search_scope`, timestamp 정렬, `cursor` | 보존 완료 대화에서 부분 문자열 후보 ID를 찾고 Discord 원문·이용 권한을 재검증 |
 | `message` | `message_id`, `channel_ids` (선택적으로 한 채널), `include_before_reset` | 확인된 특정 Discord 메시지 직접 조회 |
 | `around` | `around_message_id`, `channel_ids` (선택적으로 한 채널), `include_before_reset` | 기준 메시지와 최대 11개 주변 후보 조회 |
 | `channels` | `query` (선택적 이름/카테고리 부분 문자열) | 현재 서버의 접근 가능한 공개 채널 후보 메타데이터 조회 |
@@ -206,7 +229,27 @@ archive 선별, 페이지 경계, 출력·호출 예산, Gemini 답변의 on-dem
 `indexed`는 서버의 [Search Guild Messages](https://docs.discord.com/developers/resources/message#search-guild-messages)
 공식 endpoint를 discord.py의 인증/HTTP rate-limit 경로로 호출합니다. 기존의 `query`는
 casefold 부분 문자열 비교이지만 `mode=indexed`의 `query`는 Discord의 인덱스 검색 매칭을 따릅니다.
-관련도순은 의미/벡터 검색과 다릅니다. Discord는 메시지 검색 인덱스와 별도의 MESSAGE_CONTENT
+관련도순은 의미/벡터 검색과 다릅니다. Discord 토큰화로 인해 부분 문자열 일치가 보장되지 않습니다.
+
+`CHAT_HISTORY_SEARCH_BACKEND=auto|discord|local` (런타임, 기본 auto):
+- auto: indexed 우선. 더 이상 조회 페이지가 없는 빈 결과, 인덱스 미준비, 복구 가능한
+  서비스 오류/timeout 시 호환되는 텍스트 검색에 한해 retained 후보 검색을 사용합니다.
+  combined call의 기존 시간/검사 예산을 공유하고 timeout fallback 시간을 일부 예약합니다.
+  인덱스의 후보가 남아 있거나 결과가 부분적이면 cursor를 유지하며 모델은 필요 시
+  mode=local을 별도로 선택할 수 있습니다.
+- discord: indexed만 사용하며 explicit mode=local을 차단합니다.
+- local: 호환되는 indexed 요청을 로컬 후보 검색으로 처리하고 DB로 지원하지 않는
+  메타데이터/관련도/reset 이전 조건은 Discord 인덱스를 사용합니다. 명시적 mode=local에
+  비호환 조건이 포함된 경우 오류입니다. 후보가 없어도 전체 기록의 부재는 단정하지 않습니다.
+- 로컬 검색은 현재 허용된 채널의 memory/chatlog read gate를 통과한 완료 대화만 후보로
+  선택합니다. Discord 원문을 재조회해 실제 casefold 부분 문자열, 요청 작성자, 전달 연결
+  및 접근 정책을 검증한 뒤 반환합니다. 숨겨진 채널, debug archive, 실패/withdrawn/bot
+  기록은 읽지 않습니다. 권한 거부, 잘못된 인자 또는 예산 소진은 fallback하지 않습니다.
+  backend=retained_candidates이며 원문이 확인되었어도 후보 coverage는 partial입니다.
+  cursor는 검색 조건과 백엔드/허용 채널에 묶이며 설정 전환으로 범위를 확대하지 않습니다.
+- 기존 mode 생략 원문 순회, DM mode=owner, 집계와 정확한 message/around 모드는 설정과 독립적.
+
+ Discord는 메시지 검색 인덱스와 별도의 MESSAGE_CONTENT
 privileged intent가 필요하며 DM에는 guild 검색 endpoint가 없어 기존 mode 생략 조회를 사용합니다.
 
 - `search_scope=current`가 기본입니다. 같은 서버의 명시적 `channel_ids` 또는 사용자가 명시적으로

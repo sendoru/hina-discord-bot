@@ -460,6 +460,7 @@ async def test_indexed_permission_revocation_fails_before_return(runtime):
 
 @pytest.mark.asyncio
 async def test_indexed_index_not_ready_respects_retry_budget(runtime):
+    runtime.settings.history_search_backend = 'discord'
     lookup, request = extended_runtime(runtime, {'code': 110000, 'retry_after': 20})
     with pytest.raises(LocalToolError, match='index_not_ready'):
         await lookup({'mode': 'indexed'})
@@ -1456,3 +1457,308 @@ async def test_uncached_gateway_dm_allows_live_media(runtime, monkeypatch):
     adapter._download = lookup._download
     result = await adapter({'message_id': '20', 'attachment_ids': ['45']})
     assert result.media[0]['type'] == 'input_image'
+
+
+@pytest.mark.asyncio
+async def test_index_empty_falls_back_to_retained_literal_and_reverifies_original(runtime):
+    trigger, reply = old(20, '블루아카이브'), old(30, '아카이브 답변', 99, bot=True, reply_to=20)
+    edited = old(40, 'edited away')
+    runtime.messages.extend((trigger, reply, edited))
+    runtime.store.record_completed_turn(runtime.scope, 20, trigger.content, reply.content,
+                                        context_provenance={'assistant_message_ids': ['30']})
+    runtime.store.record_completed_turn(runtime.scope, 40, '아카이브 stored', 'answer')
+    lookup, request = extended_runtime(runtime, {'messages': [], 'total_results': 0})
+    result = await lookup({'mode': 'indexed', 'query': '아카이브'})
+    assert result['backend'] == 'retained_candidates'
+    assert result['fallback_reason'] == 'index_empty'
+    assert [row['message_id'] for row in result['messages']] == ['30', '20']
+    assert all(row['source'] == 'discord' for row in result['messages'])
+    assert 'stored' not in json.dumps(result)
+    request.assert_awaited_once()
+    assert runtime.calls == []
+    assert result['history_completeness'] == 'partial'
+
+
+@pytest.mark.asyncio
+async def test_local_backend_selection_errors_and_unsupported_filter(runtime):
+    message = old(20, 'prefix needle suffix')
+    runtime.messages.append(message)
+    runtime.store.record_completed_turn(runtime.scope, 20, message.content, 'reply')
+    runtime.settings.history_search_backend = 'local'
+    lookup, request = extended_runtime(runtime)
+    result = await lookup({'mode': 'indexed', 'query': 'needle'})
+    assert result['backend'] == 'retained_candidates'
+    assert [row['message_id'] for row in result['messages']] == ['20']
+    request.assert_not_awaited()
+    runtime.settings.history_search_backend = 'discord'
+    with pytest.raises(LocalToolError, match='backend_disabled'):
+        await runtime.lookup()({'mode': 'local', 'query': 'needle'})
+    runtime.settings.history_search_backend = 'auto'
+    with pytest.raises(LocalToolError, match='invalid_arguments'):
+        await runtime.lookup()({'mode': 'local', 'has': ['image']})
+    lookup, request = extended_runtime(runtime, {'code': 110000, 'retry_after': 20})
+    result = await lookup({'mode': 'indexed', 'query': 'needle'})
+    assert result['fallback_reason'] == 'index_not_ready'
+    assert [row['message_id'] for row in result['messages']] == ['20']
+    request.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_index_permission_denied_never_falls_back(runtime):
+    runtime.store.record_completed_turn(runtime.scope, 20, 'needle', 'reply')
+    lookup, request = extended_runtime(runtime)
+    request.side_effect = discord.Forbidden(NS(status=403, reason='Forbidden'), 'denied')
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await lookup({'mode': 'indexed', 'query': 'needle'})
+    runtime.channel.fetch_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_local_cursor_pins_backend_and_rechecks_source_memory_policy(runtime):
+    for mid in range(20, 26):
+        runtime.store.record_completed_turn(runtime.scope, mid, f'needle {mid}', 'reply')
+        runtime.messages.append(old(mid, f'needle {mid}'))
+    lookup, request = extended_runtime(runtime)
+    lookup.MAX_ROWS = 2
+    first = await lookup({'mode': 'local', 'query': 'needle', 'sort_order': 'asc'})
+    assert [row['message_id'] for row in first['messages']] == ['20', '21']
+    assert first['has_more']
+    second = await lookup({'cursor': first['next_cursor']})
+    assert [row['message_id'] for row in second['messages']] == ['22', '23']
+    runtime.store.set_memory_mode_override(runtime.scope.channel, 'off')
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await lookup({'cursor': second['next_cursor']})
+    request.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_local_search_only_authorized_scope_and_current_literal(runtime):
+    current = runtime.scope
+    other = Scope(1, 11, 200)
+    runtime.store.record_completed_turn(current, 20, 'needle local', 'reply')
+    runtime.store.record_completed_turn(other, 21, 'needle private', 'reply')
+    runtime.store.record_completed_turn(Scope(1, 10, 200), 22, 'needle opted out', 'reply')
+    runtime.store.set_user_memory_mode(200, 'off')
+    runtime.messages.extend((old(20, 'needle local'), old(22, 'needle opted out', 200)))
+    lookup, _ = extended_runtime(runtime)
+    # Server discovery selects only the live public current channel, never the
+    # hidden DB source; memory-disabled authors cannot contribute locators.
+    result = await lookup({'mode': 'local', 'search_scope': 'server', 'query': 'needle'})
+    assert [row['message_id'] for row in result['messages']] == ['20']
+    assert {call.args[0] for call in runtime.channel.fetch_message.await_args_list} == {20}
+    assert 'needle private' not in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_owner_counts_exact_retained_halves_and_groups(runtime):
+    dm = owner_dm(runtime)
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    runtime.message.id = discord.utils.time_snowflake(start + timedelta(days=5))
+    args = {'mode': 'owner', 'start_at': start.isoformat(),
+            'end_at': (start + timedelta(days=3)).isoformat(), 'query': 'STRASSE'}
+    for i, scope, text, reply in (
+        (0, dm, 'Straße Straße', 'reply'),
+        (1, Scope(1, 20, 100), 'unmatched', 'Straße'),
+        (2, Scope(1, 21, 100), 'Straße', 'STRASSE STRASSE'),
+        (3, Scope(1, 20, 200), 'Straße', 'not owner'),
+        (4, Scope(2, 30, 100), 'Straße', 'disabled'),
+        (5, Scope(None, 11, 100), 'Straße', 'different DM'),
+    ):
+        mid = discord.utils.time_snowflake(start + timedelta(hours=i))
+        runtime.store.record_completed_turn(scope, mid, text, reply)
+    runtime.store.set_chat_log_mode_override(Scope(2, 30, 100).channel, 'off')
+    counter = HistoryCountLookup(runtime.lookup())
+    result = await counter({**args, 'group_by': 'guild'})
+    assert result['exchange_count'] == 3
+    assert result['message_count'] == 4
+    assert result['occurrence_count'] == 6
+    assert result['complete'] and result['history_completeness'] == 'partial'
+    assert result['groups'] == [
+        {'guild_id': None, 'exchange_count': 1, 'user_message_count': 1,
+         'assistant_message_count': 0, 'occurrence_count': 2, 'message_count': 1},
+        {'guild_id': '1', 'exchange_count': 2, 'user_message_count': 1,
+         'assistant_message_count': 2, 'occurrence_count': 4, 'message_count': 3},
+    ]
+    result = await counter({**args, 'group_by': 'day_channel', 'query': ''})
+    assert result['message_count'] == 6 and result['occurrence_count'] is None
+    assert len(result['groups']) == 3
+    assert runtime.calls == []
+    assert CURRENT_CONTEXT_PROVENANCE.get()['history_lookup']['aggregate']
+
+
+@pytest.mark.asyncio
+async def test_owner_count_reset_and_owner_interaction_scope(runtime):
+    dm = owner_dm(runtime)
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    early = discord.utils.time_snowflake(start)
+    later = discord.utils.time_snowflake(start + timedelta(hours=1))
+    runtime.message.id = discord.utils.time_snowflake(start + timedelta(days=3))
+    runtime.store.record_completed_turn(dm, early, 'reset old', 'reply')
+    runtime.store.record_completed_turn(Scope(1, 20, 100), later, 'private first', 'reply')
+    reset_cutoff(runtime, early)
+    result = await runtime.lookup()({
+        'interaction_order': 'oldest_first', 'interaction_scope': 'owner', 'interaction_limit': 1,
+    })
+    assert result['backend'] == 'owner_retained'
+    assert result['messages'][0]['content'] == 'private first'
+    assert result['messages'][1]['message_id'] is None
+    args = {'mode': 'owner', 'start_at': start.isoformat(),
+            'end_at': (start + timedelta(days=1)).isoformat()}
+    result = await HistoryCountLookup(runtime.lookup())(args)
+    assert result['exchange_count'] == 1 and not result['complete']
+    assert result['range']['reset_clipped']
+    with pytest.raises(LocalToolError, match='invalid_arguments'):
+        await runtime.lookup()({'interaction_scope': 'owner', 'interaction_order': 'oldest_first',
+                                'include_before_reset': True})
+
+
+def cross_owner_media_fixture(runtime, *, private_thread=False):
+    media, _, message, item, data = media_fixture(runtime)
+    guild = runtime.message.guild
+    source = Scope(1, 20, 100)
+    channel = MagicMock(spec=discord.Thread if private_thread else discord.TextChannel)
+    channel.id = 20
+    channel.guild = guild
+    channel.name = 'private'
+    channel.is_nsfw.return_value = False
+    channel.permissions_for.return_value = NS(view_channel=True, read_message_history=True,
+                                              manage_threads=False)
+    channel.fetch_message = AsyncMock(return_value=message)
+    if private_thread:
+        channel.type = discord.ChannelType.private_thread
+        channel.member_count = 2
+        channel.fetch_members = AsyncMock(return_value=[NS(id=100), NS(id=99)])
+    guild.get_channel_or_thread = lambda cid: channel if cid == 20 else None
+    message.channel = channel
+    message.guild = guild
+    item.url = 'https://cdn.discordapp.com/attachments/20/45/media'
+    runtime.store.record_completed_turn(source, message.id, 'uploaded image', 'reply')
+    owner_dm(runtime)
+    history = runtime.lookup()
+    history.client = NS(get_guild=lambda gid: guild if gid == 1 else None)
+    adapter = HistoryMediaLookup(runtime.lookup(), history)
+    adapter.lookup.client = history.client
+    adapter._download = media._download
+    return history, adapter, channel, message, data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('private_thread', [False, True])
+async def test_owner_media_requires_returned_locator_and_fresh_own_original(runtime, private_thread):
+    history, adapter, channel, _message, _ = cross_owner_media_fixture(
+        runtime, private_thread=private_thread,
+    )
+    with pytest.raises(LocalToolError, match='unsupported_scope'):
+        await history({'mode': 'message', 'message_id': '20', 'channel_ids': ['20']})
+    result = await history({'mode': 'owner'})
+    assert result['messages'][0]['message_id'] == '20'
+    assert '20' not in history.confirmed_ids
+    # Discovery is a separate exact-message fetch; DB locator alone is not confirmed.
+    with pytest.raises(LocalToolError, match='unconfirmed_message'):
+        await adapter({'message_id': '20', 'attachment_ids': ['45'], 'channel_id': '20'})
+    result = await history({'mode': 'message', 'message_id': '20'})
+    assert result['backend'] == 'owner_original'
+    assert result['messages'][0]['jump_url'].endswith('/1/20/20')
+    assert result['messages'][0]['attachments'][0]['attachment_id'] == '45'
+    result = await adapter({'message_id': '20', 'attachment_ids': ['45']})
+    assert result.media[0]['type'] == 'input_image'
+    if private_thread:
+        channel.fetch_members.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_owner_original_and_media_deny_changed_permission_or_wrong_author(runtime):
+    history, adapter, channel, message, _ = cross_owner_media_fixture(runtime)
+    await history({'mode': 'owner'})
+    message.author = NS(id=200, bot=False)
+    with pytest.raises(LocalToolError, match='message_unavailable'):
+        await history({'mode': 'message', 'message_id': '20'})
+    message.author = NS(id=100, bot=False)
+    await history({'mode': 'message', 'message_id': '20'})
+    channel.permissions_for.return_value.view_channel = False
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await adapter({'message_id': '20', 'attachment_ids': ['45']})
+    adapter._download.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_local_preferred_backend_preserves_index_only_media_filter(runtime):
+    runtime.settings.history_search_backend = 'local'
+    item = NS(id=123, filename='photo.png', content_type='image/png', size=100,
+              duration_secs=None)
+    message = old(20, '')
+    message.attachments = [item]
+    runtime.messages.append(message)
+    lookup, request = extended_runtime(runtime, {'messages': [indexed_hit(message)],
+                                                 'total_results': 1})
+    result = await lookup({'mode': 'indexed', 'has': ['image']})
+    assert result['backend'] == 'discord_index'
+    request.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_auto_fallback_cursor_preserves_original_mode_and_respects_disabled_backend(runtime):
+    for mid in range(20, 25):
+        runtime.store.record_completed_turn(runtime.scope, mid, f'needle {mid}', 'reply')
+        runtime.messages.append(old(mid, f'needle {mid}'))
+    lookup, request = extended_runtime(runtime, {'messages': [], 'total_results': 0})
+    lookup.MAX_ROWS = 2
+    result = await lookup({'mode': 'indexed', 'query': 'needle'})
+    assert result['backend'] == 'retained_candidates' and result['next_cursor']
+    second = await lookup({'mode': 'indexed', 'cursor': result['next_cursor']})
+    assert second['fallback_reason'] == 'index_empty'
+    assert [row['message_id'] for row in result['messages'] + second['messages']] == [
+        '24', '23', '22', '21',
+    ]
+    runtime.settings.history_search_backend = 'discord'
+    with pytest.raises(LocalToolError, match='backend_disabled'):
+        await lookup({'cursor': second['next_cursor']})
+    request.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_auto_fallback_on_index_timeout(runtime, monkeypatch):
+    from hina_bot.discord import extended_history_lookup
+    runtime.store.record_completed_turn(runtime.scope, 20, 'substring needle', 'reply')
+    runtime.messages.append(old(20, 'substring needle'))
+    lookup, _ = extended_runtime(runtime)
+    monkeypatch.setattr(extended_history_lookup, '_indexed', AsyncMock(side_effect=TimeoutError))
+    result = await lookup({'mode': 'indexed', 'query': 'needle'})
+    assert result['fallback_reason'] == 'index_timeout'
+    assert result['messages'][0]['message_id'] == '20'
+
+
+@pytest.mark.asyncio
+async def test_cross_owner_media_revocation_during_download_fails_closed(runtime):
+    history, adapter, channel, _, data = cross_owner_media_fixture(runtime)
+    await history({'mode': 'owner'})
+    await history({'mode': 'message', 'message_id': '20'})
+
+    async def revoked(*args):
+        channel.permissions_for.return_value.read_message_history = False
+        return data
+
+    adapter._download.side_effect = revoked
+    with pytest.raises(LocalToolError, match='permission_denied'):
+        await adapter({'message_id': '20', 'attachment_ids': ['45']})
+    assert not CURRENT_CONTEXT_PROVENANCE.get()['history_lookup'].get('media')
+
+
+@pytest.mark.asyncio
+async def test_local_candidate_reply_can_verify_origin_before_date_window(runtime):
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    trigger = old(discord.utils.time_snowflake(base), '히나야 질문')
+    trigger.created_at = base
+    reply = old(discord.utils.time_snowflake(base + timedelta(hours=2)), 'needle', 99, bot=True)
+    reply.created_at = base + timedelta(hours=2)
+    runtime.message.id = discord.utils.time_snowflake(base + timedelta(days=1))
+    runtime.store.record_completed_turn(runtime.scope, trigger.id, trigger.content, reply.content,
+                                        context_provenance={'assistant_message_ids': [str(reply.id)]})
+    runtime.messages.extend((trigger, reply))
+    lookup, _ = extended_runtime(runtime)
+    result = await lookup({
+        'mode': 'local', 'query': 'needle',
+        'start_at': (base + timedelta(hours=1)).isoformat(),
+    })
+    assert [row['message_id'] for row in result['messages']] == [str(reply.id)]
+    assert result['messages'][0]['source_turn_message_id'] == str(trigger.id)

@@ -11,6 +11,7 @@ from hina_bot.ai.prompts import load_prompt
 from hina_bot.core.memory_context import CURRENT_CONTEXT_PROVENANCE
 
 from .extended_history_lookup import LiveReads, _bounds, _check, _include, _selected_channels
+from .owner_history_count import count_owner_history
 from .turn_provenance import CURRENT_TURN_PROVENANCE
 
 HISTORY_COUNT_TOOL = LocalToolSpec(
@@ -19,13 +20,14 @@ HISTORY_COUNT_TOOL = LocalToolSpec(
     parameters={
         'type': 'object',
         'properties': {
+            'mode': {'type': 'string', 'enum': ['owner', 'live']},
             'start_at': {'type': 'string'},
             'end_at': {'type': 'string'},
             'query': {'type': 'string', 'maxLength': 200},
             'author_user_ids': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 5},
             'channel_ids': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 5},
             'include_before_reset': {'type': 'boolean'},
-            'group_by': {'type': 'string', 'enum': ['none', 'day', 'author', 'day_author']},
+            'group_by': {'type': 'string', 'enum': ['none', 'day', 'author', 'day_author', 'guild', 'channel', 'day_guild', 'day_channel']},
         },
         'required': ['start_at', 'end_at'],
         'additionalProperties': False,
@@ -76,11 +78,15 @@ class HistoryCountLookup:
             if (self.calls > self.MAX_CALLS or initial >= self.MAX_SCAN
                     or self.elapsed >= self.MAX_SECONDS):
                 raise LocalToolError('budget_exhausted')
-            result = await self._count(args)
+            if isinstance(args, dict) and args.get('mode') == 'owner':
+                result = count_owner_history(self.lookup, args, max_groups=self.MAX_GROUPS)
+            else:
+                result = await self._count(args)
             mark_history_reference(kind='aggregate', before_reset=result['contains_before_reset'])
             if self.lookup.events is not None:
                 self.lookup.events.emit(
                     'history.count', status=result['status'], complete=result['complete'],
+                    backend=result.get('backend', 'discord_live'),
                     scanned_count=self.lookup.scanned - initial,
                     elapsed_ms=round((time.perf_counter() - started) * 1000),
                 )
@@ -97,7 +103,8 @@ class HistoryCountLookup:
     async def _count(self, args):
         lookup = self.lookup
         if (not isinstance(args, dict) or set(args) - set(HISTORY_COUNT_TOOL.parameters['properties'])
-                or not {'start_at', 'end_at'} <= set(args)):
+                or not {'start_at', 'end_at'} <= set(args)
+                or args.get('mode', 'live') != 'live'):
             raise LocalToolError('invalid_arguments')
         start, end = lookup._timestamp(args['start_at']), lookup._timestamp(args['end_at'])
         if start is None or end is None or not start < end <= start + timedelta(days=self.MAX_DAYS):

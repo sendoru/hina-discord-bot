@@ -32,11 +32,11 @@ CHAT_HISTORY_TOOL = LocalToolSpec(
         'properties': {
             'query': {'type': 'string', 'maxLength': 200},
             'interaction_order': {'type': 'string', 'enum': ['oldest_first', 'latest_first'],
-                                  'description': 'Find the current speaker’s verified past interactions, not ambient chat'},
-            'interaction_scope': {'type': 'string', 'enum': ['current', 'accessible'],
-                                  'description': 'Interaction mode only; default current'},
+                                  'description': 'Find the current speaker’s past interactions, not ambient chat'},
+            'interaction_scope': {'type': 'string', 'enum': ['current', 'accessible', 'owner'],
+                                  'description': 'Interaction mode; current/accessible verify live, owner is retained DM; default current'},
             'interaction_limit': {'type': 'integer', 'minimum': 1, 'maximum': 5,
-                                  'description': 'Maximum exchanges in interaction mode; default 3'},
+                                  'description': 'Max exchanges in interaction mode (default 3) or owner lookup'},
             'start_at': {'type': 'string', 'description': 'Inclusive ISO 8601 timestamp with timezone'},
             'end_at': {'type': 'string', 'description': 'Exclusive ISO 8601 timestamp with timezone'},
             'author_user_ids': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 5},
@@ -46,7 +46,7 @@ CHAT_HISTORY_TOOL = LocalToolSpec(
             'cursor': {'type': 'string', 'maxLength': 64},
             **EXTENDED_PROPERTIES,
             'mode': {'type': 'string', 'enum': [*EXTENDED_PROPERTIES['mode']['enum'], 'owner'],
-                     'description': 'owner: retained exchanges of the current DM speaker'},
+                     'description': 'owner: retained DM exchanges; local: retained guild candidates verified live'},
         },
         'additionalProperties': False,
     },
@@ -74,6 +74,8 @@ class ChatHistoryLookup:
         self.cursors = {}
         self.indexed_cursors = {}
         self.owner_cursors = {}
+        self.owner_locators = {}
+        self.local_cursors = {}
         self.returned_ids = set()
         self.confirmed_ids = set()
 
@@ -292,7 +294,8 @@ class ChatHistoryLookup:
                 return result
             if isinstance(arguments, dict) and (
                 'mode' in arguments or (isinstance(arguments.get('cursor'), str)
-                                        and arguments['cursor'] in self.indexed_cursors)
+                                        and (arguments['cursor'] in self.indexed_cursors
+                                             or arguments['cursor'] in self.local_cursors))
             ):
                 mode = arguments.get('mode', 'indexed')
                 if mode not in EXTENDED_PROPERTIES['mode']['enum']:
@@ -527,6 +530,8 @@ class ChatHistoryLookup:
                 sources=sorted({row['source'] for row in rows}),
                 elapsed_ms=round(elapsed * 1000),
                 backend=result.get('backend', 'history'),
+                fallback_reason=result.get('fallback_reason'),
+                history_completeness=result.get('history_completeness'),
             )
 
 

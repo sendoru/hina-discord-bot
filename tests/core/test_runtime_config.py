@@ -1509,3 +1509,23 @@ def test_retired_context_mode_cannot_override_current_turn_binding(monkeypatch, 
         assert not hasattr(runtime, "context_input_mode")
         store.settings.migrate_memory_read_mode()
         assert "context_input_mode" not in store.settings.runtime_values()
+
+
+def test_history_search_backend_runtime_and_env(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "token")
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.delenv("CHAT_HISTORY_SEARCH_BACKEND", raising=False)
+    assert Settings.load().history_search_backend == "auto"
+    monkeypatch.setenv("CHAT_HISTORY_SEARCH_BACKEND", "local")
+    base = Settings.load()
+    assert base.history_search_backend == "local"
+    with closing(Store.create(":memory:")) as store:
+        settings = RuntimeSettings(base, store)
+        settings.set_text("CHAT_HISTORY_SEARCH_BACKEND", "discord")
+        assert settings.history_search_backend == "discord"
+        with pytest.raises(ValueError):
+            settings.set_text("CHAT_HISTORY_SEARCH_BACKEND", "bad")
+    monkeypatch.setenv("CHAT_HISTORY_SEARCH_BACKEND", "bad")
+    with pytest.raises(ValueError):
+        Settings.load()

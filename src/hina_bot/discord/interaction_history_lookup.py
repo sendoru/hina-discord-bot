@@ -6,6 +6,7 @@ import discord
 
 from hina_bot.ai.local_tools import LocalToolError
 
+from .owner_history_lookup import lookup_owner_history
 from .target_context import direct_history_trigger
 
 
@@ -106,13 +107,26 @@ async def lookup_interactions(lookup, arguments):
     limit = arguments.get("interaction_limit", 3)
     include = arguments.get("include_before_reset", False)
     if (set(arguments) - keys or order not in ("oldest_first", "latest_first")
-            or search_scope not in ("current", "accessible") or type(limit) is not int
+            or search_scope not in ("current", "accessible", "owner") or type(limit) is not int
             or not 1 <= limit <= 5 or type(include) is not bool):
         raise LocalToolError("invalid_arguments")
     start = lookup._timestamp(arguments.get("start_at"))
     end = lookup._timestamp(arguments.get("end_at"))
     if start is not None and end is not None and start >= end:
         raise LocalToolError("invalid_arguments")
+    # Explicit owner scope uses retained exchanges; legacy current/accessible
+    # retain their independently verified Discord-original contract.
+    if search_scope == "owner":
+        if include:
+            raise LocalToolError("invalid_arguments")
+        owner_args = {
+            "mode": "owner", "sort_order": "asc" if order == "oldest_first" else "desc",
+            "interaction_limit": limit,
+            **{key: arguments[key] for key in ("start_at", "end_at") if key in arguments},
+        }
+        return lookup_owner_history(lookup, owner_args) | {
+            "interaction_order": order, "interaction_scope": search_scope,
+        }
     if not _readable(lookup, lookup.scope):
         raise LocalToolError("permission_denied")
     lookup._visibility(lookup.message.channel)

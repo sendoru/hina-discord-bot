@@ -24,6 +24,7 @@ from hina_bot.core.image_mime import sniff_image_mime
 from .audio import _audio_duration
 from .extended_history_lookup import LiveReads, _check, _include
 from .history_count_tool import mark_history_reference
+from .owner_history_original import owner_original_channel, valid_owner_original
 from .vision import MAX_DECODE_PIXELS
 
 MEDIA_TOOL = LocalToolSpec(
@@ -188,7 +189,11 @@ class HistoryMediaLookup:
                 or not {'message_id', 'attachment_ids'} <= set(args)):
             raise LocalToolError('invalid_arguments')
         mid = lookup._ids([args['message_id']])[0]
-        cid = lookup._ids([args['channel_id']])[0] if 'channel_id' in args else lookup.message.channel.id
+        source = self.history.owner_locators.get(str(mid))
+        owner_source = source if (source is not None and source.guild_id is not None
+                                  and lookup.scope.guild_id is None) else None
+        cid = (lookup._ids([args['channel_id']])[0] if 'channel_id' in args else
+               owner_source.channel_id if owner_source else lookup.message.channel.id)
         ids = lookup._ids(args['attachment_ids'])
         if not ids or len(ids) > 3:
             raise LocalToolError('invalid_arguments')
@@ -199,11 +204,23 @@ class HistoryMediaLookup:
         if not lower < mid < lookup.message.id:
             raise LocalToolError('message_unavailable')
         current_visibility = await _check(lookup, lookup.message.channel)
-        channel = (await lookup._channels([cid]))[0]
-        visibility = await _check(lookup, channel)
+        if owner_source:
+            if cid != owner_source.channel_id or _include(args):
+                raise LocalToolError('invalid_arguments')
+            channel = await owner_original_channel(lookup, owner_source, mid)
+            visibility = None
+        else:
+            channel = (await lookup._channels([cid]))[0]
+            visibility = await _check(lookup, channel)
         reads = LiveReads(lookup, lower, lookup.message.id)
         old = await reads.fetch(channel, mid)
-        if old is None or not (await reads.eligible(channel, old, visibility, resolve_reply=False))[0]:
+        if owner_source:
+            eligible = valid_owner_original(old, owner_source, mid)
+        else:
+            eligible = old is not None and (await reads.eligible(
+                channel, old, visibility, resolve_reply=False,
+            ))[0]
+        if not eligible:
             raise LocalToolError('message_unavailable')
         items = {attachment.id: attachment for attachment in getattr(old, 'attachments', ())}
         if not set(ids) <= items.keys():
@@ -259,14 +276,22 @@ class HistoryMediaLookup:
         # deletion, edit removing the attachment or permission change fails closed.
         fresh_reads = LiveReads(lookup, lower, lookup.message.id)
         fresh = await fresh_reads.fetch(channel, mid)
-        if (fresh is None or fresh.author.id != old.author.id
-                or not (await fresh_reads.eligible(channel, fresh, visibility, resolve_reply=False))[0]):
+        if owner_source:
+            valid = valid_owner_original(fresh, owner_source, mid)
+        else:
+            valid = fresh is not None and fresh.author.id == old.author.id and (
+                await fresh_reads.eligible(channel, fresh, visibility, resolve_reply=False)
+            )[0]
+        if not valid:
             raise LocalToolError('message_unavailable')
         fresh_items = {attachment.id: attachment for attachment in getattr(fresh, 'attachments', ())}
         if any(aid not in fresh_items or _signature(fresh_items[aid]) != _signature(items[aid]) for aid in ids):
             raise LocalToolError('media_unavailable')
-        if (await _check(lookup, channel) != visibility
-                or await _check(lookup, lookup.message.channel) != current_visibility
+        if owner_source:
+            await owner_original_channel(lookup, owner_source, mid)
+        elif await _check(lookup, channel) != visibility:
+            raise LocalToolError('permission_denied')
+        if (await _check(lookup, lookup.message.channel) != current_visibility
                 or lookup.store.latest_conversation_reset_cutoff() != cutoff
                 or not getattr(lookup.settings, 'history_media_tool_enabled', False)):
             raise LocalToolError('permission_denied')
