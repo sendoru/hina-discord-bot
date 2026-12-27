@@ -544,7 +544,8 @@ async def test_selected_speaker_visual_does_not_depend_on_nearby_embed_reply():
     ]
 
 @pytest.mark.asyncio
-async def test_selected_speaker_context_drives_text_and_visual_from_one_snapshot():
+@pytest.mark.parametrize("forwarded", [False, True])
+async def test_selected_speaker_context_drives_text_and_visual_from_one_snapshot(forwarded):
     observed_context = []
     observed_visuals = []
 
@@ -586,6 +587,12 @@ async def test_selected_speaker_context_drives_text_and_visual_from_one_snapshot
         attachments=[attachment],
         stickers=[],
     )
+    if forwarded:
+        visual_source.message_snapshots = [NS(
+            content="", attachments=[attachment], stickers=[], embeds=[],
+        )]
+        visual_source.attachments = []
+        visual_source.content = ""
     channel = MagicMock()
     channel.id = 20
     channel.fetch_message = AsyncMock(return_value=visual_source)
@@ -601,7 +608,7 @@ async def test_selected_speaker_context_drives_text_and_visual_from_one_snapshot
         scope,
         10,
         "사용자",
-        "자 여깄어",
+        "" if forwarded else "자 여깄어",
         direct_trigger=True,
         has_visual=True,
     )
@@ -646,6 +653,7 @@ async def test_selected_speaker_context_drives_text_and_visual_from_one_snapshot
         assert [(v.message_id, v.context_kind) for v in observed_visuals] == [
             ("10", "speaker_thread")
         ]
+        assert observed_visuals[0].forwarded is forwarded
         channel.fetch_message.assert_awaited_once_with(10)
         channel.history.assert_not_called()
     finally:

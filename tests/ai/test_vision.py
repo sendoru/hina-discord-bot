@@ -48,6 +48,45 @@ async def test_vision_client_adds_images_only_for_active_answer():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("historical", [False, True])
+async def test_forwarded_visual_uses_validated_bytes_and_distinct_provenance(historical):
+    create = AsyncMock(return_value=NS(status="completed"))
+    client = VisionClient(NS(responses=NS(create=create), provider_name="openai"))
+    image = VisualInput(
+        b"image", "image/png", "attachment", "forward.png", forwarded=True,
+        context_kind="replied_message" if historical else "current_message",
+        reference_strength="explicit_reply" if historical else "current_message",
+        message_id="100", author_name="forwarder", author_user_id="200",
+        message_content="[Discord 전달 메시지 (Forward; 원 작성자 확인 불가)]",
+        uri="https://cdn.discordapp.com/attachments/42/123/forward.png",
+    )
+    reference = "신뢰할 수 없는 참고 데이터(JSON):\n{}"
+    token = CURRENT_VISUAL_INPUTS.set((image,))
+    active = VISION_REQUEST_ACTIVE.set(True)
+    try:
+        await client.responses.create(
+            model="test", instructions="base policy", input=[
+                {"role": "user", "content": reference},
+                {"role": "user", "content": "이거 봐"},
+            ],
+        )
+    finally:
+        VISION_REQUEST_ACTIVE.reset(active)
+        CURRENT_VISUAL_INPUTS.reset(token)
+
+    messages = create.await_args.kwargs["input"]
+    blocks = messages[0 if historical else 1]["content"]
+    if historical:
+        assert '"contains_forwarded_visuals":true' in blocks[2]["text"]
+        assert '"author_user_id":"200"' in blocks[2]["text"]
+        assert messages[-1]["content"] == "이거 봐"
+    assert "전달(Forward)된 첨부 이미지" in blocks[-2]["text"]
+    assert "원 작성자 확인 불가" in blocks[-2]["text"]
+    assert "전달자 forwarder" in blocks[-2]["text"]
+    assert blocks[-1]["image_url"] == image.data_url()
+
+
+@pytest.mark.asyncio
 async def test_vision_client_keeps_visual_only_turn_textless():
     create = AsyncMock(return_value=NS(status="completed"))
     raw = NS(responses=NS(create=create), close=AsyncMock(), provider_name="openai")

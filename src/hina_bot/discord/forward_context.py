@@ -9,19 +9,7 @@ from __future__ import annotations
 
 from .audio import audio_context_text
 from .embed_context import message_embed_text
-
-
-def message_forward_text(message) -> str:
-    """Project the visible Forward snapshots without inventing an original author."""
-    forwarded = []
-    for snapshot in (getattr(message, "message_snapshots", None) or ())[:2]:
-        text = str(getattr(snapshot, "content", "") or "")
-        if text.strip():
-            forwarded.append(
-                "[Discord 전달 메시지 (Forward; 원 작성자 확인 불가)]\n"
-                + text
-            )
-    return "\n\n".join(forwarded)
+from .forward_snapshot import message_forward_text
 
 
 def message_turn_text(message, routed_text: str) -> str:

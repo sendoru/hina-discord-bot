@@ -105,14 +105,17 @@ class VisualInput:
     message_content: str = ""
     at: str = ""
     uri: str = ""
+    # author/message_id identify the visible forwarding message; not its original author.
+    forwarded: bool = False
 
     def data_url(self) -> str:
         encoded = base64.b64encode(self.data).decode("ascii")
         return f"data:{self.mime_type};base64,{encoded}"
 
     def input_url(self) -> str:
-        # Discord proxy links can expire; use the validated bytes already fetched.
-        if self.source == "embed":
+        # Discord proxy and forwarded links can expire or refer to the original
+        # channel; use the validated bytes already fetched for these sources.
+        if self.source == "embed" or self.forwarded:
             return self.data_url()
         return self.uri if self.uri.startswith("https://") else self.data_url()
 
@@ -149,8 +152,11 @@ class VisualInput:
         name = " ".join(self.name.split())[:80]
         author = " ".join(self.author_name.split())[:80]
         details = [strength] if strength else []
+        if self.forwarded:
+            source = f"전달(Forward)된 {source}"
+            details.append("원 작성자 확인 불가")
         if author:
-            details.append(f"작성자 {author}")
+            details.append(f"{'전달자' if self.forwarded else '작성자'} {author}")
         if self.message_id:
             details.append(f"message_id {self.message_id}")
         suffix = f" · {' · '.join(details)}" if details else ""
@@ -224,6 +230,8 @@ def _historical_visual_blocks(
             "message_content": normalize_custom_emoji_text(first.message_content),
             "at": first.at,
         }
+        if any(visual.forwarded for visual in group):
+            metadata["contains_forwarded_visuals"] = True
         blocks.append({
             "type": "input_text",
             "text": (

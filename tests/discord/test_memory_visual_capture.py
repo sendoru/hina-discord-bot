@@ -166,6 +166,7 @@ def test_only_the_users_own_message_attachments_qualify(tmp_path):
         visual("1", name="mine.png"),
         visual("1", source="sticker"),
         visual("1", source="emoji"),
+        visual("1", name="forwarded.png", forwarded=True),
         visual("1", author_user_id="200"),                      # someone else's photo
         visual("1", context_kind="replied_message", reference_strength="explicit_reply"),
         visual("1", context_kind="recent_channel_message", reference_strength="passive_recent"),

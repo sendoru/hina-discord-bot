@@ -20,8 +20,9 @@ tests/
 
 Vision-related responsibilities are intentionally split across two layers.
 
-- `src/hina_bot/discord/vision.py`: collect bounded visual inputs from the **current Discord message**
-  (attachments, custom emoji, raster stickers).
+- `src/hina_bot/discord/vision.py`: collect bounded visual inputs from the current Discord message and
+  selected historical messages, including their visible Forward snapshots (attachments, custom emoji,
+  raster stickers and Discord preview images).
 - `src/hina_bot/ai/vision.py`: represent provider-neutral `VisualInput`, attach current-turn images to the
   answer request, and add the vision-specific trust boundary.
 - `src/hina_bot/ai/providers.py`: translate the common image blocks into provider-specific request formats.
