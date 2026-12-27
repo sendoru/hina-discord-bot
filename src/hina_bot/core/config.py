@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 
+from .channel_context_config import CHANNEL_CONTEXT_SETTINGS, validate_channel_context_settings
 from .conversation_session import (
     DEFAULT_HISTORY_MAX_CHARS,
     DEFAULT_HISTORY_TURNS,
@@ -454,9 +455,28 @@ class Settings:
     history_max_chars: int = DEFAULT_HISTORY_MAX_CHARS
     usage_log_path: str = "data/logs/usage.jsonl"
     event_log_path: str = "data/logs/events.jsonl"
-    channel_context_chars: int = 6000
-    channel_related_context_max_chars: int = 900
-    channel_related_context_max_messages: int = 4
+    channel_context_chars: int = CHANNEL_CONTEXT_SETTINGS["channel_context_chars"].default
+    channel_context_max_messages: int = CHANNEL_CONTEXT_SETTINGS["channel_context_max_messages"].default
+    channel_reply_context_max_chars: int = CHANNEL_CONTEXT_SETTINGS["channel_reply_context_max_chars"].default
+    channel_reply_context_max_messages: int = CHANNEL_CONTEXT_SETTINGS["channel_reply_context_max_messages"].default
+    channel_prior_source_context_max_chars: int = CHANNEL_CONTEXT_SETTINGS["channel_prior_source_context_max_chars"].default
+    channel_prior_source_context_max_messages: int = CHANNEL_CONTEXT_SETTINGS["channel_prior_source_context_max_messages"].default
+    channel_target_basic_context_max_chars: int = CHANNEL_CONTEXT_SETTINGS["channel_target_basic_context_max_chars"].default
+    channel_target_basic_context_max_messages: int = CHANNEL_CONTEXT_SETTINGS["channel_target_basic_context_max_messages"].default
+    channel_target_deep_context_max_chars: int = CHANNEL_CONTEXT_SETTINGS["channel_target_deep_context_max_chars"].default
+    channel_target_deep_context_max_messages: int = CHANNEL_CONTEXT_SETTINGS["channel_target_deep_context_max_messages"].default
+    channel_thread_context_max_chars: int = CHANNEL_CONTEXT_SETTINGS["channel_thread_context_max_chars"].default
+    channel_thread_context_max_messages: int = CHANNEL_CONTEXT_SETTINGS["channel_thread_context_max_messages"].default
+    channel_related_context_max_chars: int = CHANNEL_CONTEXT_SETTINGS["channel_related_context_max_chars"].default
+    channel_related_context_max_messages: int = CHANNEL_CONTEXT_SETTINGS["channel_related_context_max_messages"].default
+    channel_ambient_context_max_chars: int = CHANNEL_CONTEXT_SETTINGS["channel_ambient_context_max_chars"].default
+    channel_ambient_context_max_messages: int = CHANNEL_CONTEXT_SETTINGS["channel_ambient_context_max_messages"].default
+    channel_context_candidate_messages: int = CHANNEL_CONTEXT_SETTINGS["channel_context_candidate_messages"].default
+    channel_reply_lookup_depth: int = CHANNEL_CONTEXT_SETTINGS["channel_reply_lookup_depth"].default
+    channel_target_basic_lookup_messages: int = CHANNEL_CONTEXT_SETTINGS["channel_target_basic_lookup_messages"].default
+    channel_target_basic_lookup_days: int = CHANNEL_CONTEXT_SETTINGS["channel_target_basic_lookup_days"].default
+    channel_target_deep_lookup_messages: int = CHANNEL_CONTEXT_SETTINGS["channel_target_deep_lookup_messages"].default
+    channel_target_deep_lookup_days: int = CHANNEL_CONTEXT_SETTINGS["channel_target_deep_lookup_days"].default
     recent_context_window_minutes: int = 60
     conversation_session_gap_minutes: int = DEFAULT_SESSION_GAP_MINUTES
     gemini_pdf_scope: str = "all"
@@ -877,9 +897,10 @@ class Settings:
             structured_memory_sweep_interval_seconds=int(
                 os.getenv("STRUCTURED_MEMORY_SWEEP_INTERVAL_SECONDS", str(60 * 60))
             ),
-            channel_context_chars=int(os.getenv("CHANNEL_CONTEXT_CHARS", "6000")),
-            channel_related_context_max_chars=int(os.getenv("CHANNEL_RELATED_CONTEXT_MAX_CHARS", "900")),
-            channel_related_context_max_messages=int(os.getenv("CHANNEL_RELATED_CONTEXT_MAX_MESSAGES", "4")),
+            **{
+                key: int(os.getenv(key.upper(), str(spec.default)))
+                for key, spec in CHANNEL_CONTEXT_SETTINGS.items()
+            },
             recent_context_window_minutes=int(os.getenv("RECENT_CONTEXT_WINDOW_MINUTES", "60")),
             conversation_session_gap_minutes=int(os.getenv("CONVERSATION_SESSION_GAP_MINUTES", str(DEFAULT_SESSION_GAP_MINUTES))),
             gemini_pdf_transport=pdf_mode,
@@ -931,6 +952,7 @@ class Settings:
             memory_audio_max_seconds=memory_audio_max_seconds,
             memory_audio_pending_max_mb=memory_audio_pending_max_mb,
         )
+        validate_channel_context_settings(s)
         if s.special_dm_user_id is not None and s.special_dm_user_id <= 0:
             raise ValueError("SPECIAL_DM_USER_ID는 양의 Discord 사용자 ID여야 합니다.")
         vision_total = s.vision_max_attachments + s.vision_max_emojis + s.vision_max_stickers
@@ -943,9 +965,6 @@ class Settings:
                 and 0.1 <= s.model_routing_smart_threshold <= 10.0
                 and 0.1 <= s.memory_routing_smart_threshold <= 10.0
                 and 0 <= s.history_max_chars <= 120000
-                and 0 <= s.channel_context_chars <= 12000
-                and 0 <= s.channel_related_context_max_chars <= 12000
-                and 0 <= s.channel_related_context_max_messages <= 18
                 and 15 <= s.recent_context_window_minutes <= 180
                 and (s.conversation_session_gap_minutes == 0
                      or 15 <= s.conversation_session_gap_minutes <= 1440)

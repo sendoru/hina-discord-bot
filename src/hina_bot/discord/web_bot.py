@@ -16,6 +16,7 @@ from hina_bot.ai.audio import (
 from hina_bot.ai.egress_policy import filter_channel_context, strict_policy
 from hina_bot.ai.local_tools import CURRENT_LOCAL_TOOLS, LocalToolRegistry
 from hina_bot.ai.vision import CURRENT_VISUAL_INPUTS
+from hina_bot.core.channel_context_config import recent_context_kwargs
 from hina_bot.core.config import Settings
 from hina_bot.core.interaction_context import CURRENT_INTERACTION_CONTEXT
 from hina_bot.core.observability import CURRENT_TURN_ID, new_turn_id
@@ -101,9 +102,7 @@ class HinaClient(BaseHinaClient):
     def __init__(self, settings: Settings, *, store=None, llm):
         super().__init__(settings, store=store, llm=llm)
         self.recent = TargetAwareRecentMessages(
-            budget=settings.channel_context_chars,
-            related_max_chars=settings.channel_related_context_max_chars,
-            related_max_messages=settings.channel_related_context_max_messages,
+            **recent_context_kwargs(settings),
             ttl=settings.recent_context_window_minutes * 60,
             store=self.store,
             external_context_policy=settings.external_context_policy,
@@ -448,6 +447,7 @@ class HinaClient(BaseHinaClient):
                         visibility_mode=target_visibility,
                         call_prefixes=self.settings.call_prefixes,
                         always_reply_channel_ids=self.settings.always_reply_channel_ids,
+                        settings=self.settings,
                     )
                 ),
                 _timed(
@@ -461,6 +461,7 @@ class HinaClient(BaseHinaClient):
                         store=self.store if use_channel_context else None,
                         fetched_messages=reply_messages,
                         excluded_ids=reply_exclusions,
+                        lookup_depth=self.settings.channel_reply_lookup_depth,
                     )
                 ),
             )
@@ -619,7 +620,11 @@ class HinaClient(BaseHinaClient):
             if visual.context_kind not in {"reply_origin_request", "reply_origin_source"}
         ]
         provenance_token = CURRENT_TURN_PROVENANCE.set(
-            build_turn_provenance(message, text or "", [*replied, *prior_sources], provenance_visuals)
+            build_turn_provenance(
+                message, text or "", [*replied, *prior_sources], provenance_visuals,
+                # Keep the original minimum for provenance even with prior-text injection disabled.
+                source_limit=max(2, self.settings.channel_prior_source_context_max_messages),
+            )
             if text is not None
             else None
         )

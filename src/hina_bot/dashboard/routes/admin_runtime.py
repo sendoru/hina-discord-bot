@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from hina_bot.core.channel_context_config import CHANNEL_CONTEXT_SETTINGS
 from hina_bot.core.runtime_config import (
     OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY,
     PROVIDER_ROUTE_KEYS,
@@ -87,15 +88,27 @@ RUNTIME_CONFIG_SECTIONS = (
         (
             "external_context_policy",
             "public_memory_in_dm",
-            "channel_context_chars",
-            "channel_related_context_max_chars",
-            "channel_related_context_max_messages",
-            "recent_context_window_minutes",
             "conversation_session_gap_minutes",
             "history_max_chars",
             "gemini_pdf_transport",
             "gemini_pdf_scope",
         ),
+    ),
+    (
+        "channel_context",
+        "Channel Context Budget · 채널 문맥 예산",
+        ("공통 상한 안에서 답장 → 참조 원문 → 대상 사용자 조회 → 직접 대화 → 화자 관련 → 일반 채널 대화 순으로 선택합니다. "
+         "각 유형은 별도 상한이며 비율 제한이나 강제 할당량이 아닙니다. 개인 대화 기록은 별개입니다."),
+        tuple(key for key, spec in CHANNEL_CONTEXT_SETTINGS.items()
+              if spec.recent_attr is not None and spec.recent_attr != "limit"),
+    ),
+    (
+        "channel_collection",
+        "Channel Context Collection · 후보 수집",
+        "전달 예산과 별개로 최근 채널·답장·대상 사용자 기록의 후보 수집 범위를 조절합니다.",
+        (*[key for key, spec in CHANNEL_CONTEXT_SETTINGS.items()
+           if spec.recent_attr is None or spec.recent_attr == "limit"],
+         "recent_context_window_minutes"),
     ),
     (
         "media",
@@ -193,9 +206,13 @@ def _runtime_sections(rows: list[dict[str, object]]) -> list[dict[str, object]]:
             "id": section_id,
             "title": title,
             "description": description,
-            "rows": grouped[section_id],
+            "rows": (
+                sorted(grouped[section_id], key=lambda row: keys.index(str(row["key"])))
+                if section_id in {"channel_context", "channel_collection"}
+                else grouped[section_id]
+            ),
         }
-        for section_id, title, description, _ in RUNTIME_CONFIG_SECTIONS
+        for section_id, title, description, keys in RUNTIME_CONFIG_SECTIONS
         if grouped[section_id]
     ]
     if grouped["other"]:
@@ -394,6 +411,11 @@ def _runtime_rows(
             {
                 "key": key,
                 "env_name": spec.env_name,
+                "label": (
+                    CHANNEL_CONTEXT_SETTINGS[key].label if key in CHANNEL_CONTEXT_SETTINGS
+                    else "채널 후보 시간 범위(분)" if key == "recent_context_window_minutes"
+                    else ""
+                ),
                 "kind": spec.kind,
                 "source": "db" if override_valid else "startup",
                 **_runtime_help_meta(spec),

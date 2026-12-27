@@ -886,3 +886,43 @@ async def test_hydration_preserves_implicit_side_delivery_without_origin(convers
         assert row["reply_to_message_id"] == "10"
     finally:
         await bot.close()
+
+
+def test_prior_source_selection_cap_does_not_erase_reference_provenance():
+    recent = TargetAwareRecentMessages(prior_source_max_chars=5, prior_source_max_messages=1)
+    scope = Scope(1, 10, 100)
+    seed(recent, scope)
+    rows = recent.context(scope, 4)
+    [source] = sources(rows)
+    assert len(source["content"]) == 5
+    assert source["truncated"]
+    recent.prior_source_max_chars = 0
+    rows = recent.context(scope, 4)
+    assert not sources(rows)
+    assistant = next(row for row in rows if row["role"] == "assistant")
+    assert assistant["provenance_class"] == "reference_derived"
+    assert assistant["reference_source_ids"] == ["1"]
+
+
+async def test_reply_lookup_depth_and_selection_budget_are_independent(conversation):
+    target = conversation.message(1, 100, "first")
+    for mid in range(2, 10):
+        target = conversation.message(
+            mid, 100, "short" if mid == 9 else "long reference " * 20, reply=target,
+        )
+    current = conversation.message(10, 100, "reply", reply=target)
+    collected = await collect_reply_context(
+        current, 99, scope=conversation.scope(100), store=conversation.store, lookup_depth=4,
+    )
+    assert ids(collected) == ["6", "7", "8", "9"]
+    token = REPLY_CONTEXT.set(tuple(collected))
+    try:
+        recent = TargetAwareRecentMessages(reply_max_chars=40, reply_max_messages=2)
+        rows = recent.context(conversation.scope(100), 10)
+        assert len(rows) == 2
+        assert sum(len(row["content"]) for row in rows) == 40
+        assert rows[-1]["context_kind"] == "replied_message"
+        recent.reply_max_messages = 0
+        assert recent.context(conversation.scope(100), 10) == []
+    finally:
+        REPLY_CONTEXT.reset(token)

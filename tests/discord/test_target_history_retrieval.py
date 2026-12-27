@@ -4,6 +4,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from hina_bot.ai.egress_policy import BOT_INTERACTIONS_ONLY, filter_channel_context
+from hina_bot.core.config import Settings
 from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
 from hina_bot.discord.chatlog_capture import set_capture_mode_override
@@ -209,3 +210,47 @@ def test_fresh_target_sample_replaces_duplicate_passive_recent_row():
     target = next(row for row in rows if row["message_id"] == "2")
     assert target["context_kind"] == "target_user_history"
     assert target["target_retrieval_mode"] == "deep"
+
+
+@pytest.mark.asyncio
+async def test_runtime_target_collect_caps_and_scan_window():
+    now = datetime.now(UTC)
+    target = NS(id=200, bot=False, display_name="대상", name="대상")
+    channel = FakeHistoryChannel([old(i, "x" * 2000, target, now) for i in range(1, 5)])
+    text = "<@200>의 채팅 기록을 분석해 줘"
+    settings = Settings(
+        discord_token="test", channel_target_deep_context_max_chars=3000,
+        channel_target_deep_context_max_messages=2,
+        channel_target_deep_lookup_messages=400, channel_target_deep_lookup_days=10,
+    )
+    rows = await collect(request(text, target, channel, now), 99, text, settings=settings)
+    assert channel.calls[0]["limit"] == 400
+    assert now - channel.calls[0]["after"] == timedelta(days=10)
+    assert len(rows[0]["sampled_messages"]) == 2
+    assert sum(len(row["content"]) for row in rows[0]["sampled_messages"]) == 3000
+    settings = Settings(discord_token="test", channel_target_deep_context_max_chars=0)
+    assert await collect(request(text, target, channel, now), 99, text, settings=settings) == []
+    assert len(channel.calls) == 1
+
+
+@pytest.mark.parametrize("mode", ["basic", "deep"])
+def test_target_lane_hard_caps_apply_across_multiple_targets(mode):
+    recent = TargetAwareRecentMessages(budget=6000, **{
+        f"target_{mode}_max_chars": 3000, f"target_{mode}_max_messages": 2,
+    })
+    token = TARGET_CONTEXT.set(tuple({
+        "user_id": str(uid), "name": f"user {uid}", "retrieval_mode": mode,
+        "sampled_messages": [
+            {"message_id": str(uid + index), "content": "x" * 2500}
+            for index in range(3)
+        ],
+    } for uid in (10, 20)))
+    try:
+        rows = recent.context(Scope(1, 10, 100), 99)
+        assert len(rows) == 2
+        assert sum(len(row["content"]) for row in rows) == 3000
+        assert all(row["context_kind"] == "target_user_history" for row in rows)
+        setattr(recent, f"target_{mode}_max_messages", 0)
+        assert recent.context(Scope(1, 10, 100), 99) == []
+    finally:
+        TARGET_CONTEXT.reset(token)

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from hina_bot.core.channel_context_config import CHANNEL_CONTEXT_SETTINGS
 from hina_bot.core.config import Settings, parse_openrouter_request_options
 from hina_bot.core.runtime_config import (
     RUNTIME_SETTING_SPECS,
@@ -1483,7 +1484,7 @@ def test_related_context_caps_runtime_overrides(monkeypatch, tmp_path):
         runtime = RuntimeSettings(base, store)
         for name, default, maximum in (
             ("channel_related_context_max_chars", 1800, 12000),
-            ("channel_related_context_max_messages", 8, 18),
+            ("channel_related_context_max_messages", 8, 100),
         ):
             assert runtime.set_text(name, "0") == 0
             assert getattr(runtime, name) == 0
@@ -1509,3 +1510,35 @@ def test_retired_context_mode_cannot_override_current_turn_binding(monkeypatch, 
         assert not hasattr(runtime, "context_input_mode")
         store.settings.migrate_memory_read_mode()
         assert "context_input_mode" not in store.settings.runtime_values()
+
+
+def test_all_channel_context_settings_env_runtime_roundtrip(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "token")
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    defaults = _base()
+    example = (Path(__file__).resolve().parents[2] / ".env.example").read_text()
+    for key, spec in CHANNEL_CONTEXT_SETTINGS.items():
+        assert getattr(defaults, key) == spec.default
+        assert f"{key.upper()}={spec.default}\n" in example
+        runtime_spec = RUNTIME_SETTING_SPECS[key]
+        assert (runtime_spec.minimum, runtime_spec.maximum) == (spec.minimum, spec.maximum)
+        monkeypatch.setenv(key.upper(), str(spec.maximum))
+    baseline = Settings.load()
+    with closing(Store.create(":memory:")) as store:
+        runtime = RuntimeSettings(baseline, store)
+        runtime.capture_startup_snapshot()
+        for key, spec in CHANNEL_CONTEXT_SETTINGS.items():
+            assert getattr(baseline, key) == spec.maximum
+            assert runtime.set_text(key, str(spec.minimum)) == spec.minimum
+            assert getattr(RuntimeSettings(baseline, store), key) == spec.minimum
+            for value in (spec.minimum - 1, spec.maximum + 1):
+                with pytest.raises(ValueError):
+                    runtime.set_text(key, str(value))
+            assert runtime.reset(key) == spec.maximum
+
+    for key, spec in CHANNEL_CONTEXT_SETTINGS.items():
+        monkeypatch.setenv(key.upper(), str(spec.maximum + 1))
+        with pytest.raises(ValueError, match=key.upper()):
+            Settings.load()
+        monkeypatch.setenv(key.upper(), str(spec.maximum))

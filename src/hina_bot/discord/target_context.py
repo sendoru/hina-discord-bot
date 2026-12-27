@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import discord
 
+from hina_bot.core.channel_context_config import CHANNEL_CONTEXT_SETTINGS
 from hina_bot.core.routing import trigger_text
 
 from .forward_context import message_context_text
@@ -28,10 +29,18 @@ TARGET_RECENT_QUERY = re.compile(
     re.IGNORECASE,
 )
 
-_RETRIEVAL_LIMITS = {
-    "basic": {"history": 120, "days": 1, "messages": 3, "chars": 1200},
-    "deep": {"history": 300, "days": 7, "messages": 8, "chars": 2400},
-}
+def _retrieval_limits(mode, settings=None):
+    keys = {
+        "history": f"channel_target_{mode}_lookup_messages",
+        "days": f"channel_target_{mode}_lookup_days",
+        "messages": f"channel_target_{mode}_context_max_messages",
+        "chars": f"channel_target_{mode}_context_max_chars",
+    }
+    return {
+        name: getattr(settings, key) if settings is not None else CHANNEL_CONTEXT_SETTINGS[key].default
+        for name, key in keys.items()
+    }
+
 
 
 def direct_history_trigger(
@@ -77,6 +86,7 @@ async def collect(
     visibility_mode: str = "all",
     call_prefixes: tuple[str, ...] = ("히나야",),
     always_reply_channel_ids: frozenset[int] = frozenset(),
+    settings=None,
 ):
     if visibility_mode not in {"all", "direct", "off"}:
         raise ValueError("visibility_mode must be all, direct, or off")
@@ -91,7 +101,9 @@ async def collect(
         if not (getattr(p, "view_channel", True) and getattr(p, "read_message_history", True)):
             return []
 
-    limits = _RETRIEVAL_LIMITS[mode]
+    limits = _retrieval_limits(mode, settings)
+    if not limits["messages"] or not limits["chars"]:
+        return []
     chosen = {row["user_id"]: row for row in selected}
     found = {row["user_id"]: [] for row in selected}
     sizes = {row["user_id"]: 0 for row in selected}

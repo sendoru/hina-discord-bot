@@ -12,6 +12,7 @@ from hina_bot.core.admin_commands import (
     claim_next_admin_command,
     finish_admin_command,
 )
+from hina_bot.core.channel_context_config import CHANNEL_CONTEXT_SETTINGS, recent_context_kwargs
 from hina_bot.core.config import Settings
 from hina_bot.core.db_schema import initialize_connection
 from hina_bot.core.runtime_config import PROVIDER_ROUTE_KEYS, RUNTIME_SETTING_SPECS, RuntimeSettings
@@ -20,6 +21,7 @@ from hina_bot.dashboard.app import create_app
 from hina_bot.dashboard.config import DashboardSettings
 from hina_bot.dashboard.routes.admin_runtime import RUNTIME_CONFIG_SECTIONS, _runtime_sections
 from hina_bot.discord.admin_commands import execute_admin_command
+from hina_bot.discord.target_recent import TargetAwareRecentMessages
 
 
 @pytest.mark.asyncio
@@ -202,7 +204,13 @@ def test_runtime_dashboard_edits_overrides_inline(tmp_path):
     assert 'data-runtime-config-help-toggle="channel_context_chars"' in response.text
     assert 'id="runtime-config-help-channel_context_chars"' in response.text
     assert 'data-runtime-config-help-row="channel_context_chars"' in response.text
-    assert "최근 서버 채널 문맥에서 외부 모델 요청에 사용할 본문 문자 수 상한" in response.text
+    assert "현재 서버 채널 문맥에 선택되는 모든 유형의 본문 문자 수 합계 상한" in response.text
+    assert "전체 · 최대 문자 수" in response.text
+    assert 'id="runtime-config-section-channel_context"' in response.text
+    assert 'id="runtime-config-section-channel_collection"' in response.text
+    for key, spec in CHANNEL_CONTEXT_SETTINGS.items():
+        assert f'id="runtime-{key}"' in response.text
+        assert spec.label in response.text
     assert "<strong>Type</strong> <code>integer</code>" in response.text
     assert "range: 0–12000" in response.text
     assert "none / null / off / - clears the value" in response.text
@@ -1038,3 +1046,25 @@ def test_browser_prompt_state_preserves_drafts_and_filters(runtime_browser, widt
     page.locator("[data-prompt-kind]").select_option("")
     expect(other.locator("textarea")).to_have_value("unsaved draft")
     assert page.evaluate("document.documentElement.scrollWidth") == width
+
+
+@pytest.mark.asyncio
+async def test_channel_budget_overrides_apply_to_live_recent_and_reset():
+    with closing(Store.create(":memory:")) as store:
+        settings = RuntimeSettings(Settings(discord_token="test"), store)
+        recent = TargetAwareRecentMessages(**recent_context_kwargs(settings))
+        client = NS(settings=settings, recent=recent)
+        for key, spec in CHANNEL_CONTEXT_SETTINGS.items():
+            if spec.recent_attr is None:
+                continue
+            await execute_admin_command(client, AdminCommand(
+                1, "a" * 32, "local-dashboard", "runtime.set", key,
+                {"key": key, "value": str(spec.minimum)},
+            ))
+            assert getattr(recent, spec.recent_attr) == spec.minimum
+        await execute_admin_command(client, AdminCommand(
+            2, "b" * 32, "local-dashboard", "runtime.reset_all", "all", {},
+        ))
+        for spec in CHANNEL_CONTEXT_SETTINGS.values():
+            if spec.recent_attr is not None:
+                assert getattr(recent, spec.recent_attr) == spec.default
