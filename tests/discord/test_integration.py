@@ -289,7 +289,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
         settings = Settings(
             discord_token="test", provider="openai", model="answer-model", fast_model="repair-model",
-            chat_web_search=False, url_context_backend="off", output_repair_mode="conservative",
+            web_search_backend="off", url_context_backend="off", output_repair_mode="conservative",
             usage_log_path="",
         )
         llm = RuntimeLLM(settings, client=AsyncOpenAI(
@@ -669,16 +669,14 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             [s.channel_id for s in await self.bot.personal_history_sources(100)], [20, 10],
         )
 
-    async def test_dm_owner_history_sources_respect_chatlog_and_dm_switch(self):
+    async def test_dm_owner_history_sources_respect_chatlog(self):
         source = Scope(1, 20, 100, False)
         self.store.record_completed_turn(source, 503, "본인 대화", "응", name="A")
         self.assertEqual(len(await self.bot.personal_history_sources(100)), 1)
         self.store.set_chat_log_mode_override(source.channel, "off")
         self.assertEqual(await self.bot.personal_history_sources(100), [])
         self.store.set_chat_log_mode_override(source.channel, "on")
-        from dataclasses import replace
-        self.bot.settings = replace(self.bot.settings, public_memory_in_dm=False)
-        self.assertEqual(await self.bot.personal_history_sources(100), [])
+        self.assertEqual(len(await self.bot.personal_history_sources(100)), 1)
 
     async def test_non_dm_channel_cannot_receive_owner_guild_history(self):
         self.store.record_completed_turn(Scope(1, 20, 100, False), 500, "private", "응")

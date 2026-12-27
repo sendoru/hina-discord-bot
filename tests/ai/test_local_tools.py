@@ -92,13 +92,13 @@ async def test_gemini_media_tool_native_result_and_fresh_recovery(stored):
 
 
 @pytest.mark.asyncio
-async def test_generate_content_media_call_never_runs_handler():
+async def test_unverified_gemini_media_call_never_runs_handler():
     registry = LocalToolRegistry()
     handler = AsyncMock(return_value={"unexpected": True})
     registry.register(LocalToolSpec("get_message_media", "media", {"type": "object"}), handler)
     call = function_response()
     call.output[0].name = "get_message_media"
-    call._hina_gemini_api = "generate_content"
+    call._hina_gemini_api = "unknown"
     send = AsyncMock(side_effect=[call, final_response()])
     await LocalToolExecutor(registry).run(
         send, {"model": "gemini-3.8-flash", "input": [], "tools": registry.schemas()}, provider="gemini",
@@ -506,7 +506,7 @@ async def test_executor_tool_free_final_preserves_stored_gemini_state():
     assert result.response.output_text == "Finished."
     followup = requests[-1]
     assert followup["previous_interaction_id"] == "int_previous"
-    assert followup["_hina_gemini_api"] == "interactions"
+    assert "_hina_gemini_api" not in followup
     assert followup["store"] is True
     assert len(followup["input"]) == 1
     assert followup["input"][0]["name"] == "echo"
@@ -520,7 +520,7 @@ async def test_executor_tool_free_final_preserves_stateless_gemini_steps():
     executor = LocalToolExecutor(registry, max_rounds=1)
     first = function_response()
     first._hina_interaction_id = ""
-    first._hina_gemini_api = "generate_content"
+    first._hina_gemini_api = "interactions"
     first._hina_interaction_steps = (
         {"type": "thought", "signature": "sig", "summary": []},
         {"type": "function_call", "id": "call_1", "name": "echo",
@@ -538,7 +538,7 @@ async def test_executor_tool_free_final_preserves_stateless_gemini_steps():
     })
 
     followup = requests[-1]
-    assert followup["_hina_gemini_api"] == "generate_content"
+    assert "_hina_gemini_api" not in followup
     assert "previous_interaction_id" not in followup
     assert followup["input"][1:3] == list(first._hina_interaction_steps)
     assert followup["input"][-1]["type"] == "function_call_output"
@@ -574,7 +574,7 @@ async def test_answer_auto_executes_request_scoped_local_tool():
             provider="openai",
             model_routing_mode="fixed",
             routing_classifier_mode="off",
-            chat_web_search=False,
+            web_search_backend="off",
             local_tool_max_rounds=1,
         ),
         client=client,
@@ -647,7 +647,7 @@ async def test_gemini_answer_shares_one_recovery_attempt(final_kind, recovery_ki
     llm = LLM(Settings(
         discord_token="test", provider="gemini", model="gemini-test", usage_log_path="",
         model_routing_mode="fixed", routing_classifier_mode="off", output_repair_mode="off",
-        chat_web_search=False, local_tool_max_rounds=1, gemini_store_interactions=True,
+        web_search_backend="off", local_tool_max_rounds=1, gemini_store_scopes="all",
     ), client=client)
     raw = "<tool_call>echo<arg_key>value</arg_key><arg_value>hello</arg_value></tool_call>"
     first = function_response()

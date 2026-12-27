@@ -73,6 +73,6 @@ they cannot automatically infer a poor query or a misread reference: review
 stored Gemini interactions and the final answer for those cases. No raw user
 search text is persisted in routing telemetry.
 
-Mock-HTTP provider tests cover both Gemini Interactions and GenerateContent
+Mock-HTTP provider tests cover Gemini Interactions
 with Google Search, URL Context and `search_lore` enabled together; actual
 provider acceptance and live relevance still require a small opt-in rollout.

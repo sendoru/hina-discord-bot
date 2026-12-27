@@ -1,4 +1,4 @@
-"""Mock-HTTP verification of search_lore across both Gemini tool APIs.
+"""Mock-HTTP verification of search_lore with Gemini Interactions.
 
 No live API calls or secrets. In particular, a tool-only model response must
 not trigger the generic Gemini empty-text retry.
@@ -19,9 +19,8 @@ from hina_bot.core.lore_tool_search import LoreKeywordIndex
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("api", ["interactions", "generate_content"])
 async def test_search_lore_mock_gemini_tool_roundtrip_with_search_and_url_context(
-    tmp_path, api,
+    tmp_path,
 ):
     documents = [KnowledgeCandidate(
         candidate_id="canon.staff", source="static_lore", reference="canon.staff",
@@ -38,36 +37,21 @@ async def test_search_lore_mock_gemini_tool_roundtrip_with_search_and_url_contex
     async def handler(request: httpx.Request):
         payloads.append((str(request.url), json.loads(request.content)))
         first = len(payloads) == 1
-        if api == "interactions":
-            if first:
-                return httpx.Response(200, json={
-                    "id": "int_1", "status": "requires_action",
-                    "steps": [{
-                        "type": "function_call", "id": "call_lore",
-                        "name": "search_lore",
-                        "arguments": {"queries": ["행정관 서류"]},
-                    }], "usage": {},
-                })
-            return httpx.Response(200, json={
-                "id": "int_2", "status": "completed",
-                "steps": [{
-                    "type": "model_output",
-                    "content": [{"type": "text", "text": "서류를 관리해."}],
-                }], "usage": {},
-            })
         if first:
             return httpx.Response(200, json={
-                "candidates": [{"content": {"parts": [{
-                    "functionCall": {
-                        "id": "call_lore", "name": "search_lore",
-                        "args": {"queries": ["행정관 서류"]},
-                    },
-                }]}}],
-                "usageMetadata": {},
+                "id": "int_1", "status": "requires_action",
+                "steps": [{
+                    "type": "function_call", "id": "call_lore",
+                    "name": "search_lore",
+                    "arguments": {"queries": ["행정관 서류"]},
+                }], "usage": {},
             })
         return httpx.Response(200, json={
-            "candidates": [{"content": {"parts": [{"text": "서류를 관리해."}]}}],
-            "usageMetadata": {},
+            "id": "int_2", "status": "completed",
+            "steps": [{
+                "type": "model_output",
+                "content": [{"type": "text", "text": "서류를 관리해."}],
+            }], "usage": {},
         })
 
     transport = httpx.MockTransport(handler)
@@ -76,7 +60,7 @@ async def test_search_lore_mock_gemini_tool_roundtrip_with_search_and_url_contex
     client = NS(
         provider_name="gemini",
         responses=_GeminiResponses(
-            http, settings=NS(gemini_search_api_mode=api),
+            http,
         ),
     )
     request = {
@@ -97,21 +81,14 @@ async def test_search_lore_mock_gemini_tool_roundtrip_with_search_and_url_contex
     assert result.local_calls == 1
     assert result.response.output_text == "서류를 관리해."
     assert len(payloads) == 2  # no accidental extra retry of function-only output
-    assert all(("interactions" in url) == (api == "interactions")
-               for url, _ in payloads)
+    assert all("interactions" in url for url, _ in payloads)
     first_payload, second_payload = (row[1] for row in payloads)
-    if api == "interactions":
-        assert {"type": "google_search"} in first_payload["tools"]
-        assert {"type": "url_context"} in first_payload["tools"]
-        assert any(row.get("name") == "search_lore" for row in first_payload["tools"])
-        assert second_payload["previous_interaction_id"] == "int_1"
-        assert second_payload["input"][0]["type"] == "function_result"
-        assert second_payload["input"][0]["name"] == "search_lore"
-    else:
-        assert any("function_declarations" in row for row in first_payload["tools"])
-        assert any("google_search" in row for row in first_payload["tools"])
-        assert any("url_context" in row for row in first_payload["tools"])
-        assert "functionResponse" in second_payload["contents"][-1]["parts"][0]
+    assert {"type": "google_search"} in first_payload["tools"]
+    assert {"type": "url_context"} in first_payload["tools"]
+    assert any(row.get("name") == "search_lore" for row in first_payload["tools"])
+    assert second_payload["previous_interaction_id"] == "int_1"
+    assert second_payload["input"][0]["type"] == "function_result"
+    assert second_payload["input"][0]["name"] == "search_lore"
     # The model sees the actual retrieved record, not just an acknowledgement.
     assert "canon.staff" in json.dumps(second_payload, ensure_ascii=False)
     events = [

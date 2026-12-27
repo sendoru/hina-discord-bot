@@ -569,7 +569,7 @@ def _settings(args, mode: str):
 
     base = eval_settings(args)
     # Web search adds cost and noise without touching memory behavior.
-    return replace(base, personal_memory_read_mode=mode, chat_web_search=False)
+    return replace(base, personal_memory_read_mode=mode, web_search_backend="off")
 
 
 async def run(args, make_llm=None) -> tuple[list[dict], dict]:

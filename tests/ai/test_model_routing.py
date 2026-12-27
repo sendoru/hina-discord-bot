@@ -378,7 +378,7 @@ async def test_runtime_forwards_each_tiers_gemini_budget():
         responses=NS(create=AsyncMock(return_value=response)),
         close=AsyncMock(),
     )
-    llm = LLM(settings(usage_log_path="", chat_web_search=False), client=raw)
+    llm = LLM(settings(usage_log_path="", web_search_backend="off"), client=raw)
     llm.lore = LoreIndex([])
     store = Store.create(":memory:")
     try:
@@ -420,7 +420,7 @@ async def test_runtime_smart_503_falls_back_to_fast_once():
         ),
         close=AsyncMock(),
     )
-    llm = LLM(settings(usage_log_path="", chat_web_search=False), client=raw)
+    llm = LLM(settings(usage_log_path="", web_search_backend="off"), client=raw)
     llm.lore = LoreIndex([])
     store = Store.create(":memory:")
     try:
@@ -446,7 +446,7 @@ async def test_runtime_fast_timeout_is_not_retried():
         responses=NS(create=AsyncMock(side_effect=httpx.ReadTimeout("timed out"))),
         close=AsyncMock(),
     )
-    llm = LLM(settings(usage_log_path="", chat_web_search=False), client=raw)
+    llm = LLM(settings(usage_log_path="", web_search_backend="off"), client=raw)
     llm.lore = LoreIndex([])
     store = Store.create(":memory:")
     try:
@@ -479,7 +479,7 @@ async def test_runtime_nontransient_400_is_not_retried():
         ),
         close=AsyncMock(),
     )
-    llm = LLM(settings(usage_log_path="", chat_web_search=False), client=raw)
+    llm = LLM(settings(usage_log_path="", web_search_backend="off"), client=raw)
     llm.lore = LoreIndex([])
     store = Store.create(":memory:")
     try:
@@ -504,7 +504,7 @@ async def test_runtime_long_answer_can_keep_fast_model_with_large_budget():
         responses=NS(create=AsyncMock(return_value=response)),
         close=AsyncMock(),
     )
-    llm = LLM(settings(usage_log_path="", chat_web_search=False), client=raw)
+    llm = LLM(settings(usage_log_path="", web_search_backend="off"), client=raw)
     llm.lore = LoreIndex([])
     store = Store.create(":memory:")
     try:
@@ -542,7 +542,7 @@ async def test_runtime_forwards_visuals_to_model_router(monkeypatch):
         responses=NS(create=AsyncMock(return_value=response)),
         close=AsyncMock(),
     )
-    llm = LLM(settings(usage_log_path="", chat_web_search=False), client=raw)
+    llm = LLM(settings(usage_log_path="", web_search_backend="off"), client=raw)
     llm.lore = LoreIndex([])
     store = Store.create(":memory:")
     visual = VisualInput(
@@ -599,7 +599,7 @@ async def test_answer_tier_is_not_relabeled_fast_when_model_names_coincide(
         responses=NS(create=AsyncMock(return_value=response)),
         close=AsyncMock(),
     )
-    llm = LLM(settings(usage_log_path="", chat_web_search=False, **overrides), client=raw)
+    llm = LLM(settings(usage_log_path="", web_search_backend="off", **overrides), client=raw)
     llm.lore = LoreIndex([])
     recorded = _record_route_metadata(llm)
     store = Store.create(":memory:")

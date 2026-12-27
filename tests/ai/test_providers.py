@@ -8,7 +8,6 @@ import pytest
 from hina_bot.ai.providers import (
     ProviderAPIError,
     _gemini_input,
-    _gemini_interactions_tool_error,
     _gemini_output,
     _GeminiResponses,
     _OpenRouterResponses,
@@ -183,7 +182,6 @@ async def test_gemini_interaction_restores_function_result_name_from_call_id():
     assert response.output_text == "done"
 
 
-
 @pytest.mark.asyncio
 async def test_gemini_search_uses_interactions_and_normalizes_grounded_response():
     seen = {}
@@ -304,7 +302,6 @@ def test_gemini_output_uses_only_final_model_output_run():
     assert response.output[0].content[0].text.startswith("체인 확인 및 응답 길이 준수")
 
 
-
 @pytest.mark.asyncio
 async def test_gemini_url_context_combines_with_search_and_function_tools():
     seen = {}
@@ -367,49 +364,6 @@ async def test_gemini_url_context_combines_with_search_and_function_tools():
     ]
     assert "example.com/docs" in response.output_text
     assert _gemini_input(list(response._hina_interaction_steps)) == steps
-
-
-@pytest.mark.asyncio
-async def test_gemini_url_context_auto_fallback_preserves_tool_in_generate_content():
-    calls = []
-
-    async def handler(request: httpx.Request):
-        payload = __import__("json").loads(request.content)
-        calls.append((str(request.url), payload))
-        if str(request.url).endswith("/v1beta/interactions"):
-            return httpx.Response(400, json={
-                "error": {"status": "INVALID_ARGUMENT",
-                          "message": "url_context tool is unavailable"},
-            })
-        return httpx.Response(200, json={
-            "modelVersion": "gemini-test-version",
-            "candidates": [{
-                "content": {"parts": [{"text": "문서 요약"}]},
-                "finishReason": "STOP",
-                "urlContextMetadata": {"urlMetadata": [
-                    {"retrievedUrl": "https://example.com/docs",
-                     "urlRetrievalStatus": "URL_RETRIEVAL_STATUS_SUCCESS"},
-                ]},
-            }],
-            "usageMetadata": {"promptTokenCount": 10},
-        })
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    try:
-        response = await _GeminiResponses(
-            http, settings=NS(gemini_search_api_mode="auto"),
-        ).create(model="gemini-test", input="https://example.com/docs",
-                 tools=[{"type": "url_context"}])
-    finally:
-        await http.aclose()
-
-    assert len(calls) == 2
-    assert calls[0][1]["tools"] == [{"type": "url_context"}]
-    assert calls[1][1]["tools"] == [{"url_context": {}}]
-    assert response._hina_gemini_api == "generate_content"
-    assert response.model == "gemini-test-version"
-    assert response._hina_url_context_calls == 1
-    assert response._hina_url_context_statuses == ("success",)
 
 
 def test_gemini_url_context_requires_action_is_diagnostic_not_success():
@@ -478,7 +432,6 @@ async def test_gemini_managed_code_execution_stays_inside_one_interaction():
         "message",
     ]
     assert response.output[1].result == "True\n"
-
 
 
 @pytest.mark.asyncio
@@ -618,7 +571,6 @@ async def test_gemini_translates_local_function_tool_and_call_output():
     assert payloads[1]["input"][-2]["type"] == "function_call"
     assert payloads[1]["input"][-1]["type"] == "function_result"
     assert second.output_text == "done"
-
 
 
 @pytest.mark.asyncio
@@ -808,7 +760,6 @@ def test_gemini_built_in_requires_action_without_function_call_is_diagnostic():
     assert response._hina_error_codes == ["unexpected_requires_action"]
 
 
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stored", [False, True])
 async def test_gemini_tool_round_limit_forces_tool_free_final_response(stored):
@@ -890,7 +841,7 @@ async def test_gemini_tool_round_limit_forces_tool_free_final_response(stored):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("api,stored", [
-    ("interactions", True), ("interactions", False), ("generate_content", False),
+    ("interactions", True), ("interactions", False),
 ])
 @pytest.mark.parametrize("recovery_calls_tool", [False, True])
 async def test_gemini_round_limit_recovers_once_without_native_tool_history(
@@ -955,7 +906,7 @@ async def test_gemini_round_limit_recovers_once_without_native_tool_history(
         "tools": [{"type": "web_search"}, *registry.schemas()], "tool_choice": "auto",
     }
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        adapter = _GeminiResponses(http, settings=NS(gemini_search_api_mode=api))
+        adapter = _GeminiResponses(http, settings=NS())
 
         async def send(payload):
             return await adapter.create(**payload)
@@ -1077,48 +1028,6 @@ async def test_gemini_mixed_search_then_local_function_replays_native_steps():
     assert steps[-1]["call_id"] == "call_1"
     assert steps[-1]["name"] == "echo"
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["unexpected_requires_action", "tool_http_error"])
-async def test_gemini_auto_falls_back_for_known_interactions_tool_failures(failure):
-    calls = []
-
-    async def handler(request):
-        calls.append(str(request.url))
-        if calls[-1].endswith("/v1beta/interactions"):
-            if failure == "tool_http_error":
-                return httpx.Response(400, json={
-                    "error": {"status": "INVALID_ARGUMENT",
-                              "message": "google_search tool is unsupported"},
-                })
-            return httpx.Response(200, json={
-                "status": "requires_action",
-                "steps": [{"type": "google_search_call", "id": "gs_1"}],
-                "usage": {},
-            })
-        return httpx.Response(200, json={
-            "candidates": [{
-                "content": {"parts": [{"text": "fallback answer"}]},
-                "finishReason": "STOP",
-            }],
-            "usageMetadata": {},
-        })
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    try:
-        client = _GeminiResponses(http, settings=NS(gemini_search_api_mode="auto"))
-        response = await client.create(
-            model="test", input="question", tools=[{"type": "web_search"}]
-        )
-    finally:
-        await http.aclose()
-
-    assert calls == [
-        "https://generativelanguage.googleapis.com/v1beta/interactions",
-        "https://generativelanguage.googleapis.com/v1beta/models/test:generateContent",
-    ]
-    assert response.output_text == "fallback answer"
-    assert response._hina_gemini_api == "generate_content"
-
 
 @pytest.mark.asyncio
 async def test_gemini_auto_does_not_retry_unrelated_http_errors():
@@ -1132,7 +1041,7 @@ async def test_gemini_auto_does_not_retry_unrelated_http_errors():
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
-        responses = _GeminiResponses(http, settings=NS(gemini_search_api_mode="auto"))
+        responses = _GeminiResponses(http, settings=NS())
         with pytest.raises(ProviderAPIError):
             await responses.create(
                 model="test", input="question", tools=[{"type": "web_search"}]
@@ -1141,98 +1050,6 @@ async def test_gemini_auto_does_not_retry_unrelated_http_errors():
         await http.aclose()
     assert len(calls) == 1
     assert calls[0].endswith("/v1beta/interactions")
-
-
-@pytest.mark.asyncio
-async def test_gemini_search_manual_modes_apply_on_next_turn():
-    selected = NS(gemini_search_api_mode="interactions")
-    calls = []
-
-    async def handler(request):
-        calls.append(str(request.url))
-        if calls[-1].endswith("/v1beta/interactions"):
-            return httpx.Response(200, json={
-                "status": "completed",
-                "steps": [{"type": "model_output",
-                           "content": [{"type": "text", "text": "interaction"}]}],
-                "usage": {},
-            })
-        return httpx.Response(200, json={
-            "candidates": [{"content": {"parts": [{"text": "generateContent"}]}}],
-            "usageMetadata": {},
-        })
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    try:
-        client = _GeminiResponses(http, settings=selected)
-        first = await client.create(model="test", input="one", tools=[{"type": "web_search"}])
-        selected.gemini_search_api_mode = "generate_content"
-        second = await client.create(model="test", input="two", tools=[{"type": "web_search"}])
-        third = await client.create(model="test", input="plain")
-    finally:
-        await http.aclose()
-
-    assert [first.output_text, second.output_text, third.output_text] == [
-        "interaction", "generateContent", "interaction",
-    ]
-    assert calls[0].endswith("/v1beta/interactions")
-    assert calls[1].endswith("/v1beta/models/test:generateContent")
-    assert calls[2].endswith("/v1beta/interactions")
-
-
-@pytest.mark.asyncio
-async def test_gemini_auto_circuit_opens_and_recovers_after_cooldown(monkeypatch):
-    from hina_bot.ai import providers
-
-    clock = [100.0]
-    monkeypatch.setattr(providers, "monotonic", lambda: clock[0])
-    calls = []
-    fail_interactions = [True]
-
-    async def handler(request):
-        calls.append(str(request.url))
-        if calls[-1].endswith("/v1beta/interactions"):
-            if fail_interactions[0]:
-                return httpx.Response(200, json={
-                    "status": "requires_action",
-                    "steps": [{"type": "google_search_call", "id": "gs"}],
-                    "usage": {},
-                })
-            return httpx.Response(200, json={
-                "status": "completed",
-                "steps": [{"type": "model_output",
-                           "content": [{"type": "text", "text": "recovered"}]}],
-                "usage": {},
-            })
-        return httpx.Response(200, json={
-            "candidates": [{"content": {"parts": [{"text": "fallback"}]}}],
-            "usageMetadata": {},
-        })
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    try:
-        client = _GeminiResponses(http, settings=NS(gemini_search_api_mode="auto"))
-        for _ in range(2):
-            assert (await client.create(
-                model="test", input="search", tools=[{"type": "web_search"}]
-            )).output_text == "fallback"
-        assert client._search_circuit_until == 400.0
-        calls_before = len(calls)
-        await client.create(model="test", input="search", tools=[{"type": "web_search"}])
-        assert len(calls) == calls_before + 1
-        assert calls[-1].endswith("/v1beta/models/test:generateContent")
-        clock[0] = 401.0
-        fail_interactions[0] = False
-        answer = await client.create(
-            model="test", input="search", tools=[{"type": "web_search"}]
-        )
-    finally:
-        await http.aclose()
-
-    assert answer.output_text == "recovered"
-    assert calls[-1].endswith("/v1beta/interactions")
-    assert client._search_failures == 0
-    assert client._search_circuit_until == 0
 
 
 @pytest.mark.asyncio
@@ -1249,7 +1066,7 @@ async def test_gemini_auto_does_not_fallback_after_client_function_call():
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
-        client = _GeminiResponses(http, settings=NS(gemini_search_api_mode="auto"))
+        client = _GeminiResponses(http, settings=NS())
         response = await client.create(
             model="test",
             input=[
@@ -1268,7 +1085,7 @@ async def test_gemini_auto_does_not_fallback_after_client_function_call():
 
 
 @pytest.mark.asyncio
-async def test_gemini_manually_forced_interactions_does_not_auto_fallback():
+async def test_gemini_search_requires_action_does_not_fall_back():
     calls = []
 
     async def handler(request):
@@ -1281,7 +1098,7 @@ async def test_gemini_manually_forced_interactions_does_not_auto_fallback():
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
-        client = _GeminiResponses(http, settings=NS(gemini_search_api_mode="interactions"))
+        client = _GeminiResponses(http, settings=NS())
         response = await client.create(
             model="test", input="search", tools=[{"type": "web_search"}]
         )
@@ -1291,57 +1108,6 @@ async def test_gemini_manually_forced_interactions_does_not_auto_fallback():
     assert response.status == "requires_action"
     assert len(calls) == 1
 
-
-@pytest.mark.asyncio
-async def test_gemini_generate_content_continuation_is_pinned_across_runtime_changes():
-    from hina_bot.ai.local_tools import LocalToolExecutor, LocalToolRegistry, LocalToolSpec
-
-    selected = NS(gemini_search_api_mode="generate_content")
-    calls = []
-    registry = LocalToolRegistry()
-
-    def execute(args):
-        selected.gemini_search_api_mode = "interactions"
-        return args
-
-    registry.register(LocalToolSpec(
-        "echo", "Echo", {"type": "object", "properties": {"value": {"type": "string"}}}
-    ), execute)
-
-    async def handler(request):
-        calls.append((str(request.url), __import__("json").loads(request.content)))
-        if len(calls) == 1:
-            return httpx.Response(200, json={
-                "candidates": [{"content": {"parts": [{
-                    "functionCall": {"id": "call_1", "name": "echo",
-                                     "args": {"value": "hello"}},
-                }]}}],
-                "usageMetadata": {},
-            })
-        return httpx.Response(200, json={
-            "candidates": [{"content": {"parts": [{"text": "finished"}]}}],
-            "usageMetadata": {},
-        })
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    try:
-        client = _GeminiResponses(http, settings=selected)
-
-        async def send(payload):
-            return await client.create(**payload)
-
-        result = await LocalToolExecutor(registry).run(send, {
-            "model": "test",
-            "input": "hello",
-            "tools": [{"type": "web_search"}, *registry.schemas()],
-        })
-    finally:
-        await http.aclose()
-
-    assert result.local_calls == 1
-    assert result.response.output_text == "finished"
-    assert all(url.endswith("/v1beta/models/test:generateContent") for url, _ in calls)
-    assert calls[1][1]["contents"][-1]["parts"][0]["functionResponse"]["name"] == "echo"
 
 @pytest.mark.asyncio
 async def test_gemini_non_search_requests_stay_on_interactions():
@@ -1374,7 +1140,6 @@ async def test_gemini_non_search_requests_stay_on_interactions():
     assert seen["json"]["tools"] == [{"type": "code_execution"}]
     assert "tool_choice" not in seen["json"]["generation_config"]
     assert response.output_text == "응."
-
 
 
 @pytest.mark.asyncio
@@ -1509,7 +1274,6 @@ async def test_openrouter_translates_search_to_server_tool():
     assert kwargs["tool_choice"] == "required"
 
 
-
 @pytest.mark.asyncio
 async def test_openrouter_preserves_function_tools_alongside_server_search():
     response = NS(status="completed", output_text="ok", output=[], usage=None)
@@ -1539,55 +1303,6 @@ async def test_openrouter_preserves_function_tools_alongside_server_search():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("master_enabled", "requested_store", "use_generate_content", "expected"),
-    [
-        (False, None, False, False),
-        (False, False, False, False),
-        (False, True, False, True),
-        (True, None, False, True),
-        (True, False, False, False),
-        (True, False, True, False),
-        (False, False, True, False),
-    ],
-)
-async def test_gemini_master_store_switch_controls_all_provider_requests(
-    master_enabled, requested_store, use_generate_content, expected,
-):
-    payloads = []
-
-    async def handler(request: httpx.Request):
-        payloads.append(__import__("json").loads(request.content))
-        if use_generate_content:
-            return httpx.Response(200, json={
-                "candidates": [{"content": {"parts": [{"text": "ok"}]},
-                                "finishReason": "STOP"}],
-            })
-        return httpx.Response(200, json={
-            "id": "interaction-test", "status": "completed",
-            "steps": [], "usage": {},
-        })
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    settings = NS(
-        gemini_store_interactions=master_enabled,
-        gemini_search_api_mode="generate_content" if use_generate_content else "auto",
-    )
-    kwargs = {"model": "gemini-test", "input": "hello"}
-    if requested_store is not None:
-        kwargs["store"] = requested_store
-    if use_generate_content:
-        kwargs["tools"] = [{"type": "web_search"}]
-    try:
-        await _GeminiResponses(http, settings=settings).create(**kwargs)
-    finally:
-        await http.aclose()
-
-    assert len(payloads) == 1
-    assert payloads[0]["store"] is expected
-
-
-@pytest.mark.asyncio
 async def test_gemini_master_store_switch_reads_runtime_value_each_call():
     payloads = []
 
@@ -1598,55 +1313,13 @@ async def test_gemini_master_store_switch_reads_runtime_value_each_call():
             "steps": [], "usage": {},
         })
 
-    settings = NS(gemini_store_interactions=False, gemini_search_api_mode="auto")
+    settings = NS(gemini_store_scopes="off")
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     responses = _GeminiResponses(http, settings=settings)
     try:
         await responses.create(model="gemini-test", input="first", store=False)
-        settings.gemini_store_interactions = True
+        settings.gemini_store_scopes = "all"
         await responses.create(model="gemini-test", input="second")
     finally:
         await http.aclose()
     assert [payload["store"] for payload in payloads] == [False, True]
-
-
-def test_media_code_execution_error_does_not_retry_via_search_fallback():
-    error = ProviderAPIError(
-        "gemini", 400,
-        code="INVALID_ARGUMENT",
-        message="The mime type: audio/ogg is not supported for code execution.",
-    )
-    assert not _gemini_interactions_tool_error(error)
-    other = ProviderAPIError(
-        "gemini", 400,
-        code="INVALID_ARGUMENT",
-        message="google_search is not available for this API.",
-    )
-    assert _gemini_interactions_tool_error(other)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("tier", ["standard", "flex"])
-@pytest.mark.parametrize("api", ["interactions", "generate_content"])
-async def test_gemini_service_tier_wire(tier, api):
-    seen = []
-
-    async def handler(request):
-        seen.append(__import__("json").loads(request.content))
-        if api == "generate_content":
-            return httpx.Response(200, json={
-                "candidates": [{"content": {"parts": [{"text": "OK"}]}, "finishReason": "STOP"}],
-                "usageMetadata": {},
-            })
-        return httpx.Response(200, json={
-            "status": "completed",
-            "steps": [{"type": "model_output", "content": [{"type": "text", "text": "OK"}]}],
-            "usage": {},
-        })
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        adapter = _GeminiResponses(http, settings=NS(gemini_search_api_mode=api))
-        await adapter.create(model="gemini-test", input="hello", service_tier=tier,
-                             tools=[{"type": "web_search"}])
-    assert len(seen) == 1
-    assert seen[0].get("service_tier") == ("flex" if tier == "flex" else None)

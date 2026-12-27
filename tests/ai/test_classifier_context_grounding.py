@@ -31,7 +31,7 @@ def settings():
         routing_classifier_model="classifier",
         routing_classifier_api_key="classifier-key",
         usage_log_path="",
-        chat_web_search=False,
+        web_search_backend="off",
     )
 
 

@@ -658,8 +658,6 @@ class HinaClient(discord.Client):
         if since is None and self.settings.conversation_session_gap_minutes:
             since = (datetime.now(UTC) - MAX_AUTOMATIC_SESSION_AGE).strftime("%Y-%m-%d %H:%M:%S")
         if guild_id is None:
-            if not self.settings.public_memory_in_dm:
-                return []
             # A private DM is the owner's retention space, not a new read of a
             # Discord channel. Do not require public capture or live membership.
             return self.store.dm_owner_history_sources(

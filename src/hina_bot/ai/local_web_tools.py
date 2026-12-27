@@ -36,15 +36,15 @@ BRAVE_URL = "https://api.search.brave.com/res/v1/web/search"
 
 
 def resolve_web_backends(settings) -> tuple[str, str]:
-    provider = settings.provider
+    provider = getattr(settings, "provider", "openai")
     search = getattr(settings, "web_search_backend", "native")
     url = getattr(settings, "url_context_backend", "native")
     native_search = provider in {"gemini", "openai", "openrouter"}
     if search == "auto":
         search = "native" if native_search else "local"
-    if (not getattr(settings, "chat_web_search", True)
-            or (search == "native" and not native_search)
-            or (search == "local" and not getattr(settings, "brave_search_api_key", ""))):
+    if (search == "native" and not native_search) or (
+        search == "local" and not getattr(settings, "brave_search_api_key", "")
+    ):
         search = "off"
     if url == "auto":
         url = "native" if provider == "gemini" else "local"

@@ -6,7 +6,7 @@ from hina_bot.ai.information_pipeline import LLM
 
 def _llm():
     llm = object.__new__(LLM)
-    llm.settings = NS(chat_web_search=True, runtime_default_location="")
+    llm.settings = NS(web_search_backend="native", runtime_default_location="")
     return llm
 
 

@@ -24,6 +24,7 @@ from .information_routing import (
     looks_like_relation_or_event_question,
     looks_like_world_fact_question,
 )
+from .local_web_tools import resolve_web_backends
 from .memory_summary import MemorySummaryMixin
 from .model_routing import baseline_route_state, build_model_plan
 from .note_context import NoteContextStore
@@ -241,7 +242,7 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
         return search_decision(
             request,
             references,
-            enabled=self.settings.chat_web_search,
+            enabled=(resolve_web_backends(self.settings)[0] != "off"),
             default_location=getattr(self.settings, "runtime_default_location", ""),
             local_evidence=local_evidence,
         )
@@ -410,7 +411,7 @@ class InformationPipeline(MemorySummaryMixin, RequestAssembler):
             personal_turns=personal_turns,
         )
         # With no semantic classifier, let the answer model choose whether to search.
-        if self.settings.routing_classifier_mode == "off" and self.settings.chat_web_search:
+        if self.settings.routing_classifier_mode == "off" and (resolve_web_backends(self.settings)[0] != "off"):
             information = self._with_search_provenance(
                 replace(information, search_mode="auto", search_decision_source="classifier_off_auto")
             )

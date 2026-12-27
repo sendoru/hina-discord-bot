@@ -18,6 +18,7 @@ from hina_bot.core.admin_db import AdminDatabase
 from hina_bot.core.config import (
     GEMINI_THINKING_LEVELS,
     SUPPORTED_MODEL_PROVIDERS,
+    WEB_TOOL_BACKENDS,
     Settings,
     migrate_legacy_env_values,
 )
@@ -172,16 +173,6 @@ def _provider_key(provider: str) -> str:
     return value
 
 
-def _env_bool(name: str, default: bool) -> bool:
-    value = os.getenv(name)
-    if value is None:
-        return default
-    normalized = value.strip().lower()
-    if normalized not in {"true", "false"}:
-        raise ValueError(f"{name}는 true 또는 false여야 합니다.")
-    return normalized == "true"
-
-
 def _arg(args, name: str, default=None):
     return getattr(args, name, default)
 
@@ -326,7 +317,9 @@ def eval_settings(args) -> Settings:
         _arg(args, "smart_threshold", None)
         or os.getenv("MODEL_ROUTING_SMART_THRESHOLD", "2.0")
     )
-    chat_web_search = _env_bool("CHAT_WEB_SEARCH", True)
+    web_search_backend = migrate_legacy_env_values(os.environ).get("WEB_SEARCH_BACKEND", "native").strip().lower()
+    if web_search_backend not in WEB_TOOL_BACKENDS:
+        raise ValueError("WEB_SEARCH_BACKEND는 auto, native, local, off 중 하나여야 합니다.")
 
     base = Settings(
         discord_token="eval-only",
@@ -378,7 +371,7 @@ def eval_settings(args) -> Settings:
         gemini_thinking_level=gemini_thinking_level,
         gemini_fast_thinking_level=gemini_fast_thinking_level,
         gemini_smart_thinking_level=gemini_smart_thinking_level,
-        chat_web_search=chat_web_search,
+        web_search_backend=web_search_backend,
     )
     return replace(base, output_tokens=max(128, min(base.output_tokens, 4096)))
 

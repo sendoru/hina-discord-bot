@@ -45,8 +45,7 @@ Environment variables are startup-only until wired into the dashboard:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| AUDIO_INPUT_ENABLED | on | Disable original audio injection |
-| AUDIO_MAX_ATTACHMENTS | 2 | Total audio files per answer |
+| AUDIO_MAX_ATTACHMENTS | 2 | Total audio files per answer; 0 disables injection |
 | AUDIO_MAX_SECONDS | 300 | Maximum duration of each source file |
 
 Limits are inclusive for current/explicit-reply-chain selection, with current first.

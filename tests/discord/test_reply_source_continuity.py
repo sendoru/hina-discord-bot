@@ -660,7 +660,7 @@ async def test_discord_reply_chain_reaches_gemini_wire_once(
         discord_token="fixture", openai_api_key="fixture", gemini_api_key="fixture",
         provider="gemini", model="gemini-2.5-flash", cooldown=0, rag_mode="off",
         external_context_policy=policy,
-        gemini_pdf_transport=transport, chat_web_search=False,
+        gemini_pdf_scope="all" if transport == "pdf" else "off",
         web_search_backend="off", url_context_backend="off", server_memory_read="off",
         usage_log_path=str(tmp_path / "usage.jsonl"), event_log_path=str(tmp_path / "events.jsonl"),
     )

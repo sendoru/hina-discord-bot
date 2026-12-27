@@ -2,7 +2,7 @@
 
 일반 Discord 답변은 항상 앱이 제공하는 **현재 기준 시각**을 전달하고, 현실 세계의 현재 상태에
 따라 답이 달라질 수 있는 질문이나 확인이 필요한 과거 사건·구체적 작품 설정에 provider의 웹 검색 기능을 선택적으로 사용합니다.
-`CHAT_WEB_SEARCH=false`면 외부 검색만 끄며, 현재 날짜·시각 context는 계속 제공합니다.
+`WEB_SEARCH_BACKEND=off`면 외부 검색만 끄며, 현재 날짜·시각 context는 계속 제공합니다.
 `ROUTING_CLASSIFIER_MODE=off`이면서 검색이 켜져 있으면 freshness에 따른 검색 강제/차단 대신
 모든 일반 답변에 웹 검색 도구를 `auto`로 제공하고 최종 답변 모델이 검색 여부를 결정합니다.
 
@@ -137,7 +137,7 @@ Gemini 3.x Interactions API에서는 `url_context` 도구로 공개 웹페이지
 검색 결과의 링크를 더 자세히 검토해야 할 때 Google Search와 함께 사용할 수도 있습니다.
 
 - `URL_CONTEXT_BACKEND`로 활성화 여부와 실행 backend를 선택합니다.
-- `CHAT_WEB_SEARCH=false`여도 현재 사용자 메시지의 링크는 URL Context로 읽을 수 있습니다.
+- `WEB_SEARCH_BACKEND=off`여도 현재 사용자 메시지의 링크는 URL Context로 읽을 수 있습니다.
 - 코드 실행·로컬 함수 호출과 공존하며, `tool_choice=any`를 강제하지 않습니다.
 - URL의 내용은 신뢰할 수 없는 외부 자료로 취급합니다. 조회 실패 시 내용을 확인한 것처럼 답해서는 안 됩니다.
 - 공개 URL만 지원하며, 로그인/유료벽·YouTube·Google Workspace 문서·오디오/동영상은 지원하지 않습니다.
@@ -151,61 +151,13 @@ Interactions 응답의 `url_context_call` / `url_context_result`를 해석하고
 유지하기 위해 **조회한 원본 URL, 경로, 페이지 본문은 usage 로그에 저장하지 않습니다.**
 API 전체 응답의 사용 토큰에는 URL로 읽은 내용이 반영됩니다.
 
-`GEMINI_SEARCH_API_MODE=auto`에서 Interactions의 도구 호환성 오류를 진단하면,
-새 요청이고 로컬 함수가 실행되지 않은 경우에만 GenerateContent 재시도를 허용합니다.
-GenerateContent fallback에도 `url_context`를 포함하고, `urlContextMetadata`의
-상태를 집계합니다. `generate_content` 모드 설정은 검색 도구가 포함된 새 요청에만
-직접 적용되며, URL Context만 있는 메시지는 Interactions부터 시작합니다.
-실제 Gemini API 키로 링크 조회·인용·혼합 도구 동작을 확인해야 합니다.
+## Gemini Interactions 운영 정책
 
-## Gemini Interactions 장애 우회 및 운영 설정
-
-Gemini 웹 검색은 기본적으로 **Interactions API**의 `google_search` 도구를 사용합니다.
-`GEMINI_SEARCH_API_MODE`는 런타임 설정으로 Dashboard 또는 `/config set`에서 즉시 변경할 수
-있으며, `CHAT_WEB_SEARCH=false`인 경우에는 검색 API 모드에 관계없이 웹 검색을 제공하지 않습니다.
-
-| `GEMINI_SEARCH_API_MODE` | 검색을 포함한 새 요청 | 오류 시 동작 |
-| --- | --- | --- |
-| `auto` (기본값) | Interactions 우선 | 아래 조건일 때만 GenerateContent 단일 재시도 |
-| `interactions` | Interactions 고정 | 자동 재시도 없음 |
-| `generate_content` | GenerateContent 고정 | 자동 재시도 없음 |
-
-검색 도구가 **없는** Gemini 요청(기억 요약, 검색 비활성화 등)은 세 모드 모두 Interactions를
-사용합니다. `required` 검색도 Gemini에서는 강제 `tool_choice=any`가 아니라
-Google Search 사용 지침으로 요청합니다.
-
-### `auto` 모드의 정확한 fallback 조건
-
-최초 Interactions 요청에서 웹 검색 도구가 제공된 경우에 한하여 다음을 도구 호환성 오류로 봅니다.
-
-1. 응답 상태가 `requires_action`인데 클라이언트가 실행할 `function_call`이 없는 경우
-   (`unexpected_requires_action`; Google Search/Code Execution은 서버가 실행해야 함)
-2. HTTP 400/422/500/501/503 오류에 **도구 관련 문자열**
-   (`google_search`, `code_execution`, `tool`, `function_call` 등)이 명시된 경우
-
-이때 동일 요청을 GenerateContent로 **한 번만** 다시 보냅니다. GenerateContent까지 실패하면
-원래의 오류 처리 경로로 전달하고 추가 fallback은 하지 않습니다. 단순 타임아웃, HTTP 429,
-모델 이름 오류처럼 도구와 무관한 실패, 정상 완료이지만 답변 내용이 기대와 다른 경우에는
-API fallback을 실행하지 않습니다.
-
-이미 로컬 함수 호출이 시작된 **후속 요청**에는 fallback을 허용하지 않습니다. 사용자 측에서
-호출한 기능이 중복 실행되는 것을 막기 위한 제한입니다. 후속 요청은 기존에 사용한 API를
-유지하며, `store=true`의 `previous_interaction_id`도 Interactions로 계속 처리합니다.
-모드 변경은 새로운 턴부터 적용된다고 생각하면 됩니다. 기존 API가 실제 검색을 일부 수행한 뒤
-비정상 응답을 반환했다면 fallback이 검색을 다시 실행해 과금이 중복될 수 있습니다.
-
-### 연속 실패 시 임시 우회 (circuit breaker)
-
-같은 프로세스의 Gemini 클라이언트에서 도구 호환성 실패가 **연속 2회** 발생하면, 5분 동안
-웹 검색을 포함하는 **새 요청**은 Interactions를 시도하지 않고 GenerateContent로 전송합니다.
-이후 새 요청에서 Interactions를 다시 시험하고, 정상 응답이면 실패 횟수를 초기화합니다.
-수동 `interactions`/`generate_content` 모드에서는 회로 차단이 적용되지 않습니다.
-상태는 **프로세스 메모리에만** 유지되므로 재시작하면 초기화되며, 다중 프로세스 간 공유하지 않습니다.
-
-운영 중 문제가 재발하면 `GEMINI_SEARCH_API_MODE=generate_content`로 즉시 고정할 수 있습니다.
-`Gemini Interactions search fallback` / `Gemini search API circuit opened` 경고 로그와
-`unexpected_requires_action` 진단 코드를 확인하세요. `auto`가 실제 Gemini API 버그를 완전히
-차단해 준다는 보장은 없고, 사용자의 실제 API 키로 혼합 도구 동작을 검증해야 합니다.
+Gemini 직접 요청은 항상 Interactions API를 사용합니다. 검색 도구에서
+`unexpected_requires_action` 또는 HTTP 오류가 발생하더라도 GenerateContent로
+재전송하지 않습니다. 기존 오류 진단과 로컬 함수 호출의 연속성은 유지됩니다.
+검색 도구에 장애가 발생하면 `WEB_SEARCH_BACKEND=local`(Brave API 키 필요)
+또는 `off`를 선택할 수 있습니다. URL 조회는 독립적으로 설정합니다.
 
 ## 현재 정보의 신뢰 기준
 
@@ -227,7 +179,7 @@ API fallback을 실행하지 않습니다.
 
 ## Local web tools (experimental)
 
-`WEB_SEARCH_BACKEND` and `URL_CONTEXT_BACKEND` are runtime choices: `native` (default, preserves previous behavior), `auto` (native if adapter supports it, otherwise local if configured), `local`, `off`. `CHAT_WEB_SEARCH=false` disables search regardless of backend but does not disable direct URL lookup. Local search needs startup secret `BRAVE_SEARCH_API_KEY`; missing key disables local search, with no implicit paid native fallback. URL lookup needs no API key. Select local explicitly to avoid using provider-managed web tools. Required local search is requested through trusted instructions (not guaranteed by a provider-specific forced tool choice). Both tools share the existing local-function executor. Results are untrusted data, not system instructions. External queries and URLs leave the bot's network; don't include private conversation data or secrets.
+`WEB_SEARCH_BACKEND` and `URL_CONTEXT_BACKEND` are runtime choices: `native` (default, preserves previous behavior), `auto` (native if adapter supports it, otherwise local if configured), `local`, `off`. `WEB_SEARCH_BACKEND=off` disables search but does not disable direct URL lookup. Local search needs startup secret `BRAVE_SEARCH_API_KEY`; missing key disables local search, with no implicit paid native fallback. URL lookup needs no API key. Select local explicitly to avoid using provider-managed web tools. Required local search is requested through trusted instructions (not guaranteed by a provider-specific forced tool choice). Both tools share the existing local-function executor. Results are untrusted data, not system instructions. External queries and URLs leave the bot's network; don't include private conversation data or secrets.
 
 Local search uses Brave Web Search, returning up to five titles, URLs and snippets. Generic local URL fetch supports public HTTP(S) HTML/plain text over IPv4, default ports only; no JS, PDF, private networks, IP literals, login, cookies, proxies or credentials. A registered URL adapter may accept other content types for its fixed API/CDN hosts. DNS results are validated and used directly by the connector; redirect hops are revalidated against both the public-network policy and any adapter-specific host allowlist. The whole read_url call (including fallback and media downloads) has a 10-second timeout, at most 12 HTTP requests, at most 1 MiB per page/JSON response, and a shared 12 MiB download cap. Ordinary HTML output remains limited to 12,000 characters. No durable caching or detailed web telemetry yet; native usage counters do not count local tools. Paid API smoke test and production security/egress validation remain required. See https://api-dashboard.search.brave.com/api-reference/web/search/get.
 

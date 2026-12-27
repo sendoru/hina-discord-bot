@@ -162,7 +162,7 @@ Discord 음성 메시지와 MP3/OGG/Opus/M4A/WAV/FLAC 등 지원되는 일반 �
 별도 STT 없이 Gemini 답변 모델에 원본으로 전달합니다. 음성 발화뿐 아니라 음악·비언어적 표현·
 환경음을 문맥에 맞게 이해할 수 있습니다. Discord 음성 채널 수신·TTS는 지원하지 않습니다.
 
-기본 설정은 `AUDIO_INPUT_ENABLED=on`, 현재·명시적 답장(답장 체인 포함)의 오디오를
+기본 설정은 `AUDIO_MAX_ATTACHMENTS=2` (0이면 비활성화), 현재·명시적 답장(답장 체인 포함)의 오디오를
 개별 최대 300초까지 전달합니다. 단순 최근 문맥의 오디오 원본은 자동 입력하지 않으며,
 재생 길이를 확인하지 못하는 파일은 메타데이터만 남깁니다.
 원본을 DB나 최근 채팅 기록에 영구 저장하지 않습니다. 자세한 내용은
@@ -377,15 +377,10 @@ Discord 호출의 접수, 처리 제외 사유, 응답 생성·전송, 기억 �
 설치된 `hina_bot` 패키지 소스 fingerprint로 fallback합니다. `EVENT_LOG_PATH`를 비우면 이벤트 파일
 로깅을 끌 수 있습니다. 이벤트 로그에도 메시지·응답 원문, 사용자/서버/채널 ID, URL을 기록하지 않습니다.
 
-일반 provider 호출은 기본적으로 `store=False`를 사용합니다. Gemini는
-`GEMINI_STORE_INTERACTIONS`가 전체 호출(대화, 장기기억 추출·요약, 분류,
-출력 후처리, 지식 등록 등)의 **기본 저장 여부**를 정합니다. 영역별 설정
-`GEMINI_STORE_ANSWER_INTERACTIONS`, `GEMINI_STORE_MEMORY_INTERACTIONS`,
-`GEMINI_STORE_CLASSIFIER_INTERACTIONS`, `GEMINI_STORE_OUTPUT_REPAIR_INTERACTIONS`,
-`GEMINI_STORE_KNOWLEDGE_INTERACTIONS`가 **명시적으로 존재할 때만**
-해당 영역에 한해 전역 값을 덮어씁니다. 미설정은 `inherit`으로 취급하고,
-`false`는 명시적인 저장 해제입니다. 대시보드의 영역별 런타임 설정도
-`inherit / on / off`를 지원하며, DB override > .env > 전역 기본값 순서로 동작합니다.
+일반 provider 호출은 기본적으로 `store=False`를 사용합니다. Gemini의
+`GEMINI_STORE_SCOPES=off`는 저장하지 않으며, `all` 또는
+`answer,memory,classifier,output_repair,knowledge` 중 쉼표 구분 범위를 지정하면
+해당 호출 영역만 저장합니다. DB override > .env 순서로 적용됩니다.
 AI Studio Logs에서 필요한 raw request/response를 확인하는 디버깅 중에만 켜는 것을 권장합니다.
 이 경우를 포함해 provider의 모든 데이터 보관 정책에서 제외된다는 의미는 아니므로, 운영자는 사용하는
 provider의 데이터 정책을 별도로 확인해야 합니다.

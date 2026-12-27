@@ -123,7 +123,7 @@ def lookup_owner_history(lookup, args):
     oldest = filters["sort_order"] == "asc"
     limit = lookup.MAX_ROWS // 2
     candidates = lookup.store.dm_owner_history_page(
-        lookup.scope, include_guilds=getattr(lookup.settings, "public_memory_in_dm", False),
+        lookup.scope,
         allowed_guild_ids=getattr(lookup.settings, "allowed_guild_ids", ()),
         channel_ids=filters["channel_ids"], lower=lower, upper=upper, oldest=oldest,
         query=filters["query"], limit=limit + 1,

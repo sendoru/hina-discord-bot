@@ -348,7 +348,7 @@ class HinaClient(BaseHinaClient):
 
         if (text == "" and getattr(message, "reference", None) is None
                 and not message_has_visual(message)
-                and not (self.settings.audio_input_enabled
+                and not (self.settings.audio_max_attachments > 0
                          and self.settings.provider == "gemini"
                          and message_has_audio(message))
                 and not message_embed_text(message)):
@@ -528,7 +528,7 @@ class HinaClient(BaseHinaClient):
         audio_fetch_started = time.perf_counter()
         audio_refs = audio_context_refs(media_context if use_channel_context else replied)
         unavailable_audio = bool(
-            text is not None and self.settings.audio_input_enabled
+            text is not None and self.settings.audio_max_attachments > 0
             and self.settings.provider not in {"gemini", "openrouter"}
             and (message_has_audio(message) or audio_refs)
         )
@@ -539,7 +539,7 @@ class HinaClient(BaseHinaClient):
                 fetched_messages=reply_messages,
                 limits=self.audio_limits,
             )
-            if (text is not None and self.settings.audio_input_enabled
+            if (text is not None and self.settings.audio_max_attachments > 0
                 and self.settings.provider in {"gemini", "openrouter"})
             else []
         )

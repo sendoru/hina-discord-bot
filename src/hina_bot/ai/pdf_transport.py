@@ -26,9 +26,8 @@ _LOCK = Lock()
 
 
 def pdf_enabled(settings, domain):
-    scope = getattr(settings, "gemini_pdf_scope", "all").split(",")
+    scope = getattr(settings, "gemini_pdf_scope", "off").split(",")
     return (domain in GEMINI_PDF_SCOPES
-            and getattr(settings, "gemini_pdf_transport", "text") == "pdf"
             and ("all" in scope or domain in scope))
 
 
@@ -586,7 +585,7 @@ def strip_document_instructions(instructions, sources):
     return result.rstrip() + "\n\n" + DOCUMENT_GUIDANCE
 
 
-async def consolidate_references(parts, *, native_only=False, encoder=None, deadline_seconds=None):
+async def consolidate_references(parts, *, encoder=None, deadline_seconds=None):
     """Prepare at most one verified document, retaining a completed partial on deadline.
 
     The original mappings remain available for full wire-size or configuration
@@ -636,9 +635,6 @@ async def consolidate_references(parts, *, native_only=False, encoder=None, dead
         first.update(encode_ms=round((perf_counter() - started) * 1000),
                      encode_attempts=attempts, initial_fallback=initial_reason)
         return result
-
-    if native_only:
-        return native("code_execution_incompatible")
 
     source = "\n".join(document_source(part) for part in parts)
     document, obs = await bounded(source)
@@ -729,7 +725,7 @@ async def consolidate_references(parts, *, native_only=False, encoder=None, dead
     return result
 
 
-async def prepare_answer_references(messages, *, native_only=False, instruction_parts=(), encoder=None):
+async def prepare_answer_references(messages, *, instruction_parts=(), encoder=None):
     """Prepare one request-local PDF before code-tool registration.
 
     Preserve message order and native current-turn parts. PDF-eligible references
@@ -744,7 +740,7 @@ async def prepare_answer_references(messages, *, native_only=False, instruction_
         and isinstance(message.get("content"), list) else message
         for message in messages
     ]
-    if instruction_parts and not native_only:
+    if instruction_parts:
         first = next((message for message in projected if isinstance(message, dict)
                       and message.get("role") == "user" and isinstance(message.get("content"), list)), None)
         if first is not None:
@@ -761,7 +757,7 @@ async def prepare_answer_references(messages, *, native_only=False, instruction_
                 continue
             slots.append((content, index, part))
     prepared = await consolidate_references(
-        [part for _, _, part in slots], native_only=native_only, encoder=encoder,
+        [part for _, _, part in slots], encoder=encoder,
     )
     for (content, index, _), part in zip(slots, prepared, strict=True):
         content[index] = part

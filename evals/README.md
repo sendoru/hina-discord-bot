@@ -33,7 +33,7 @@ classifier 실패, smart 누락·과잉 선택 수를 집계합니다. 운영에
 
 Gemini의 경우 `--gemini-thinking-level minimal|low|medium|high`로 fixed eval의 추론 강도를
 명시할 수 있어요. 지정하지 않으면 `GEMINI_THINKING_LEVEL`, 그것도 없으면 `low`를 사용해요.
-`CHAT_WEB_SEARCH=false`도 live eval 설정에 반영되므로 말투 비교에서는 검색 호출을 끌 수 있어요.
+`WEB_SEARCH_BACKEND=off`도 live eval 설정에 반영되므로 말투 비교에서는 검색 호출을 끌 수 있어요.
 
 ### GitHub Actions live tone 비교
 
@@ -51,7 +51,7 @@ suite 파일은 한 줄에 case ID 하나를 적고 빈 줄과 `#` 주석을 사
 14일간 보관해요. tone PASS/FAIL 자체는 자동 판정하지 않고 사람이 네 결과를 비교해요.
 
 workflow는 각 ref의 `hina-eval`을 실제로 설치해 실행하므로 baseline/candidate ref 모두 이 live-eval
-runner 기능(`--gemini-thinking-level`, `CHAT_WEB_SEARCH` 반영)을 포함한 커밋을 기반으로 두는 것을
+runner 기능(`--gemini-thinking-level`, `WEB_SEARCH_BACKEND` 반영)을 포함한 커밋을 기반으로 두는 것을
 권장해요. 오래된 ref를 비교해야 한다면 이 인프라 커밋을 동일하게 적용한 두 비교 브랜치를 만든 뒤
 실행하면 돼요.
 
@@ -116,7 +116,7 @@ retrieval/causal continuity 자체는 이 eval 경로에서 흉내 내지 않습
 `hina-eval`에 adaptive mode도 제공합니다.
 
 ```bash
-CHAT_WEB_SEARCH=false hina-eval \
+WEB_SEARCH_BACKEND=off hina-eval \
   --cases evals/production_quality_cases.jsonl \
   --routing-mode adaptive \
   --provider gemini \

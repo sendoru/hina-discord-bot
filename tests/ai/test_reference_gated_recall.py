@@ -50,7 +50,7 @@ async def test_explicit_owner_reference_cannot_unlock_cross_space_memory():
         Settings(discord_token="test", openai_api_key="test",
             model="test-model",
             usage_log_path="",
-            chat_web_search=False,
+            web_search_backend="off",
             external_context_policy="full",
         ),
         client=_client(calls),

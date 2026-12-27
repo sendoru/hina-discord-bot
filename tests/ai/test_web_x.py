@@ -16,7 +16,7 @@ from hina_bot.ai.local_tools import (
     ToolMediaSupport,
     fresh_gemini_final_request,
 )
-from hina_bot.ai.providers import _gemini_generate_content_contents, _gemini_input
+from hina_bot.ai.providers import _gemini_input
 from hina_bot.ai.reference_context_blocks import is_web_media_reference
 from hina_bot.ai.web_fetch import PublicWebClient, WebHTTPError, WebResponse
 from hina_bot.ai.web_media import WebMediaBudget
@@ -300,7 +300,6 @@ async def test_shared_client_stream_limit_and_generic_contract(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider,model,api_mode,supported", [
     ("gemini", "gemini-3.8-flash", "interactions", True),
-    ("gemini", "gemini-3.8-flash", "generate_content", True),
     ("openai", "gpt-5-mini", "", True),
     ("openrouter", "google/gemini-3.8-flash", "", True),
     ("openrouter", "text-only/example", "", False),
@@ -347,10 +346,6 @@ async def test_local_web_media_continuation_provider_transport(provider, model, 
         assert "_hina_media" not in output
         assert is_web_media_reference(followup["input"][-1])
         assert followup["input"][-1]["content"][-1]["type"] == "input_image"
-        if api_mode == "generate_content":
-            contents = _gemini_generate_content_contents(followup["input"])
-            assert any(p.get("inline_data", {}).get("data") == "AAAA"
-                       for row in contents for p in row["parts"])
     else:
         assert not any(is_web_media_reference(row) for row in followup["input"])
 
