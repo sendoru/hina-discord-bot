@@ -36,34 +36,22 @@ def mock_encoder(monkeypatch, success):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("mode", "success", "expected"), [
-    ("auto", True, "delegated"),
-    ("auto", False, "delegated"),
-    ("native", True, "native"),
-    ("delegated", True, "delegated"),
-    ("delegated", False, "delegated"),
-])
-@pytest.mark.parametrize("api", ["interactions", "generate_content"])
+@pytest.mark.parametrize("success", [True, False])
 async def test_pdf_answer_prepares_before_tools_and_preserves_wire_compatibility(
-    tmp_path, monkeypatch, mode, success, expected, api,
+    tmp_path, monkeypatch, success,
 ):
     encoder = mock_encoder(monkeypatch, success)
     config = Settings(
-        gemini_pdf_transport="pdf", gemini_pdf_scope="all",
+        gemini_pdf_scope="all",
         discord_token="test", provider="gemini", gemini_api_key="test",
         model="gemini-test", fast_model="gemini-test", smart_model="gemini-test",
-        code_execution_backend=mode, db_path=str(tmp_path / "admin.sqlite3"),
-        usage_log_path="", chat_web_search=True,
-        gemini_search_api_mode=api,
+        db_path=str(tmp_path / "admin.sqlite3"),
+        usage_log_path="", web_search_backend="native",
     )
     bodies = []
     def capture(request):
         body = json.loads(request.content)
         bodies.append(body)
-        if api == "generate_content":
-            return httpx.Response(200, json={"candidates": [{
-                "finishReason": "STOP", "content": {"parts": [{"text": "answer"}]},
-            }]})
         return httpx.Response(200, json={"status": "completed", "steps": [{
             "type": "model_output", "content": [{"type": "text", "text": "answer"}],
         }]})
@@ -84,12 +72,12 @@ async def test_pdf_answer_prepares_before_tools_and_preserves_wire_compatibility
     assert len(bodies) == 1
     body = bodies[0]
     serialized = json.dumps(body)
-    assert serialized.count("application/pdf") == int(success and mode != "native")
-    assert ("app_guidance" in serialized) == (success and mode != "native")
+    assert serialized.count("application/pdf") == int(success)
+    assert ("app_guidance" in serialized) == (success)
     system = body["system_instruction"]
     if isinstance(system, dict):
         system = system["parts"][0]["text"]
-    moved = success and mode != "native"
+    moved = success
     expected_guidance = {
         "dialogue_context": load_prompt("dialogue_context.md"),
         "turn_response": load_prompt("turn_response.md"),
@@ -121,13 +109,10 @@ async def test_pdf_answer_prepares_before_tools_and_preserves_wire_compatibility
             assert guidance_map[label] == guidance
         assert load_prompt("final_output.md") not in guidance_map.values()
 
-    assert ("request_computation" in serialized) == (expected == "delegated")
-    if api == "generate_content":
-        native = any("code_execution" in tool for tool in body.get("tools", []))
-    else:
-        native = any(tool.get("type") == "code_execution" for tool in body.get("tools", []))
-    assert native == (expected == "native")
-    assert (encoder.await_count > 0) == (mode != "native")
+
+    assert "request_computation" in serialized
+    assert not any(tool.get("type") == "code_execution" for tool in body.get("tools", []))
+    assert encoder.await_count > 0
 
 
 @pytest.mark.asyncio
@@ -142,11 +127,11 @@ async def test_prepared_references_preserve_original_and_reuse_result(monkeypatc
     assert isinstance(prepared, PreparedPDFReference)
     assert json.dumps(projected) == json.dumps(messages)
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: None)) as http:
-        adapter = providers._GeminiResponses(http, settings=NS(gemini_pdf_transport="pdf"))
+        adapter = providers._GeminiResponses(http, settings=NS(gemini_pdf_scope="all"))
         for _ in range(2):
             payload = {"input": providers._gemini_input(projected)}
             metrics = await adapter._reference_transport(
-                payload, {"input": projected}, "input", providers._gemini_input,
+                payload, {"input": projected},
             )
             assert payload["input"][0]["content"][0]["type"] == "document"
             assert metrics[0]["transport"] == "pdf"
@@ -185,7 +170,7 @@ async def test_stored_gemini_finalization_recovery_reuses_original_pdf(monkeypat
         }]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as http:
-        adapter = providers._GeminiResponses(http, settings=NS(gemini_pdf_transport="pdf"))
+        adapter = providers._GeminiResponses(http, settings=NS(gemini_pdf_scope="all"))
 
         async def send(payload):
             return await adapter.create(**payload)

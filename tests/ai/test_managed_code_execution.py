@@ -274,17 +274,10 @@ async def test_audio_delegates_only_on_function_call_and_resumes_answer(tmp_path
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("mode", "audio", "expected"), [
-    ("native", False, "native"),
-    ("native", True, "none"),
-    ("delegated", False, "delegated"),
-    ("delegated", True, "delegated"),
-    ("auto", False, "native"),
-    ("auto", True, "delegated"),
-])
-async def test_configured_code_backend_controls_actual_tools(tmp_path, mode, audio, expected):
+@pytest.mark.parametrize(("audio", "expected"), [(False, "native"), (True, "delegated")])
+async def test_auto_code_backend_controls_actual_tools(tmp_path, audio, expected):
     fake = client("알겠어.")
-    config = replace(settings(tmp_path), code_execution_backend=mode)
+    config = settings(tmp_path)
     llm = InformationPipeline(config, client=fake)
     store = Store.create(":memory:")
     token = CURRENT_AUDIO_INPUTS.set((object(),) if audio else ())

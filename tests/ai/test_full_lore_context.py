@@ -36,7 +36,7 @@ async def test_full_mode_includes_static_prefix_and_dynamic_refs_without_embeddi
     llm = LLM(Settings(
         discord_token="test", openai_api_key="test", model="test-model",
         db_path=str(tmp_path / "hina.sqlite3"), usage_log_path=str(usage_path),
-        chat_web_search=False, rag_mode="full",
+        web_search_backend="off", rag_mode="full",
     ), client=client, admin_db=AdminDatabase.create(':memory:'))
 
     def never_run_legacy(_query):

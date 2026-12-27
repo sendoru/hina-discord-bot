@@ -64,7 +64,7 @@ async def test_instruction_size_telemetry_matches_assembled_request(tmp_path):
         Settings(discord_token="test", openai_api_key="test",
             db_path=str(tmp_path / "instructions.sqlite3"),
             usage_log_path=str(usage_path),
-            chat_web_search=False,
+            web_search_backend="off",
             prompt_path=str(character),
         ),
         client=client,

@@ -447,7 +447,6 @@ async def test_dm_response_receives_all_owner_structured_memory_even_when_legacy
     client = _client(calls)
     settings = Settings(discord_token="test", openai_api_key="test",
         external_context_policy="full",
-        public_memory_in_dm=False,
     )
     llm = LLM(settings, client=client)
     store = Store.create(":memory:")

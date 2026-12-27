@@ -314,11 +314,6 @@ def continuation_request(
         if not selected or (previous and selected != previous):
             raise ValueError("OpenRouter continuation provider is unavailable or changed")
         followup["_hina_openrouter_selected_provider"] = selected
-    # Keep one Gemini API throughout a local-function round, even if runtime
-    # settings or circuit state change while the function is executing.
-    gemini_api = getattr(response, "_hina_gemini_api", "")
-    if gemini_api in {"interactions", "generate_content"}:
-        followup["_hina_gemini_api"] = gemini_api
     if interaction_id:
         followup["input"] = [
             result.provider_input(include_name=True, native_media=native_media)
@@ -358,7 +353,7 @@ def continuation_request(
         followup["input"] = next_input
         followup.pop("previous_interaction_id", None)
     if not native_media:
-        # OpenAI-compatible and generateContent continuations accept regular
+        # OpenAI-compatible continuations accept regular
         # image input. Keep every function output first (including parallel
         # calls), then associate the validated image blocks with their result.
         for result in results:
@@ -425,9 +420,6 @@ def fresh_gemini_final_request(
     # original logical context and instructions (including PDF-backed policies).
     fresh = {**current, "input": original["input"], "instructions": original.get("instructions", "")}
     fresh.pop("previous_interaction_id", None)
-    api = getattr(response, "_hina_gemini_api", "")
-    if api in {"interactions", "generate_content"}:
-        fresh["_hina_gemini_api"] = api
     if evidence:
         # Recovery drops native tool replay. Do not misrepresent metadata-only
         # evidence as inspected media; keep the raw blocks out of evidence JSON.

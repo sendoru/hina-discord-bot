@@ -131,7 +131,7 @@ async def test_repair_respects_global_gemini_store(provider, enabled, expected):
     repair, _, usage = make_repair(provider=provider)
     repair.settings = Settings(
         discord_token="token", provider=provider, output_repair_mode="conservative",
-        gemini_store_interactions=enabled, fast_model="fast-llm",
+        gemini_store_scopes="all" if enabled else "off", fast_model="fast-llm",
     )
     assert await repair.apply("좋아 [1]") == "좋아"
     assert usage.calls[0][2]["store"] is expected
@@ -267,7 +267,7 @@ async def test_answer_pipeline_applies_repair_before_persisted_discord_reply(raw
         discord_token="token", openai_api_key="test", provider="openai",
         model="answer-model", fast_model="small-model",
         output_repair_mode="conservative", output_repair_model="auto",
-        usage_log_path="", db_path=":memory:", chat_web_search=False,
+        usage_log_path="", db_path=":memory:", web_search_backend="off",
     )
     llm = LLM(settings, client=client)
     store = Store.create(":memory:")
@@ -542,7 +542,7 @@ async def test_answer_pipeline_strips_markers_after_repair_deadline():
         model="answer-model", fast_model="small-model",
         output_repair_mode="conservative", output_repair_model="auto",
         output_repair_timeout_seconds=0.25,
-        usage_log_path="", db_path=":memory:", chat_web_search=False,
+        usage_log_path="", db_path=":memory:", web_search_backend="off",
     )
     llm = LLM(settings, client=client)
     store = Store.create(":memory:")

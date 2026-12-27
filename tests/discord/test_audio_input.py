@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, call
 import pytest
 
 from hina_bot.ai.audio import AudioInput, augment_audio_input
-from hina_bot.ai.providers import _gemini_content, _gemini_generate_content_parts
+from hina_bot.ai.providers import _gemini_content
 from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
 from hina_bot.discord.audio import (
@@ -113,9 +113,7 @@ def test_audio_content_uses_gemini_native_blocks_not_transcription():
     )
     parts = _gemini_content(request[0]["content"])
     assert any(part["type"] == "audio" and part["mime_type"] == "audio/wav" for part in parts)
-    generated = _gemini_generate_content_parts(request[0]["content"])
-    assert any(part.get("inline_data", {}).get("mime_type") == "audio/wav" for part in generated)
-    assert all("transcription" not in str(part).lower() for part in generated)
+    assert all("transcription" not in str(part).lower() for part in parts)
 
 
 def test_historical_audio_is_untrusted_reference_not_current_speech():

@@ -153,7 +153,12 @@ async def test_channel_order_and_historical_roles_survive_pdf_and_native_fallbac
     assert read_reference_context(prepared[-1]["content"])["current_speaker"] == context["current_speaker"]
     assert read_reference_context(prepared[-1]["content"])["active_reply_chain"][0]["message_id"] == "7"
 
-    fallback, has_pdf = await prepare_answer_references(original, native_only=True)
+    from hina_bot.ai.pdf_transport import text_reference_observation
+
+    async def failed_encoder(source):
+        return None, text_reference_observation(source, "encode_deadline")
+
+    fallback, has_pdf = await prepare_answer_references(original, encoder=failed_encoder)
     assert not has_pdf
     assert read_reference_context(fallback[0]["content"]) == reconstructed
     assert fallback[0]["content"] == blocks

@@ -48,7 +48,7 @@ def test_configured_call_prefix_still_uses_local_profile_lore():
 def test_chat_llm_does_not_offer_web_for_self_profile():
     llm = object.__new__(LLM)
     llm.settings = SimpleNamespace(
-        chat_web_search=True,
+        web_search_backend="native",
         runtime_default_location="",
         call_prefixes=("히나야",),
     )
@@ -61,7 +61,7 @@ def test_named_hina_profile_structured_evidence_suppresses_web():
         lore_max_chars=3200,
         community_lore=True,
         call_prefixes=("히나야",),
-        chat_web_search=True,
+        web_search_backend="native",
         runtime_default_location="",
     )
     llm.runtime_lore = _empty_registry()
@@ -83,7 +83,7 @@ def test_relation_web_fallback_uses_claim_metadata_not_reference_wording():
         lore_max_chars=3200,
         community_lore=True,
         call_prefixes=("히나야",),
-        chat_web_search=True,
+        web_search_backend="native",
         runtime_default_location="",
     )
     llm.runtime_lore = _empty_registry()
@@ -107,7 +107,7 @@ def test_unresolved_named_profile_cannot_use_hina_keyword_match_as_sufficient_ev
         lore_max_chars=3200,
         community_lore=True,
         call_prefixes=("히나야",),
-        chat_web_search=True,
+        web_search_backend="native",
         runtime_default_location="",
     )
     llm.runtime_lore = _empty_registry()

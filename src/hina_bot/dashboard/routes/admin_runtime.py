@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from hina_bot.core.channel_context_config import CHANNEL_CONTEXT_SETTINGS
 from hina_bot.core.runtime_config import (
     OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY,
     PROVIDER_ROUTE_KEYS,
@@ -86,16 +87,26 @@ RUNTIME_CONFIG_SECTIONS = (
         "Conversation history, context collection, and privacy boundaries",
         (
             "external_context_policy",
-            "public_memory_in_dm",
-            "channel_context_chars",
-            "channel_related_context_max_chars",
-            "channel_related_context_max_messages",
-            "recent_context_window_minutes",
             "conversation_session_gap_minutes",
             "history_max_chars",
-            "gemini_pdf_transport",
             "gemini_pdf_scope",
         ),
+    ),
+    (
+        "channel_context",
+        "Channel Context Budget · 채널 문맥 예산",
+        ("공통 상한 안에서 답장 → 참조 원문 → 대상 사용자 조회 → 직접 대화 → 화자 관련 → 일반 채널 대화 순으로 선택합니다. "
+         "각 유형은 별도 상한이며 비율 제한이나 강제 할당량이 아닙니다. 개인 대화 기록은 별개입니다."),
+        tuple(key for key, spec in CHANNEL_CONTEXT_SETTINGS.items()
+              if spec.recent_attr is not None and spec.recent_attr != "limit"),
+    ),
+    (
+        "channel_collection",
+        "Channel Context Collection · 후보 수집",
+        "전달 예산과 별개로 최근 채널·답장·대상 사용자 기록의 후보 수집 범위를 조절합니다.",
+        (*[key for key, spec in CHANNEL_CONTEXT_SETTINGS.items()
+           if spec.recent_attr is None or spec.recent_attr == "limit"],
+         "recent_context_window_minutes"),
     ),
     (
         "media",
@@ -129,14 +140,10 @@ RUNTIME_CONFIG_SECTIONS = (
         "Search & Tools",
         "Web search and tool execution modes",
         (
-            "chat_web_search",
             "web_search_backend",
             "url_context_backend",
             "web_tool_max_calls",
             "local_tool_max_rounds",
-            "gemini_service_tier",
-            "gemini_search_api_mode",
-            "code_execution_backend",
         ),
     ),
     (
@@ -152,14 +159,9 @@ RUNTIME_CONFIG_SECTIONS = (
     (
         "logging",
         "Interactions Logging",
-        "Gemini interactions storage and per-call overrides",
+        "Gemini interactions storage scopes",
         (
-            "gemini_store_interactions",
-            "gemini_store_answer_interactions",
-            "gemini_store_memory_interactions",
-            "gemini_store_output_repair_interactions",
-            "gemini_store_knowledge_interactions",
-            "gemini_store_classifier_interactions",
+            "gemini_store_scopes",
         ),
     ),
     (
@@ -193,9 +195,13 @@ def _runtime_sections(rows: list[dict[str, object]]) -> list[dict[str, object]]:
             "id": section_id,
             "title": title,
             "description": description,
-            "rows": grouped[section_id],
+            "rows": (
+                sorted(grouped[section_id], key=lambda row: keys.index(str(row["key"])))
+                if section_id in {"channel_context", "channel_collection"}
+                else grouped[section_id]
+            ),
         }
-        for section_id, title, description, _ in RUNTIME_CONFIG_SECTIONS
+        for section_id, title, description, keys in RUNTIME_CONFIG_SECTIONS
         if grouped[section_id]
     ]
     if grouped["other"]:
@@ -238,12 +244,6 @@ def _collection_meta(spec) -> dict[str, object]:
 
 
 def _scalar_editor_meta(spec) -> dict[str, object]:
-    if spec.kind == "optional_bool":
-        return {
-            "editor_type": "select",
-            "editor_choices": ("inherit", "off", "on"),
-            "editor_required": True,
-        }
     if spec.kind == "bool":
         return {
             "editor_type": "select",
@@ -286,7 +286,6 @@ def _scalar_editor_meta(spec) -> dict[str, object]:
 def _runtime_help_meta(spec) -> dict[str, object]:
     type_labels = {
         "bool": "boolean",
-        "optional_bool": "inherit / boolean",
         "int": "integer",
         "float": "number",
         "string": "string",
@@ -297,9 +296,7 @@ def _runtime_help_meta(spec) -> dict[str, object]:
     }
     constraints: list[str] = []
 
-    if spec.kind == "optional_bool":
-        constraints.append("inherit / on / off")
-    elif spec.kind == "bool":
+    if spec.kind == "bool":
         constraints.append("on / off")
     elif spec.choices:
         constraints.append("choices: " + " / ".join(spec.choices))
@@ -394,6 +391,11 @@ def _runtime_rows(
             {
                 "key": key,
                 "env_name": spec.env_name,
+                "label": (
+                    CHANNEL_CONTEXT_SETTINGS[key].label if key in CHANNEL_CONTEXT_SETTINGS
+                    else "채널 후보 시간 범위(분)" if key == "recent_context_window_minutes"
+                    else ""
+                ),
                 "kind": spec.kind,
                 "source": "db" if override_valid else "startup",
                 **_runtime_help_meta(spec),

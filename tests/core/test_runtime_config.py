@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from hina_bot.core.channel_context_config import CHANNEL_CONTEXT_SETTINGS
 from hina_bot.core.config import Settings, parse_openrouter_request_options
 from hina_bot.core.runtime_config import (
     RUNTIME_SETTING_SPECS,
@@ -79,8 +80,6 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
         "CALL_PREFIXES",
         "DM_ALWAYS_REPLY",
         "ALWAYS_REPLY_CHANNEL_IDS",
-        "PUBLIC_SERVER_MEMORY_IN_DM",
-        "CHAT_WEB_SEARCH",
         "COMMUNITY_LORE",
         "MAX_OUTPUT_TOKENS",
         "MODEL_ROUTING_MODE",
@@ -104,10 +103,8 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
         "GEMINI_THINKING_LEVEL",
         "GEMINI_FAST_THINKING_LEVEL",
         "GEMINI_SMART_THINKING_LEVEL",
-        "GEMINI_STORE_INTERACTIONS",
-        "GEMINI_STORE_CLASSIFIER_INTERACTIONS",
-        "GEMINI_SEARCH_API_MODE",
-        "CODE_EXECUTION_BACKEND",
+        "GEMINI_STORE_SCOPES",
+        "WEB_SEARCH_BACKEND",
         "CHANNEL_CONTEXT_CHARS",
         "RECENT_CONTEXT_WINDOW_MINUTES",
         "CONVERSATION_SESSION_GAP_MINUTES",
@@ -124,8 +121,7 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
     assert settings.call_prefixes == ("히나야",)
     assert settings.dm_always_reply is False
     assert settings.always_reply_channel_ids == frozenset()
-    assert settings.public_memory_in_dm is True
-    assert settings.chat_web_search is True
+    assert settings.web_search_backend == "native"
     assert settings.community_lore is True
     assert settings.output_tokens == 1000
     assert settings.model_routing_mode == "fixed"
@@ -137,10 +133,7 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
     assert settings.smart_output_tokens == 8192
     assert settings.answer_timeout_seconds == pytest.approx(45.0)
     assert settings.decision_timeout_seconds == pytest.approx(1.5)
-    assert settings.gemini_store_interactions is False
-    assert settings.gemini_store_classifier_interactions is None
-    assert settings.gemini_search_api_mode == "auto"
-    assert settings.code_execution_backend == "auto"
+    assert settings.gemini_store_scopes == "off"
     assert settings.routing_classifier_mode == "off"
     assert settings.routing_classifier_provider == "openai"
     assert settings.routing_classifier_model == settings.fast_model
@@ -160,8 +153,6 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
     assert settings.lore_max_chars == 3200
     assert settings.runtime_default_location == ""
     assert settings.event_log_path == "data/logs/events.jsonl"
-
-
 
 
 def test_recent_context_window_env_and_runtime_bounds(monkeypatch, tmp_path: Path):
@@ -405,15 +396,6 @@ def test_settings_accepts_output_repair_timeout_bounds(monkeypatch, tmp_path: Pa
     assert Settings.load().output_repair_timeout_seconds == pytest.approx(float(seconds))
 
 
-def test_settings_rejects_invalid_gemini_search_api_mode(monkeypatch, tmp_path: Path):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DISCORD_TOKEN", "token")
-    monkeypatch.setenv("OPENAI_API_KEY", "key")
-    monkeypatch.setenv("GEMINI_SEARCH_API_MODE", "unknown")
-    with pytest.raises(ValueError, match="GEMINI_SEARCH_API_MODE"):
-        Settings.load()
-
-
 def test_settings_loads_always_reply_channel_ids(monkeypatch, tmp_path: Path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DISCORD_TOKEN", "token")
@@ -454,9 +436,7 @@ def test_settings_loads_adaptive_model_tiers(monkeypatch, tmp_path: Path):
     assert value.smart_output_tokens == 10000
     assert value.gemini_fast_thinking_level == "minimal"
     assert value.gemini_smart_thinking_level == "high"
-    assert value.gemini_store_interactions is True
-    assert value.gemini_store_classifier_interactions is True
-    assert value.gemini_search_api_mode == "interactions"
+    assert value.gemini_store_scopes == "all"
     assert not hasattr(value, "gemini_fast_total_output_tokens")
     assert not hasattr(value, "gemini_smart_total_output_tokens")
 
@@ -529,16 +509,13 @@ def test_runtime_settings_fall_back_to_code_defaults_without_db_override():
         assert settings.call_prefixes == ("히나야",)
         assert settings.dm_always_reply is False
         assert settings.always_reply_channel_ids == frozenset()
-        assert settings.public_memory_in_dm is True
-        assert settings.chat_web_search is True
+        assert settings.web_search_backend == "native"
         assert settings.community_lore is True
         assert settings.output_tokens == 1000
         assert settings.gemini_thinking_level == "low"
         assert settings.gemini_fast_thinking_level == "minimal"
         assert settings.gemini_smart_thinking_level == "medium"
-        assert settings.gemini_store_interactions is False
-        assert settings.gemini_store_classifier_interactions is None
-        assert settings.gemini_search_api_mode == "auto"
+        assert settings.gemini_store_scopes == "off"
         assert settings.model_routing_smart_threshold == pytest.approx(2.0)
         assert settings.memory_routing_smart_threshold == pytest.approx(2.0)
         assert settings.channel_context_chars == 6000
@@ -549,7 +526,6 @@ def test_runtime_settings_fall_back_to_code_defaults_without_db_override():
         assert settings.runtime_default_location == ""
     finally:
         store.close()
-
 
 
 def test_runtime_settings_persist_startup_snapshot_for_dashboard(tmp_path: Path):
@@ -624,14 +600,13 @@ def test_runtime_override_is_immediate_and_survives_reload(tmp_path: Path):
         fast_model="fast-startup",
         smart_model="smart-startup",
         channel_context_chars=5000,
-        chat_web_search=True,
+        web_search_backend="native",
         model_routing_smart_threshold=2.0,
         memory_routing_smart_threshold=2.0,
         gemini_thinking_level="low",
         gemini_fast_thinking_level="minimal",
         gemini_smart_thinking_level="medium",
-        gemini_store_interactions=False,
-        gemini_store_classifier_interactions=False,
+        gemini_store_scopes="off",
     )
 
     store = Store.create(str(db))
@@ -640,7 +615,7 @@ def test_runtime_override_is_immediate_and_survives_reload(tmp_path: Path):
     assert settings.set_text("LLM_FAST_MODEL", "fast-runtime") == "fast-runtime"
     assert settings.set_text("LLM_SMART_MODEL", "smart-runtime") == "smart-runtime"
     assert settings.set_text("CHANNEL_CONTEXT_CHARS", "8000") == 8000
-    assert settings.set_text("chat_web_search", "off") is False
+    assert settings.set_text("WEB_SEARCH_BACKEND", "off") == "off"
     assert settings.set_text("CALL_PREFIXES", "히나야, 히나") == ("히나야", "히나")
     assert settings.set_text("ALWAYS_REPLY_CHANNEL_IDS", "10, 20, 10") == frozenset({10, 20})
     assert settings.set_text("MODEL_ROUTING_SMART_THRESHOLD", "1.8") == pytest.approx(1.8)
@@ -648,9 +623,7 @@ def test_runtime_override_is_immediate_and_survives_reload(tmp_path: Path):
     assert settings.set_text("GEMINI_THINKING_LEVEL", "HIGH") == "high"
     assert settings.set_text("GEMINI_FAST_THINKING_LEVEL", "low") == "low"
     assert settings.set_text("GEMINI_SMART_THINKING_LEVEL", "high") == "high"
-    assert settings.set_text("GEMINI_STORE_INTERACTIONS", "on") is True
-    assert settings.set_text("GEMINI_STORE_CLASSIFIER_INTERACTIONS", "on") is True
-    assert settings.set_text("GEMINI_SEARCH_API_MODE", "Generate_Content") == "generate_content"
+    assert settings.set_text("GEMINI_STORE_SCOPES", "all") == "all"
     store.close()
 
     store = Store.create(str(db))
@@ -660,7 +633,7 @@ def test_runtime_override_is_immediate_and_survives_reload(tmp_path: Path):
         assert reloaded.fast_model == "fast-runtime"
         assert reloaded.smart_model == "smart-runtime"
         assert reloaded.channel_context_chars == 8000
-        assert reloaded.chat_web_search is False
+        assert reloaded.web_search_backend == "off"
         assert reloaded.call_prefixes == ("히나야", "히나")
         assert reloaded.always_reply_channel_ids == frozenset({10, 20})
         assert reloaded.model_routing_smart_threshold == pytest.approx(1.8)
@@ -668,18 +641,14 @@ def test_runtime_override_is_immediate_and_survives_reload(tmp_path: Path):
         assert reloaded.gemini_thinking_level == "high"
         assert reloaded.gemini_fast_thinking_level == "low"
         assert reloaded.gemini_smart_thinking_level == "high"
-        assert reloaded.gemini_store_interactions is True
-        assert reloaded.gemini_store_classifier_interactions is True
-        assert reloaded.gemini_search_api_mode == "generate_content"
+        assert reloaded.gemini_store_scopes == "all"
         assert reloaded.source("LLM_MODEL") == "db"
         assert reloaded.source("LLM_FAST_MODEL") == "db"
         assert reloaded.source("LLM_SMART_MODEL") == "db"
         assert reloaded.source("GEMINI_THINKING_LEVEL") == "db"
         assert reloaded.source("GEMINI_FAST_THINKING_LEVEL") == "db"
         assert reloaded.source("GEMINI_SMART_THINKING_LEVEL") == "db"
-        assert reloaded.source("GEMINI_STORE_INTERACTIONS") == "db"
-        assert reloaded.source("GEMINI_STORE_CLASSIFIER_INTERACTIONS") == "db"
-        assert reloaded.source("GEMINI_SEARCH_API_MODE") == "db"
+        assert reloaded.source("GEMINI_STORE_SCOPES") == "db"
         assert reloaded.source("ALWAYS_REPLY_CHANNEL_IDS") == "db"
         assert reloaded.source("CHANNEL_CONTEXT_CHARS") == "db"
         assert reloaded.source("MODEL_ROUTING_SMART_THRESHOLD") == "db"
@@ -878,9 +847,9 @@ def test_runtime_location_can_explicitly_override_env_value_with_empty_string():
         ("GEMINI_THINKING_LEVEL", "extreme"),
         ("GEMINI_FAST_THINKING_LEVEL", "off"),
         ("GEMINI_SMART_THINKING_LEVEL", "max"),
-        ("GEMINI_STORE_INTERACTIONS", "maybe"),
-        ("GEMINI_STORE_CLASSIFIER_INTERACTIONS", "maybe"),
-        ("GEMINI_SEARCH_API_MODE", "legacy"),
+        ("GEMINI_STORE_SCOPES", "maybe"),
+        ("GEMINI_STORE_SCOPES", "all,answer"),
+        ("GEMINI_PDF_SCOPE", "invalid"),
     ],
 )
 def test_runtime_setting_validation_rejects_invalid_values(key: str, value: str):
@@ -891,7 +860,6 @@ def test_runtime_setting_validation_rejects_invalid_values(key: str, value: str)
             settings.set_text(key, value)
     finally:
         store.close()
-
 
 
 def test_runtime_setting_specs_have_operator_descriptions():
@@ -910,7 +878,6 @@ def test_runtime_collection_specs_expose_editor_constraints():
     assert channels.kind == "discord_ids"
     assert channels.maximum == 100
     assert channels.empty_allowed is True
-
 
 
 def test_runtime_scalar_specs_expose_editor_constraints():
@@ -1017,7 +984,6 @@ def test_settings_load_rag_mode_defaults_to_full_and_ignores_old_alias(
         monkeypatch.setenv("RAG_MODE", removed)
         with pytest.raises(ValueError, match="RAG_MODE"):
             Settings.load()
-
 
 
 def test_old_memory_shadow_config_is_read_and_migrated_without_changing_other_settings():
@@ -1145,81 +1111,6 @@ def test_retired_followup_removed_and_all_legacy_writes_rejected():
             for value in values:
                 with pytest.raises(ValueError):
                     settings.set_text(key, value)
-    finally:
-        store.close()
-
-
-def test_code_execution_backend_env_runtime_override_and_reset(monkeypatch, tmp_path: Path):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DISCORD_TOKEN", "token")
-    monkeypatch.setenv("OPENAI_API_KEY", "key")
-    monkeypatch.setenv("CODE_EXECUTION_BACKEND", "Native")
-    base = Settings.load()
-    assert base.code_execution_backend == "native"
-    assert set(RUNTIME_SETTING_SPECS["code_execution_backend"].choices) == {
-        "auto", "native", "delegated",
-    }
-    store = Store.create(":memory:")
-    try:
-        settings = RuntimeSettings(base, store)
-        assert settings.set_text("CODE_EXECUTION_BACKEND", "Delegated") == "delegated"
-        assert settings.code_execution_backend == "delegated"
-        settings.reload()
-        assert settings.code_execution_backend == "delegated"
-        for invalid in ("", "local", "unknown"):
-            with pytest.raises(ValueError):
-                settings.set_text("CODE_EXECUTION_BACKEND", invalid)
-        assert settings.reset("CODE_EXECUTION_BACKEND") == "native"
-        assert settings.code_execution_backend == "native"
-    finally:
-        store.close()
-
-
-@pytest.mark.parametrize("invalid", ["", "local", "unknown"])
-def test_code_execution_backend_rejects_invalid_env(monkeypatch, tmp_path: Path, invalid):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DISCORD_TOKEN", "token")
-    monkeypatch.setenv("OPENAI_API_KEY", "key")
-    monkeypatch.setenv("CODE_EXECUTION_BACKEND", invalid)
-    with pytest.raises(ValueError, match="CODE_EXECUTION_BACKEND"):
-        Settings.load()
-
-
-def test_pdf_scope_and_legacy_transport_migration(monkeypatch, tmp_path):
-    from hina_bot.core.config import migrate_legacy_env_values
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DISCORD_TOKEN", "token")
-    monkeypatch.setenv("OPENAI_API_KEY", "key")
-    monkeypatch.setenv("GEMINI_PDF_TRANSPORT", "AUTO")
-    monkeypatch.setenv("GEMINI_PDF_SCOPE", "Memory, answer, memory")
-    base = Settings.load()
-    assert base.gemini_pdf_transport == "text"
-    assert base.gemini_pdf_scope == "answer,memory"
-    assert migrate_legacy_env_values({"GEMINI_PDF_TRANSPORT": "auto",
-                                      "GEMINI_PDF_SCOPE": "memory,answer"}) == {
-        "GEMINI_PDF_TRANSPORT": "text", "GEMINI_PDF_SCOPE": "answer,memory",
-    }
-    store = Store.create(":memory:")
-    try:
-        store.settings.set_runtime_value("gemini_pdf_transport", '"auto"')
-        store.settings.set_runtime_value("gemini_pdf_scope", '"knowledge, answer"')
-        runtime = RuntimeSettings(base, store)
-        assert runtime.gemini_pdf_transport == "text"
-        assert runtime.gemini_pdf_scope == "answer,knowledge"
-        assert store.settings.runtime_values()["gemini_pdf_transport"] == '"text"'
-        assert store.settings.runtime_values()["gemini_pdf_scope"] == '"answer,knowledge"'
-        assert runtime.set_text("GEMINI_PDF_SCOPE", "answer,memory,decisions,knowledge") == "all"
-        assert runtime.set_text("GEMINI_PDF_TRANSPORT", "PDF") == "pdf"
-        runtime.reload()
-        assert runtime.gemini_pdf_transport == "pdf"
-        for value in ("all,answer", "answer,,memory", "bogus", ""):
-            with pytest.raises(ValueError):
-                runtime.set_text("GEMINI_PDF_SCOPE", value)
-        with pytest.raises(ValueError):
-            runtime.set_text("GEMINI_PDF_TRANSPORT", "auto")
-        assert runtime.reset("GEMINI_PDF_TRANSPORT") == "text"
-        assert runtime.reset("GEMINI_PDF_SCOPE") == "answer,memory"
     finally:
         store.close()
 
@@ -1483,7 +1374,7 @@ def test_related_context_caps_runtime_overrides(monkeypatch, tmp_path):
         runtime = RuntimeSettings(base, store)
         for name, default, maximum in (
             ("channel_related_context_max_chars", 1800, 12000),
-            ("channel_related_context_max_messages", 8, 18),
+            ("channel_related_context_max_messages", 8, 100),
         ):
             assert runtime.set_text(name, "0") == 0
             assert getattr(runtime, name) == 0
@@ -1509,3 +1400,35 @@ def test_retired_context_mode_cannot_override_current_turn_binding(monkeypatch, 
         assert not hasattr(runtime, "context_input_mode")
         store.settings.migrate_memory_read_mode()
         assert "context_input_mode" not in store.settings.runtime_values()
+
+
+def test_all_channel_context_settings_env_runtime_roundtrip(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "token")
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    defaults = _base()
+    example = (Path(__file__).resolve().parents[2] / ".env.example").read_text()
+    for key, spec in CHANNEL_CONTEXT_SETTINGS.items():
+        assert getattr(defaults, key) == spec.default
+        assert f"{key.upper()}={spec.default}\n" in example
+        runtime_spec = RUNTIME_SETTING_SPECS[key]
+        assert (runtime_spec.minimum, runtime_spec.maximum) == (spec.minimum, spec.maximum)
+        monkeypatch.setenv(key.upper(), str(spec.maximum))
+    baseline = Settings.load()
+    with closing(Store.create(":memory:")) as store:
+        runtime = RuntimeSettings(baseline, store)
+        runtime.capture_startup_snapshot()
+        for key, spec in CHANNEL_CONTEXT_SETTINGS.items():
+            assert getattr(baseline, key) == spec.maximum
+            assert runtime.set_text(key, str(spec.minimum)) == spec.minimum
+            assert getattr(RuntimeSettings(baseline, store), key) == spec.minimum
+            for value in (spec.minimum - 1, spec.maximum + 1):
+                with pytest.raises(ValueError):
+                    runtime.set_text(key, str(value))
+            assert runtime.reset(key) == spec.maximum
+
+    for key, spec in CHANNEL_CONTEXT_SETTINGS.items():
+        monkeypatch.setenv(key.upper(), str(spec.maximum + 1))
+        with pytest.raises(ValueError, match=key.upper()):
+            Settings.load()
+        monkeypatch.setenv(key.upper(), str(spec.maximum))

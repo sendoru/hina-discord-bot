@@ -3,7 +3,6 @@
 import asyncio
 import json
 import logging
-import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -19,16 +18,6 @@ from .openrouter_request import openrouter_trace_row
 from .provider_contract import response_usage, stored_interaction_id
 
 _TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens", "cached_tokens", "reasoning_tokens")
-
-
-def _chat_web_search_enabled() -> bool:
-    value = os.getenv("CHAT_WEB_SEARCH", "true").strip().lower()
-    if value in {"1", "true", "yes", "on"}:
-        return True
-    if value in {"0", "false", "no", "off"}:
-        return False
-    logging.getLogger("hina").warning("Invalid CHAT_WEB_SEARCH value; web search disabled")
-    return False
 
 
 def _web_search_calls(response) -> int:
@@ -117,7 +106,7 @@ def _response_diagnostic_fields(response, *, has_visible_text: bool | None = Non
 def _provider_error_fields(exc: BaseException) -> dict:
     """Return only adapter-approved diagnostics; never serialize arbitrary exception strings."""
     fields = {}
-    if getattr(exc, "gemini_api", None) in {"generate_content", "interactions"}:
+    if getattr(exc, "gemini_api", None) == "interactions":
         fields["gemini_api"] = exc.gemini_api
     reference_transport = getattr(exc, "reference_transport", None)
     observations = reference_transport or ()
@@ -414,7 +403,7 @@ class UsageLogger:
                 "model_route_margin", "model_route_reasons", "model_route_policy",
                 "model_route_components", "requested_max_output_tokens",
                 "requested_thinking_level", "requested_total_output_tokens",
-                "code_execution_backend", "code_execution_mode",
+                "code_execution_backend",
                 "semantic_route_mode", "semantic_route_status", "semantic_route_level",
                 "semantic_route_codes", "model_route_decision_source",
                 "model_route_baseline_tier", "routing_classifier_provider",
@@ -453,7 +442,7 @@ class UsageLogger:
             row["web_search_calls"] = web_calls
             row["web_search_used"] = web_calls > 0
             row.update(_url_context_fields(responses))
-            row["api_attempts"] = sum(getattr(item, "_hina_gemini_http_attempts", 1) for item in responses)
+            row["api_attempts"] = len(responses)
 
         async def perform_request():
             response = await client.responses.create(**kwargs)
@@ -484,7 +473,7 @@ class UsageLogger:
                 web_search_calls=web_calls,
                 web_search_used=web_calls > 0,
                 **_url_context_fields(responses),
-                api_attempts=sum(getattr(item, "_hina_gemini_http_attempts", 1) for item in responses),
+                api_attempts=len(responses),
             )
             if cumulative_baseline is not None:
                 row["usage_accounting"] = "gemini_interaction_delta"

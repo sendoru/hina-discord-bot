@@ -46,7 +46,7 @@ async def test_rag_mode_controls_actual_lore_execution_and_context(mode, expect_
             openai_api_key="test",
             model="test-model",
             usage_log_path="",
-            chat_web_search=False,
+            web_search_backend="off",
             rag_mode=mode,
         ),
         client=client,

@@ -78,7 +78,7 @@ async def test_tool_mode_omits_full_lore_and_passes_tool_result_back_to_model(tm
     llm = LLM(Settings(
         discord_token="test", db_path=":memory:",
         provider="openai", model_routing_mode="fixed",
-        routing_classifier_mode="off", chat_web_search=False,
+        routing_classifier_mode="off", web_search_backend="off",
         rag_mode="tool", usage_log_path=str(tmp_path / "usage.jsonl"),
     ), client=client)
     llm.lore_keyword_index = index()
@@ -139,7 +139,7 @@ async def test_answer_timeout_runtime_override_changes_next_request(tmp_path):
     settings = RuntimeSettings(Settings(
         discord_token="test", db_path=":memory:",
         provider="openai", model_routing_mode="fixed",
-        routing_classifier_mode="off", chat_web_search=False,
+        routing_classifier_mode="off", web_search_backend="off",
         rag_mode="off", usage_log_path=str(tmp_path / "usage.jsonl"),
     ), store)
     client = NS(responses=NS(), close=AsyncMock())
@@ -164,7 +164,7 @@ async def test_tool_mode_always_logs_no_call_and_never_injects_static_lore(tmp_p
     llm = LLM(Settings(
         discord_token="test", db_path=":memory:",
         provider="openai", model_routing_mode="fixed",
-        routing_classifier_mode="off", chat_web_search=False,
+        routing_classifier_mode="off", web_search_backend="off",
         rag_mode="tool", usage_log_path=str(tmp_path / "usage.jsonl"),
     ), client=client)
     llm.usage.request = AsyncMock(return_value=NS(
@@ -219,7 +219,7 @@ async def test_provider_failure_is_not_mistaken_for_tool_nonuse(tmp_path):
     llm = LLM(Settings(
         discord_token="test", db_path=":memory:",
         provider="openai", model_routing_mode="fixed",
-        routing_classifier_mode="off", chat_web_search=False,
+        routing_classifier_mode="off", web_search_backend="off",
         rag_mode="tool", usage_log_path=str(tmp_path / "usage.jsonl"),
     ), client=client)
     llm.usage.request = AsyncMock(side_effect=RuntimeError("provider error"))

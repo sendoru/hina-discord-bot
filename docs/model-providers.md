@@ -34,18 +34,10 @@ MEMORY_MAX_OUTPUT_TOKENS=4096
 배포 설정도 직접 갱신하세요. `MEMORY_SESSION_FOLLOWUP`은 제거되며 기존 DB 항목은 시작 시 정리됩니다.
 예전에 사용하던 `MEMORY_PROVIDER`, `MEMORY_MODEL`은 더 이상 읽지 않습니다.
 
-### Gemini 직접 API service tier
+### Gemini 직접 API
 
-`GEMINI_SERVICE_TIER=standard|flex` (기본 `standard`)를 `.env` 또는 Dashboard Runtime에서 설정합니다.
-`flex`는 일반 답변, 기억 생성, knowledge ingest의 직접 Gemini API 요청에 적용되며 Interactions와 GenerateContent의 검색 fallback에서도 유지됩니다. 별도 Decisions API, classifier, output repair, delegated code execution은 기존 Standard 동작을 유지합니다. OpenAI/OpenRouter에는 적용하지 않습니다.
-Flex는 지원되는 유료 모델에서만 사용하세요. 혼잡 시 지연 및 429/503이 증가할 수 있으며 자동 Standard 전환이나 timeout 증가는 하지 않습니다. 기존 timeout과 retry 정책을 유지합니다. [Google Flex 문서](https://ai.google.dev/gemini-api/docs/flex-inference).
-
-### Gemini Google Search API fallback
-
-검색을 포함한 답변의 기본 호출 API는 Interactions입니다. 검색 도구 호환성 문제에 대비해
-`GEMINI_SEARCH_API_MODE=auto|interactions|generate_content`를 런타임에서 선택할 수 있습니다.
-`auto`는 명시된 도구 오류에서만 GenerateContent로 재시도하며, 상세한 트리거·예외·5분
-circuit breaker 규칙은 [runtime-web-search.md](runtime-web-search.md)를 참고하세요.
+Gemini 직접 호출은 Standard 등급과 Interactions API를 사용합니다. 검색 오류 시
+다른 API로 자동 재전송하지 않습니다. OpenRouter의 요청 옵션은 별도입니다.
 
 ## adaptive 모델 라우팅
 
@@ -65,14 +57,8 @@ SMART_MAX_OUTPUT_TOKENS=8192
 MEMORY_MAX_OUTPUT_TOKENS=4096
 GEMINI_FAST_THINKING_LEVEL=minimal
 GEMINI_SMART_THINKING_LEVEL=medium
-# Gemini 전체 호출의 기본값
-GEMINI_STORE_INTERACTIONS=false
-# 필요한 영역만 명시적으로 override합니다. 미선언 시 전역 값을 상속합니다.
-# GEMINI_STORE_ANSWER_INTERACTIONS=false
-# GEMINI_STORE_MEMORY_INTERACTIONS=false
-# GEMINI_STORE_CLASSIFIER_INTERACTIONS=false
-# GEMINI_STORE_OUTPUT_REPAIR_INTERACTIONS=false
-# GEMINI_STORE_KNOWLEDGE_INTERACTIONS=false
+# Gemini 원문 저장: off, all 또는 선택한 호출 영역
+GEMINI_STORE_SCOPES=off
 
 # 선택 사항: off | shadow | active
 ROUTING_CLASSIFIER_MODE=off
@@ -116,7 +102,7 @@ ROUTING_CLASSIFIER_MODE=off
 `ROUTING_CLASSIFIER_MODE`로 작은 classifier를 선택적으로 결합할 수 있습니다. classifier는 한 번의
 요청에서 **추론 난이도**와 **웹 검색 필요성**을 독립적으로 반환합니다.
 
-- `off`: classifier를 호출하지 않고 `chat-v6`를 사용하며, `CHAT_WEB_SEARCH=true`라면 모든 일반 답변에 웹 검색 도구를 `auto`로 제공합니다 (`required` 강제도 적용하지 않음).
+- `off`: classifier를 호출하지 않고 `chat-v6`를 사용하며, 웹 검색이 활성화돼 있으면 모든 일반 답변에 웹 검색 도구를 `auto`로 제공합니다 (`required` 강제도 적용하지 않음).
 - `shadow`: 실제 답변은 baseline을 유지하고 classifier가 제안한 model/web 결과만 백그라운드 telemetry에
   기록합니다. 비용은 발생하지만 답변 경로는 기다리지 않습니다.
 - `active`: classifier 결과를 실제 model/web 선택에 사용합니다. 정책명은 `chat-hybrid-v6`입니다.
@@ -246,7 +232,7 @@ MEMORY_MAX_OUTPUT_TOKENS=4096
 
 Gemini는 Interactions API를 직접 사용합니다. 현재 메시지에 URL이 포함되거나 Google Search를 허용한 답변에는
 `url_context`를 함께 제공할 수 있으며, 실제 링크 조회는 모델이 판단합니다.
-`CHAT_WEB_SEARCH=true`일 때 검색이 필요한 일반 답변은
+웹 검색이 활성화됐을 때 검색이 필요한 일반 답변은
 내부 `web_search` 요청을 Interactions API의 `google_search` 도구로 변환합니다.
 검색·코드 실행·로컬 함수가 함께 있어도 Interactions API에 전달하며, 검색·코드 실행은 서버가 처리하고
 로컬 함수 호출만 클라이언트가 이어서 실행합니다. `required` 검색은 지침으로 요청하고
@@ -282,17 +268,9 @@ adaptive에서는 기존 fast 모델, fixed에서는 기존 고정 모델에 최
 Google managed code execution을 실행합니다. thinking은 해당 모델의 기존 설정이 minimal이면
 minimal, 그 외에는 low로 제한합니다. 별도의 사전 분류/Decision 호출은 없습니다.
 
-런타임 `CODE_EXECUTION_BACKEND` (.env 또는 Dashboard → Runtime → Search & Tools):
-
-| 값 | Gemini 동작 |
-| --- | --- |
-| auto (기본) | 호환 입력은 native, 비호환 미디어는 delegated |
-| native | 내장 도구만 제공. 오디오 등 비호환 입력에서는 코드 실행만 제외 |
-| delegated | 호환 여부와 무관하게 별도 계산 호출 함수만 제공. 실제 호출 시에만 추가 비용 발생 |
-
-명시적 backend는 다른 backend로 자동 강등하지 않습니다. 설정은 다음 답변부터 적용되고,
-OpenAI/OpenRouter에는 영향을 주지 않습니다. 로컬 실행은 별도 후속 작업으로, 현재 local은
-허용값이 아닙니다. usage에는 선택된 답변 backend와 설정 mode가 기록됩니다.
+코드 실행 방식은 자동 선택합니다. 일반 Gemini 요청에서는 native, Answer PDF
+또는 비호환 오디오 입력에서는 delegated를 사용합니다. OpenAI/OpenRouter 동작은
+변경하지 않으며, usage에는 실제 선택된 backend가 기록됩니다.
 
 위임 호출은 원래 미디어, 전체 대화 문맥, 다른 도구, interaction ID를 전달하지 않고
 저장 설정을 false로 지정합니다. 답변당 최대 2회, 동시 최대 4회, 20초와 기존 답변
@@ -401,17 +379,16 @@ provider 선택은 실제 Discord 답변, 장기 기억 요약, runtime knowledg
 `hina-eval`에 적용됩니다. 기존 `hina-lore extract`/`verify-web` 파이프라인과
 `scripts/run_prompt_injection_eval.py`는 아직 OpenAI 전용 보조 도구입니다.
 
-웹 검색은 각 provider의 기능과 과금 정책을 따릅니다. `CHAT_WEB_SEARCH=false`로 공통 검색 사용을 끌 수
+웹 검색은 각 provider의 기능과 과금 정책을 따릅니다. `WEB_SEARCH_BACKEND=off`로 공통 검색 사용을 끌 수
 있습니다. provider나 모델을 바꾼 뒤에는 주요 eval과 실제 Discord smoke test를 다시 실행하는 것을
 권장합니다.
 
 ## Native PDF context transport (P9)
 
-`GEMINI_PDF_TRANSPORT=text|pdf` defaults to text. An old auto value
-is migrated to text because that was its effective behavior.
-`GEMINI_PDF_SCOPE=all` accepts comma-separated selections from
-answer, memory, knowledge, decisions. Startup, stored runtime overrides
-and environment normalization share the same canonical parser.
+`GEMINI_PDF_SCOPE=off` defaults to text. `all` enables PDF for all eligible
+operations; a comma-separated selection from answer, memory, knowledge, decisions
+enables only those scopes. Startup, stored runtime overrides and environment
+normalization share the same canonical parser.
 `GEMINI_PDF_FONT` remains a local TrueType font path (restart required);
 no new profile or per-section switches are introduced. The existing GEMINI-prefixed
 keys apply to both native Gemini and explicit OpenRouter Gemini models that
@@ -455,12 +432,10 @@ Stateless continuations reuse the prepared document and original logical input.
 Stored continuations do not reattach the original images or audio.
 Changing runtime config affects subsequent requests.
 
-With CODE_EXECUTION_BACKEND=auto, enabling PDF for Answer selects delegated
-computation even on local encoding fallback; audio also selects delegated.
-Explicit native preserves compatible text transport. Explicit delegated keeps its
-existing meaning. A late body guard fallback retains the selected backend for
-that turn to preserve continuation consistency. No extra classifier or paid
-shadow traffic. OpenRouter keeps its own existing tool backend and does not
+Enabling PDF for Answer automatically selects delegated computation even on local
+encoding fallback; audio also selects delegated. A late body guard fallback retains
+the selected backend for that turn to preserve continuation consistency.
+No extra classifier or paid shadow traffic. OpenRouter keeps its own existing tool backend and does not
 enable Gemini native or delegated code execution merely because PDF is selected.
 
 OpenRouter uses the same prepared reference projection, instruction validation,
@@ -547,7 +522,7 @@ consolidation failure without exposing source text.
 | 이미지·음성·PDF | `vision`과 각 adapter가 입력 형태를 처리한다. OpenAI 참고 이미지 모델 목록에서 미확인과 미지원을 구별하며, 지원이 확인된 경우에만 참고 이미지를 추가한다. PDF 변환 및 원본 복원은 `pdf_transport`가 소유하고, 각 adapter가 API별 전송 형식을 담당한다. |
 | 도구·위임 실행 | `managed_tools`의 지원 값은 adapter가 표현할 수 있는 선언을 뜻한다. 개별 모델의 도구 지원은 미확인이다. `delegated_code_execution`은 현재 Gemini client와 기존 fast/fixed 예산을 사용한다. |
 | 응답·재시도 | `usage`는 Responses 형태의 usage를 집계한다. 저장된 Gemini interaction ID를 도구 루프와 공유해 누적 사용량의 차이를 기록한다. 답변의 503 재시도 예산은 턴 단위이며 OpenAI 함수 결과 재전송은 같은 모델을 사용한다. |
-| 후속 요청 | `local_tools`가 OpenAI 암호화 reasoning과 출력 순서, Gemini 저장 ID 또는 원래 단계를 보존한다. Gemini adapter가 Interactions/GenerateContent 선택을 고정한다. |
+| 후속 요청 | `local_tools`가 OpenAI 암호화 reasoning과 출력 순서, Gemini 저장 ID 또는 원래 단계를 보존한다. Gemini adapter는 Interactions만 사용한다. |
 | native Decisions | `decisions`와 `retrieval_decisions`가 후보 검증, 배치 한도, deadline, egress 및 전체 fallback을 소유한다. 일반 생성 요청 옵션과 분리된다. |
 
 OpenRouter는 기존 adapter를 사용한다. 이 경계는 provider 간 자동 전송, 모델별 도구 검색 또는 operation별 라우팅을 추가하지 않는다.
@@ -693,3 +668,24 @@ editable, but resetting them independently while a provider route override is
 active is rejected to avoid inheriting a model from a different provider.
 A persisted incomplete route or missing credential fails startup explicitly;
 restore the credential or remove the entire route override before restarting.
+
+## 설정 통합 마이그레이션
+
+기존 환경과 DB를 백업한 뒤 기존 `.env`를 유지한 상태로 새 봇을 먼저 시작하세요.
+시작 시 `runtime_config`와 `runtime_config_startup`의 폐기된 키를 제거하고,
+기존 저장 및 검색 정책을 새 값으로 통합합니다. 이후 `hina-env-normalize --write`로
+기존 `.env`를 정리할 수 있습니다. `hina-env-export`도 업그레이드 전 DB를 읽을 수
+있습니다.
+
+- `PUBLIC_SERVER_MEMORY_IN_DM`는 본인 DM에서 항상 허용되며 기존 소유권,
+  서버 allowlist, memory/chatlog read gate 및 원문 열람 권한은 유지합니다.
+- `GEMINI_SERVICE_TIER`, `GEMINI_SEARCH_API_MODE`, `CODE_EXECUTION_BACKEND`는
+  각각 Standard, Interactions, 자동 backend 선택으로 고정합니다.
+- 예전 `CHAT_WEB_SEARCH=false`는 `WEB_SEARCH_BACKEND=off`로,
+  `AUDIO_INPUT_ENABLED=off`는 `AUDIO_MAX_ATTACHMENTS=0`으로 변환합니다.
+- 이전 Gemini 저장의 전역/영역별 값을 `GEMINI_STORE_SCOPES`로 합칩니다.
+  명시적 저장 해제 영역을 유지합니다.
+- 이전 `GEMINI_PDF_TRANSPORT=text|auto`는 `GEMINI_PDF_SCOPE=off`로,
+  `pdf`는 기존 선택 범위로 변환합니다. 이전 비활성화 시의 선택 범위는
+  더 이상 별도로 저장하지 않습니다. 기존 환경에서 transport 키 없이 scope만
+  지정했다면 새 버전에서는 활성화 범위로 해석되므로, 비활성화를 원하면 `off`로 설정하세요.

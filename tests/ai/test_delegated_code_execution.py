@@ -135,30 +135,7 @@ def test_delegated_model_settings(mode, fixed_level, fast_level, expected):
     assert delegated_model_settings(config) == expected
 
 
-@pytest.mark.parametrize(("provider", "mode", "audio", "pdf", "expected"), [
-    ("gemini", "native", False, False, "native"),
-    ("gemini", "native", True, False, "none"),
-    ("gemini", "native", False, True, "none"),
-    ("gemini", "native", True, True, "none"),
-    ("gemini", "delegated", False, False, "delegated"),
-    ("gemini", "delegated", True, False, "delegated"),
-    ("gemini", "delegated", False, True, "delegated"),
-    ("openai", "delegated", True, True, "native"),
-    ("openrouter", "delegated", False, False, "none"),
-])
-def test_explicit_backend(provider, mode, audio, pdf, expected):
-    assert code_execution_backend(
-        provider, mode=mode, has_audio=audio, has_pdf=pdf,
-    ) == expected
-
-
-def test_unimplemented_backend_is_rejected():
-    with pytest.raises(ValueError):
-        code_execution_backend("gemini", mode="local")
-
-
 def test_auto_keeps_delegated_when_pdf_requested_but_encoding_failed():
     assert code_execution_backend("gemini", pdf_requested=True, has_pdf=False) == "delegated"
-    assert code_execution_backend("gemini", mode="native", pdf_requested=True) == "native"
     assert code_execution_backend("gemini", pdf_requested=False) == "native"
     assert code_execution_backend("openai", pdf_requested=True) == "native"

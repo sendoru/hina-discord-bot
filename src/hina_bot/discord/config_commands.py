@@ -5,6 +5,7 @@ import logging
 import discord
 from discord import app_commands
 
+from hina_bot.core.channel_context_config import CHANNEL_CONTEXT_SETTINGS
 from hina_bot.core.runtime_config import RuntimeSettings
 
 from .scope_targets import command_target_scope
@@ -33,12 +34,13 @@ def apply_runtime_setting_side_effects(client, key: str) -> None:
         client.recent.ttl = client.settings.recent_context_window_minutes * 60
         # Previously hydrated channels must be reloaded when the window expands.
         client.recent.clear_all()
-    elif key == "channel_context_chars":
-        client.recent.budget = client.settings.channel_context_chars
-    elif key == "channel_related_context_max_chars":
-        client.recent.related_max_chars = client.settings.channel_related_context_max_chars
-    elif key == "channel_related_context_max_messages":
-        client.recent.related_max_messages = client.settings.channel_related_context_max_messages
+    elif key in CHANNEL_CONTEXT_SETTINGS:
+        attr = CHANNEL_CONTEXT_SETTINGS[key].recent_attr
+        if attr is not None:
+            setattr(client.recent, attr, getattr(client.settings, key))
+            if attr == "limit":
+                # Rebuild deques and hydrate the new candidate window on demand.
+                client.recent.clear_all()
     elif key in {"external_context_policy", "always_reply_channel_ids"}:
         # Direct-trigger provenance changes when either the privacy policy or implicit guild
         # trigger set changes. Do not let rows classified under the old policy survive.

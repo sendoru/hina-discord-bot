@@ -14,6 +14,7 @@ from hina_bot.core.config import (
     migrate_openrouter_reasoning_rows,
 )
 from hina_bot.core.db_connections import open_readonly
+from hina_bot.core.retired_config import RETIRED_RUNTIME_KEYS, migrate_simplified_rows
 from hina_bot.core.runtime_config import (
     OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY,
     RUNTIME_SETTING_SPECS,
@@ -30,7 +31,7 @@ from .env_template import (
 )
 
 
-def _runtime_to_env(attr: str, encoded: str) -> str | None:
+def _runtime_to_env(attr: str, encoded: str) -> str:
     spec = RUNTIME_SETTING_SPECS[attr]
     try:
         value = decode_runtime_value(spec, encoded)
@@ -39,8 +40,6 @@ def _runtime_to_env(attr: str, encoded: str) -> str | None:
 
     if spec.kind == "openrouter_request_options":
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-    if spec.kind == "optional_bool":
-        return None if value is None else str(value).lower()
     if spec.kind == "bool":
         return str(value).lower()
     if spec.kind == "prefixes":
@@ -50,7 +49,7 @@ def _runtime_to_env(attr: str, encoded: str) -> str | None:
     return str(value)
 
 
-def _read_runtime_db(db_path: Path) -> tuple[dict[str, str], dict[str, str]]:
+def _read_runtime_db(db_path: Path, env=None) -> tuple[dict[str, str], dict[str, str]]:
     db = open_readonly(db_path)
     try:
         # One consistent snapshot even if runtime settings are being changed.
@@ -76,7 +75,7 @@ def _read_runtime_db(db_path: Path) -> tuple[dict[str, str], dict[str, str]]:
                 and attr in {OPENROUTER_OPTIONS_FILE_SNAPSHOT_KEY, "_openrouter_provider_preferences_from_file"}
             ):
                 continue
-            if attr not in RUNTIME_SETTING_SPECS and attr not in LEGACY_OPENROUTER_EFFORT_KEYS:
+            if attr not in RUNTIME_SETTING_SPECS and attr not in LEGACY_OPENROUTER_EFFORT_KEYS and attr not in RETIRED_RUNTIME_KEYS:
                 raise ValueError(f"Unknown runtime setting in {table}: {attr}")
             result[attr] = str(row["value"])
         if legacy is not None and "openrouter_request_options" not in result:
@@ -86,6 +85,7 @@ def _read_runtime_db(db_path: Path) -> tuple[dict[str, str], dict[str, str]]:
     startup_values = decode(startup, "runtime_config_startup")
     override_values = decode(overrides, "runtime_config")
     migrate_openrouter_reasoning_rows(startup_values, override_values)
+    migrate_simplified_rows(startup_values, override_values, env=env, prefer_env=False)
     return startup_values, override_values
 
 
@@ -95,11 +95,10 @@ def export_env(
     """Priority: DB override > startup snapshot > explicit .env > template."""
     existing = parse_values(read_text(env_path))
     template = read_text(template_path)
-    startup, overrides = _read_runtime_db(db_path)
+    startup, overrides = _read_runtime_db(db_path, env=existing)
     # An effective DB value supersedes the startup file, which may no longer be mounted.
     has_openrouter_snapshot = "openrouter_request_options" in startup.keys() | overrides.keys()
     values = migrate_dotenv_values(existing, migrate_openrouter=not has_openrouter_snapshot)
-    disabled: set[str] = set()
 
     for attr, spec in RUNTIME_SETTING_SPECS.items():
         if attr in overrides:
@@ -112,16 +111,9 @@ def export_env(
         # Export the captured effective JSON, not a reference that could override it.
         if spec.kind == "openrouter_request_options":
             values["OPENROUTER_REQUEST_OPTIONS_FILE"] = ""
-        if value is None:
-            values.pop(spec.env_name, None)
-            disabled.add(spec.env_name)
-        else:
-            values[spec.env_name] = value
-            disabled.discard(spec.env_name)
+        values[spec.env_name] = value
 
-    rendered, template_keys = render_template(
-        template, values, disabled=frozenset(disabled)
-    )
+    rendered, template_keys = render_template(template, values)
     missing = {spec.env_name for spec in RUNTIME_SETTING_SPECS.values()} - template_keys
     if missing:
         raise ValueError(f"Runtime settings missing from template: {sorted(missing)}")

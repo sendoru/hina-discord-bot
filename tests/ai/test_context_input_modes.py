@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from hina_bot.ai.context_input import build_context_input
-from hina_bot.ai.providers import _gemini_generate_content_contents, _gemini_input
+from hina_bot.ai.providers import _gemini_input
 from hina_bot.ai.reference_context_blocks import read_reference_context
 
 
@@ -74,7 +74,6 @@ def test_stored_history_remains_reference_data_and_never_creates_model_steps():
     assert history[1]["assistant_reply"]["content"] == "reply"
     assert history[1]["assistant_reply"]["provenance_class"] == "reference_derived"
     assert [step["type"] for step in _gemini_input(payload)] == ["user_input", "user_input"]
-    assert all(step["role"] == "user" for step in _gemini_generate_content_contents(payload))
 
 
 def test_current_speaker_binding_is_mandatory():

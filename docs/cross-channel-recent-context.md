@@ -19,10 +19,9 @@ disclosure boundary.
      Re-resolve the guild/channel and recheck permissions after asynchronous membership
      reads. Run other context I/O before permission discovery so history selection
      begins without an intervening await.
-   - **Owner DM:** when `PUBLIC_SERVER_MEMORY_IN_DM=true`, admit that user's
+   - **Owner DM:** admit that user's
      retained completed guild exchanges from both public and private text channels,
-     public/private threads, and forum posts. The historic setting name is retained
-     for compatibility. No `shared_calls`, `exportable`, capture-public marker,
+     public/private threads, and forum posts. No `shared_calls`, `exportable`, capture-public marker,
      or live Discord membership/channel lookup is required. The operation reads
      locally retained personal exchanges, not Discord originals, so it also works
      if the source is archived, deleted, or the user/bot has left. An explicit

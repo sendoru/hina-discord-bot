@@ -39,7 +39,7 @@ def settings(**overrides):
         "routing_classifier_model": "classifier",
         "routing_classifier_api_key": "classifier-key",
         "usage_log_path": "",
-        "chat_web_search": True,
+        "web_search_backend": "native",
     }
     values.update(overrides)
     return Settings(**values)

@@ -14,13 +14,13 @@
 {%- endmacro %}
 {% macro setting_title(row) -%}
 <div class="runtime-config-setting-title">
-  <strong>{{ row.env_name }}</strong>
+  <strong>{{ row.label or row.env_name }}</strong>
   <button type="button" class="runtime-config-help-toggle"
           data-runtime-config-help-toggle="{{ row.key }}"
           aria-controls="runtime-config-help-{{ row.key }}" aria-expanded="false"
           aria-label="Show help for {{ row.env_name }}">ⓘ</button>
 </div>
-<small class="runtime-config-setting-meta"><code>{{ row.key }}</code> · {{ row.kind }}</small>
+<small class="runtime-config-setting-meta"><code>{{ row.env_name if row.label else row.key }}</code> · {{ row.kind }}</small>
 <div class="runtime-command-status" data-runtime-command-status role="status" aria-live="polite" hidden></div>
 {%- endmacro %}
 {% macro reset_cell(row) -%}
@@ -94,7 +94,7 @@
           {{ reset_cell(row) }}
         </tr>
         {% else %}
-        <tr role="row" id="runtime-setting-{{ row.key }}" data-runtime-config-key="{{ row.key }}" data-runtime-config-setting-row data-runtime-config-search="{{ (row.env_name ~ ' ' ~ row.key ~ ' ' ~ row.kind ~ ' ' ~ row.help_description) | lower }}" {% if not row.is_collection %}data-runtime-config-editor{% endif %}>
+        <tr role="row" id="runtime-setting-{{ row.key }}" data-runtime-config-key="{{ row.key }}" data-runtime-config-setting-row data-runtime-config-search="{{ (row.env_name ~ ' ' ~ row.key ~ ' ' ~ row.label ~ ' ' ~ row.kind ~ ' ' ~ row.help_description) | lower }}" {% if not row.is_collection %}data-runtime-config-editor{% endif %}>
           <td role="cell" class="runtime-config-setting">
             {{ setting_title(row) }}
           </td>

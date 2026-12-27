@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 from threading import BoundedSemaphore
 
-from hina_bot.core.config import CODE_EXECUTION_BACKENDS
-
 from .local_tools import LocalToolError, LocalToolRegistry, LocalToolSpec
 from .vision import VISION_REQUEST_ACTIVE
 
@@ -49,17 +47,15 @@ COMPUTATION_SPEC = LocalToolSpec(
 
 
 def code_execution_backend(
-    provider: str, *, mode: str = "auto", has_audio=False, has_pdf=False, pdf_requested=False,
+    provider: str, *, has_audio=False, has_pdf=False, pdf_requested=False,
 ) -> str:
-    """Choose one backend; explicit Gemini modes never switch to another backend."""
-    if mode not in CODE_EXECUTION_BACKENDS:
-        raise ValueError("Unsupported code execution backend")
+    """Select the compatible backend for the current input."""
     if provider != "gemini":
         return "native" if provider == "openai" else "none"
-    if mode == "delegated" or (mode == "auto" and pdf_requested):
+    if pdf_requested:
         return "delegated"
     if has_audio or has_pdf:
-        return "none" if mode == "native" else "delegated"
+        return "delegated"
     return "native"
 
 

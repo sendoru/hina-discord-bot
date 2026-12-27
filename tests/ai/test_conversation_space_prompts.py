@@ -59,7 +59,7 @@ async def test_answer_uses_exactly_one_space_prompt_without_changing_relationshi
             discord_token="test",
             openai_api_key="test",
             special_dm_user_id=100,
-            chat_web_search=False,
+            web_search_backend="off",
         ),
         client=client,
     )

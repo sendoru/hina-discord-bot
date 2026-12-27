@@ -130,7 +130,7 @@ def test_export_db_precedence_and_startup_only_env(tmp_path):
                 openai_api_key="key",
                 model="startup-model",
                 output_repair_timeout_seconds=2.5,
-                gemini_store_answer_interactions=None,
+                gemini_store_scopes="off",
             ),
             store,
         )
@@ -150,8 +150,8 @@ def test_export_db_precedence_and_startup_only_env(tmp_path):
     assert exported["OUTPUT_REPAIR_MODE"] == "conservative"
     assert exported["OUTPUT_REPAIR_TIMEOUT_SECONDS"] == "2.5"
     assert "GEMINI_STORE_ANSWER_INTERACTIONS" not in exported
-    assert "# GEMINI_STORE_ANSWER_INTERACTIONS=false" in rendered
-    assert not dropped
+    assert exported["GEMINI_STORE_SCOPES"] == "off"
+    assert dropped == {"GEMINI_STORE_ANSWER_INTERACTIONS"}
     assert count > 0
     assert override_count == 3
     assert json.loads(exported["OPENROUTER_REQUEST_OPTIONS"]) == {
@@ -170,7 +170,7 @@ def test_export_db_precedence_and_startup_only_env(tmp_path):
     assert export_main([*argv, "--output", str(env), "--force"]) == 2
 
 
-def test_export_db_optional_bool_true_false_and_inherit(tmp_path):
+def test_export_db_store_scopes_roundtrip(tmp_path):
     env = tmp_path / ".env"
     env.write_text(
         "GEMINI_STORE_MEMORY_INTERACTIONS=true\nDATABASE_PATH=d.sqlite3\n",
@@ -182,12 +182,12 @@ def test_export_db_optional_bool_true_false_and_inherit(tmp_path):
     try:
         settings = RuntimeSettings(Settings(discord_token="token"), store)
         settings.capture_startup_snapshot()
-        settings.set_text("GEMINI_STORE_MEMORY_INTERACTIONS", "off")
+        settings.set_text("GEMINI_STORE_SCOPES", "memory")
         rendered, _, _, _ = export_env(env, template, tmp_path / "d.sqlite3")
-        assert parse_values(rendered)["GEMINI_STORE_MEMORY_INTERACTIONS"] == "false"
-        settings.set_text("GEMINI_STORE_MEMORY_INTERACTIONS", "inherit")
+        assert parse_values(rendered)["GEMINI_STORE_SCOPES"] == "memory"
+        settings.reset("GEMINI_STORE_SCOPES")
         rendered, _, _, _ = export_env(env, template, tmp_path / "d.sqlite3")
-        assert "GEMINI_STORE_MEMORY_INTERACTIONS" not in parse_values(rendered)
+        assert parse_values(rendered)["GEMINI_STORE_SCOPES"] == "off"
     finally:
         store.close()
 

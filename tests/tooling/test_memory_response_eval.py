@@ -170,7 +170,7 @@ def _args(path, **overrides):
 def _factory(calls, **client_options):
     def make_llm(mode):
         llm = LLM(Settings(discord_token="test", openai_api_key="test",
-                           personal_memory_read_mode=mode, chat_web_search=False),
+                           personal_memory_read_mode=mode, web_search_backend="off"),
                   client=_client(calls, **client_options))
 
         async def select_all(*, candidates, **kwargs):
@@ -283,7 +283,7 @@ def test_cli_settings_pin_the_read_mode_and_turn_off_web_search(monkeypatch):
     settings = _settings(args, "decision")
 
     assert args.modes == ("decision",)
-    assert (settings.personal_memory_read_mode, settings.chat_web_search) == ("decision", False)
+    assert (settings.personal_memory_read_mode, settings.web_search_backend) == ("decision", "off")
     with pytest.raises(SystemExit):
         _parser().parse_args(["--modes", "shadow"])
 

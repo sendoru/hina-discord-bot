@@ -3,6 +3,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
+import pytest
+
 from hina_bot.core.config import Settings
 from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
@@ -153,7 +155,10 @@ class ContextBudgetTests(unittest.TestCase):
         self.assertEqual(row["context_kind"], "channel_ambient")
 
     def test_all_channel_context_sources_share_one_budget(self):
-        recent = TargetAwareRecentMessages(limit=30, budget=100, store=self.store)
+        recent = TargetAwareRecentMessages(
+            limit=30, budget=100, reply_max_chars=40, target_basic_max_chars=30,
+            store=self.store,
+        )
         scope = Scope(1, 10, 200)
         recent.add(scope, 1, "B", "현재 채널 문맥 A" * 8, direct_trigger=True)
         recent.add(scope, 2, "B", "현재 채널 문맥 B" * 8, direct_trigger=True)
@@ -186,6 +191,22 @@ class ContextBudgetTests(unittest.TestCase):
         self.assertTrue(any(row.get("context_kind") == "replied_message" for row in rows))
         self.assertTrue(any(row.get("context_kind") == "target_user_history" for row in rows))
         self.assertTrue(any(row.get("context_kind") == "speaker_thread" for row in rows))
+        assert {row["context_kind"]: len(row["content"]) for row in rows} == {
+            "replied_message": 40, "target_user_history": 30, "speaker_thread": 30,
+        }
+
+        # No hidden reservation for later lanes if higher priority consumes the shared cap.
+        recent.reply_max_chars = 100
+        recent.target_basic_max_chars = 100
+        reply_token = REPLY_CONTEXT.set(({
+            "message_id": "90", "context_kind": "replied_message",
+            "content": "x" * 100, "role": "user",
+        },))
+        try:
+            rows = recent.context(scope, 99)
+        finally:
+            REPLY_CONTEXT.reset(reply_token)
+        assert [row["context_kind"] for row in rows] == ["replied_message"]
 
 
 class UnifiedPersonalHistoryTests(unittest.TestCase):
@@ -407,3 +428,53 @@ def test_implicit_side_delivery_remains_related_when_origin_is_outside_buffer():
     )
     rows = recent.context(scope, 99, bot_user_id=99)
     assert [row["context_kind"] for row in rows] == ["speaker_related", "speaker_thread"]
+
+
+@pytest.mark.parametrize("lane,kind", [
+    ("thread", "speaker_thread"), ("related", "speaker_related"), ("ambient", "channel_ambient"),
+])
+def test_ordinary_lanes_have_hard_independent_caps(lane, kind):
+    recent = TargetAwareRecentMessages(budget=1000, max_messages=10, **{
+        f"{lane}_max_chars": 150, f"{lane}_max_messages": 2,
+    })
+    current = Scope(1, 10, 100)
+    other = Scope(1, 10, 200)
+    for mid in range(1, 6):
+        recent.add(other if lane == "ambient" else current, mid, "user", "x" * 100,
+                   direct_trigger=lane == "thread")
+    rows = recent.context(current, 99)
+    assert [row["context_kind"] for row in rows] == [kind, kind]
+    assert [row["message_id"] for row in rows] == [4, 5]
+    assert sum(len(row["content"]) for row in rows) == 150
+    assert rows[0]["truncated"]
+    setattr(recent, f"{lane}_max_chars", 1000)
+    assert len(recent.context(current, 99)) == 2
+    setattr(recent, f"{lane}_max_messages", 0)
+    assert recent.context(current, 99) == []
+
+
+def test_unused_shared_budget_does_not_raise_a_lane_cap_and_message_limit_is_shared():
+    recent = TargetAwareRecentMessages(
+        budget=1000, max_messages=3, thread_max_chars=300,
+        related_max_chars=300, ambient_max_chars=300,
+    )
+    current = Scope(1, 10, 100)
+    other = Scope(1, 10, 200)
+    recent.add(current, 1, "A", "x" * 20, direct_trigger=True)
+    recent.add(current, 2, "A", "y" * 200)
+    recent.add(other, 3, "B", "z" * 300)
+    recent.add(other, 4, "B", "z" * 300)
+    rows = recent.context(current, 99)
+    assert [row["message_id"] for row in rows] == [1, 2, 4]
+    assert sum(len(row["content"]) for row in rows) == 520
+    recent.max_messages = 2
+    assert [row["message_id"] for row in recent.context(current, 99)] == [1, 2]
+    recent.max_messages = 0
+    assert recent.context(current, 99) == []
+
+
+def test_related_config_is_not_limited_to_a_third_of_remaining_budget():
+    recent = TargetAwareRecentMessages(budget=1000, related_max_chars=800)
+    scope = Scope(1, 10, 100)
+    recent.add(scope, 1, "A", "x" * 1000)
+    assert len(recent.context(scope, 99)[0]["content"]) == 800

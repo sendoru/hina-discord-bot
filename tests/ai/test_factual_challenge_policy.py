@@ -12,7 +12,7 @@ from hina_bot.ai.rp_output_policy import (
 
 def _pipeline(*, web_search: bool = True):
     llm = object.__new__(InformationPipeline)
-    llm.settings = SimpleNamespace(chat_web_search=web_search)
+    llm.settings = SimpleNamespace(web_search_backend="native" if web_search else "off")
     return llm
 
 

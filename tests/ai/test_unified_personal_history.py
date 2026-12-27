@@ -13,8 +13,8 @@ from hina_bot.core.store import Store
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("dm,enabled", [(False, True), (True, True), (True, False)])
-async def test_runtime_uses_one_authorized_history_snapshot(dm, enabled, monkeypatch):
+@pytest.mark.parametrize("dm", [False, True])
+async def test_runtime_uses_one_authorized_history_snapshot(dm, monkeypatch):
     payloads = []
 
     def handler(request):
@@ -29,8 +29,7 @@ async def test_runtime_uses_one_authorized_history_snapshot(dm, enabled, monkeyp
 
     client = AsyncOpenAI(api_key="test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     llm = LLM(Settings(discord_token="test", openai_api_key="test", model="test-model",
-                       usage_log_path="", chat_web_search=False, routing_classifier_mode="off",
-                       public_memory_in_dm=enabled), client=client)
+                       usage_log_path="", web_search_backend="off", routing_classifier_mode="off"), client=client)
     llm.lore = LoreIndex([])
     store = Store.create(":memory:", history_turns=5)
     current = Scope(None if dm else 1, 10, 100)
@@ -61,22 +60,20 @@ async def test_runtime_uses_one_authorized_history_snapshot(dm, enabled, monkeyp
         field = "conversation_history" if dm else "personal_recent_conversation"
         rows = context[field]
         expected = [current.conversation]
-        if enabled:
-            expected.append(source.conversation)
-            if dm:
-                expected.extend([source.conversation, another.conversation, private.conversation])
+        expected.append(source.conversation)
+        if dm:
+            expected.extend([source.conversation, another.conversation, private.conversation])
         assert [row["source"] for row in rows] == expected
         assert all(row["user_message"]["author_user_id"] == "100" for row in rows)
         assert all(row["assistant_reply"]["reply_target_user_id"] == "100" for row in rows)
-        assert ("비공개일 때 질문" in str(rows)) is (dm and enabled)
-        assert ("비공개 스레드 질문" in str(rows)) is (dm and enabled)
+        assert ("비공개일 때 질문" in str(rows)) is dm
+        assert ("비공개 스레드 질문" in str(rows)) is dm
         assert "타인의 비공개 대화" not in str(rows)
         assert "unrelated-third-party-ambient-text" not in str(context)
         assert not context.get("public_server_context")
         assert len(reads) == 1
         assert rows[0]["scope_relation"] == "current_channel"
-        if enabled:
-            assert rows[1]["scope_relation"] == ("owner_guild_in_dm" if dm else "same_server_other_channel")
+        assert rows[1]["scope_relation"] == ("owner_guild_in_dm" if dm else "same_server_other_channel")
     finally:
         store.close()
         await client.close()

@@ -117,7 +117,7 @@ async def test_all_operations(wire, tmp_path):
     settings = Settings(discord_token="fixture", provider="openrouter", model=MODEL, fast_model=MODEL,
                         openrouter_request_options=options, openrouter_affinity_secret="fixture",
                         routing_classifier_provider="openrouter",
-                        routing_classifier_model=MODEL, chat_web_search=False, usage_log_path=str(path))
+                        routing_classifier_model=MODEL, web_search_backend="off", usage_log_path=str(path))
     client = OpenRouterClient("fixture", settings=settings)
     store = Store.create(":memory:")
     bot = LLM(settings, client=client)
@@ -248,7 +248,7 @@ async def test_local_web_exhaustion_and_tool_free_regeneration(wire, monkeypatch
     settings = Settings(
         discord_token="fixture", provider="openrouter", model=MODEL, usage_log_path="",
         model_routing_mode="fixed", routing_classifier_mode="active", output_repair_mode="off",
-        chat_web_search=True, web_search_backend="local", url_context_backend="local",
+        web_search_backend="local", url_context_backend="local",
         brave_search_api_key="fixture", web_tool_max_calls=2, local_tool_max_rounds=3,
     )
     client = OpenRouterClient("fixture", settings=settings)
@@ -319,7 +319,7 @@ async def test_read_url_image_on_openrouter_wire(wire, monkeypatch):
     monkeypatch.setattr(local_web_tools, "fetch_url", read)
     settings = Settings(
         discord_token="fixture", provider="openrouter", model=MODEL, usage_log_path="",
-        model_routing_mode="fixed", output_repair_mode="off", chat_web_search=False,
+        model_routing_mode="fixed", output_repair_mode="off", web_search_backend="off",
         url_context_backend="local",
     )
     client = OpenRouterClient("fixture", settings=settings)
@@ -357,7 +357,7 @@ async def test_tool_protocol_examples_do_not_trigger_regeneration(wire, quoted):
     outputs.append(example)
     settings = Settings(
         discord_token="fixture", provider="openrouter", model=MODEL,
-        usage_log_path="", chat_web_search=False, output_repair_mode="off",
+        usage_log_path="", web_search_backend="off", output_repair_mode="off",
     )
     client = OpenRouterClient("fixture", settings=settings)
     bot = LLM(settings, client=client)
@@ -399,7 +399,7 @@ async def test_media_wire_preserves_reference_labels(wire):
     posts, gets, _ = wire
     client = OpenRouterClient("fixture")
     bot = LLM(Settings(discord_token="fixture", provider="openrouter", model=MODEL,
-                       usage_log_path="", chat_web_search=False), client=client)
+                       usage_log_path="", web_search_backend="off"), client=client)
     store = Store.create(":memory:")
     image = VisualInput(b"fixture", "image/png", "attachment", message_id="image-fixture")
     audio = AudioInput(b"fixture", "audio/wav", "attachment", "reply", "explicit_reply",
@@ -470,7 +470,7 @@ async def test_unknown_answer_media_preserves_text(wire):
     posts, _, _ = wire
     client = OpenRouterClient("fixture")
     bot = LLM(Settings(discord_token="fixture", provider="openrouter", model="fixture-alias",
-                       usage_log_path="", chat_web_search=False), client=client)
+                       usage_log_path="", web_search_backend="off"), client=client)
     store = Store.create(":memory:")
     image = VisualInput(b"fixture", "image/png", "attachment", message_id="image-fixture")
     token = CURRENT_VISUAL_INPUTS.set((image,))
@@ -561,7 +561,7 @@ async def test_openrouter_answer_applies_options_after_decision_full_fallback(wi
         discord_token="fixture", provider="openrouter", openrouter_api_key="fixture", model=MODEL,
         rag_mode="decision", personal_memory_read_mode="decision",
         openrouter_request_options={"temperature": 0.8}, usage_log_path=str(log),
-        chat_web_search=False,
+        web_search_backend="off",
     )
     bot = LLM(settings, client=OpenRouterClient("fixture", settings=settings))
     store = Store.create(":memory:")
@@ -676,8 +676,8 @@ async def test_native_pdf_answer_and_stateless_tool_continuation(wire, monkeypat
         {"type": "function_call", "id": "fc", "call_id": "call", "name": "echo", "arguments": "{}"},
     ])
     settings = Settings(discord_token="fixture", provider="openrouter", model=PDF_MODEL,
-                        gemini_pdf_transport="pdf", code_execution_backend="native",
-                        chat_web_search=False, usage_log_path=str(tmp_path / "usage.jsonl"))
+                        gemini_pdf_scope="all",
+                        web_search_backend="off", usage_log_path=str(tmp_path / "usage.jsonl"))
     client = OpenRouterClient("fixture", settings=settings)
     store = Store.create(":memory:")
     bot = LLM(settings, client=client)
@@ -738,8 +738,7 @@ async def test_openrouter_native_pdf_restores_original_text(wire, mode, expected
     monkeypatch.setattr(providers, "encode_reference", AsyncMock(side_effect=AssertionError("re-encoded")))
     if mode == "size":
         monkeypatch.setattr(pdf_transport, "MAX_REFERENCE_WIRE_BYTES", 100)
-    settings = Settings(discord_token="fixture", gemini_pdf_transport="text" if mode == "disabled" else "pdf",
-                        gemini_pdf_scope="memory" if mode == "scope" else "all")
+    settings = Settings(discord_token="fixture", gemini_pdf_scope="off" if mode == "disabled" else "memory" if mode == "scope" else "all")
     client = OpenRouterClient("fixture", settings=settings)
     instructions = "native policy\n" + (persona if mode != "boundary" else "different")
     try:
@@ -757,7 +756,7 @@ async def test_openrouter_native_pdf_restores_original_text(wire, mode, expected
 @pytest.mark.parametrize("wire", [(PDF_MODEL, ["text", "file"])], indirect=True)
 async def test_openrouter_pdf_operation_scope_and_unmarked_input(wire, monkeypatch, tmp_path):
     posts, _, _ = wire
-    settings = Settings(discord_token="fixture", gemini_pdf_transport="pdf", gemini_pdf_scope="memory,knowledge")
+    settings = Settings(discord_token="fixture", gemini_pdf_scope="memory,knowledge")
     client = OpenRouterClient("fixture", settings=settings)
     usage = UsageLogger(str(tmp_path / "usage.jsonl"))
     encoder = AsyncMock(side_effect=fixture_pdf_encoder)
@@ -785,7 +784,7 @@ async def test_openrouter_pdf_rejection_is_not_replayed_as_text(wire, monkeypatc
     posts, _, outputs = wire
     outputs.append(400)
     monkeypatch.setattr(providers, "encode_reference", AsyncMock(side_effect=fixture_pdf_encoder))
-    settings = Settings(discord_token="fixture", gemini_pdf_transport="pdf")
+    settings = Settings(discord_token="fixture", gemini_pdf_scope="all")
     client = OpenRouterClient("fixture", settings=settings)
     usage = UsageLogger(str(tmp_path / "usage.jsonl"))
     try:
@@ -809,7 +808,7 @@ async def test_non_gemini_file_capability_does_not_enable_pdf(wire, monkeypatch)
     posts, gets, _ = wire
     encoder = AsyncMock(side_effect=AssertionError("unsupported model must not encode"))
     monkeypatch.setattr(providers, "encode_reference", encoder)
-    settings = Settings(discord_token="fixture", gemini_pdf_transport="pdf")
+    settings = Settings(discord_token="fixture", gemini_pdf_scope="all")
     client = OpenRouterClient("fixture", settings=settings)
     messages = [{"role": "user", "content": [PDFReferenceText(type="input_text", text="old")]}]
     try:
@@ -828,7 +827,7 @@ async def test_real_pdf_bytes_keep_native_media_and_current_text(wire):
     from pypdf import PdfReader
 
     posts, _, _ = wire
-    settings = Settings(discord_token="fixture", gemini_pdf_transport="pdf")
+    settings = Settings(discord_token="fixture", gemini_pdf_scope="all")
     client = OpenRouterClient("fixture", settings=settings)
     native = [
         {"type": "input_text", "text": "current text"},

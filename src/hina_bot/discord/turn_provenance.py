@@ -69,6 +69,8 @@ def build_turn_provenance(
     visible_content: str,
     replied: list[dict] | tuple[dict, ...],
     visuals: list[VisualInput] | tuple[VisualInput, ...],
+    *,
+    source_limit: int = _MAX_ORIGIN_SOURCES,
 ) -> dict:
     """Build a small, flat record; image bytes and recursive provenance never enter it."""
     message_id = str(getattr(message, "id", "") or "")
@@ -89,7 +91,7 @@ def build_turn_provenance(
 
     def add_source(value: dict) -> None:
         source_id = str(value.get("message_id", ""))
-        if not source_id or source_id in seen or len(sources) >= _MAX_ORIGIN_SOURCES:
+        if not source_id or source_id in seen or len(sources) >= source_limit:
             return
         seen.add(source_id)
         author_id = str(value.get("author_user_id") or value.get("user_id") or "")

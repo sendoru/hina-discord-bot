@@ -76,7 +76,7 @@ async def chat_llm():
     )
     # Static lore lookup (v1) feeds the local-evidence check exercised here.
     llm = LLM(Settings(discord_token="test", openai_api_key="test", model="test-model", summary_every=2,
-                       usage_log_path="", chat_web_search=True, rag_mode="full"), client=client)
+                       usage_log_path="", web_search_backend="native", rag_mode="full"), client=client)
     llm.lore = LoreIndex([])
     yield llm, calls
     await llm.close()
@@ -301,7 +301,7 @@ async def test_roleplay_now_question_gets_optional_web_with_classifier_off(chat_
 @pytest.mark.asyncio
 async def test_web_search_can_be_disabled_in_settings(chat_llm):
     llm, calls = chat_llm
-    llm.settings = replace(llm.settings, chat_web_search=False)
+    llm.settings = replace(llm.settings, web_search_backend="off")
     store = Store.create(":memory:")
     try:
         await llm.answer(store, Scope(None, 20, 100), "사용자", "나기사 만나본 적 있어?")
@@ -333,7 +333,7 @@ async def test_local_web_backend_replaces_native_search(chat_llm):
 @pytest.mark.parametrize("url_backend,expected", [("local", True), ("auto", True), ("off", False)])
 async def test_url_tool_available_without_search_or_current_link(chat_llm, url_backend, expected):
     llm, calls = chat_llm
-    llm.settings = replace(llm.settings, chat_web_search=False, url_context_backend=url_backend)
+    llm.settings = replace(llm.settings, web_search_backend="off", url_context_backend=url_backend)
     store = Store.create(":memory:")
     try:
         await llm.answer(store, Scope(None, 20, 100), "사용자", "이게 뭘까?")

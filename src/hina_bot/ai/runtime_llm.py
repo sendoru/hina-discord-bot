@@ -76,8 +76,7 @@ class LLM(InformationPipeline):
             allowed_guilds = self.settings.allowed_guild_ids
             sources = [
                 source for source in history_sources
-                if (scope.guild_id is not None or self.settings.public_memory_in_dm)
-                and (not allowed_guilds or source.guild_id in allowed_guilds)
+                if not allowed_guilds or source.guild_id in allowed_guilds
             ]
             personal_turns = self._recent_complete_turns(
                 store, scope, self.settings.history_max_chars,

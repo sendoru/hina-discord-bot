@@ -256,7 +256,7 @@ class Store:
         return sources
 
     def dm_owner_history_page(
-        self, scope: Scope, *, include_guilds, allowed_guild_ids, channel_ids,
+        self, scope: Scope, *, allowed_guild_ids, channel_ids,
         lower, upper, oldest, query, limit,
     ):
         """Read only current DM and authorized retained owner guild turns, never archives."""
@@ -264,10 +264,9 @@ class Store:
                 or not self.chat_log_enabled(scope)):
             return []
         sources = [scope]
-        if include_guilds:
-            sources.extend(self.dm_owner_history_sources(
-                scope.user_id, since=None, allowed_guild_ids=allowed_guild_ids, recent_only=False,
-            ))
+        sources.extend(self.dm_owner_history_sources(
+            scope.user_id, since=None, allowed_guild_ids=allowed_guild_ids, recent_only=False,
+        ))
         if channel_ids is not None:
             sources = [source for source in sources if source.channel_id in channel_ids]
         return self._conversations.dm_owner_history_page(

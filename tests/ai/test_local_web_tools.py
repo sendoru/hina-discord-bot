@@ -49,7 +49,7 @@ def test_backend_resolution(provider, search, url, expected):
     settings = SimpleNamespace(provider=provider, web_search_backend=search,
                                url_context_backend=url, brave_search_api_key="test")
     assert web.resolve_web_backends(settings) == expected
-    settings.chat_web_search = False
+    settings.web_search_backend = "off"
     assert web.resolve_web_backends(settings)[0] == "off"
 
 

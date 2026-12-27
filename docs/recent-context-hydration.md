@@ -42,11 +42,49 @@ exact match or missing evidence leave only the ID. This does not fetch Discord d
 change the privacy boundary, or alter selection/order. A delivered reply establishes what Hina said
 and to whom, not that her claims or guesses about that recipient were true.
 
-`CHANNEL_RELATED_CONTEXT_MAX_CHARS` (default 900, range 0–12000) and
-`CHANNEL_RELATED_CONTEXT_MAX_MESSAGES` (default 4, range 0–18) are runtime caps for
-`speaker_related`. Either zero disables automatic selection of that slice, not explicit reply
-chains. The existing one-third remaining character allocation and shared 18-message/channel
-budget still apply; increasing a cap does not reserve additional space.
+### Runtime budgets
+
+All selected channel rows share `CHANNEL_CONTEXT_CHARS` (default 6000, range 0–12000)
+and `CHANNEL_CONTEXT_MAX_MESSAGES` (default 18, range 0–100). The former counts message
+body characters, not serialized JSON, token counts, the current request or the separate
+personal-history timeline. Media-only rows still consume a message slot.
+
+The following lanes are selected in order, with independent hard caps. Each row in the table
+names a configuration prefix; append `_MAX_CHARS` and `_MAX_MESSAGES`.
+
+| Priority / lane | Config prefix | Characters | Messages |
+| --- | --- | ---: | ---: |
+| Explicit reply chain | `CHANNEL_REPLY_CONTEXT` | 4000 | 6 |
+| Prior reference material | `CHANNEL_PRIOR_SOURCE_CONTEXT` | 1200 | 2 |
+| Request-specific target history (basic) | `CHANNEL_TARGET_BASIC_CONTEXT` | 1200 | 3 |
+| Request-specific target history (deep) | `CHANNEL_TARGET_DEEP_CONTEXT` | 2400 | 8 |
+| Direct speaker thread | `CHANNEL_THREAD_CONTEXT` | 3000 | 8 |
+| Speaker-related surrounding conversation | `CHANNEL_RELATED_CONTEXT` | 900 | 4 |
+| General channel discussion | `CHANNEL_AMBIENT_CONTEXT` | 2000 | 18 |
+
+Only one target-history mode is used per request. Each lane receives the smaller of its cap
+and the remaining shared budget; unused space remains available to subsequent lanes.
+There are no fractional allocations or extra direct-thread backfill. A zero character or
+message cap disables selection of that lane, without changing capture, access rules, or
+the separate personal history. Reply/current-turn anchors keep priority within their lane
+and selected channel rows are restored to chronological order. With tight shared limits,
+a higher-priority lane can exhaust the budget before later lanes. Character caps range
+0–12000 and item caps 0–100. These are maximums, not guaranteed quotas.
+
+The candidate collection limits are separate: `CHANNEL_CONTEXT_CANDIDATE_MESSAGES` (30,
+1–100) controls per-channel buffering and hydration; changing it clears and rehydrates
+the buffer. `RECENT_CONTEXT_WINDOW_MINUTES` controls the time window.
+`CHANNEL_REPLY_LOOKUP_DEPTH` (6, 1–20) limits live chain traversal in logged server channels,
+subject to the same authorization, reset checks and timeout. Basic/deep target lookups use
+`CHANNEL_TARGET_{BASIC,DEEP}_LOOKUP_MESSAGES` (120/300, 1–1000) and
+`CHANNEL_TARGET_{BASIC,DEEP}_LOOKUP_DAYS` (1/7, 1–30); their character and message caps also
+bound each candidate target's collection, then apply to the combined selected lane.
+Increasing a selection cap cannot recover candidates that were not collected or retained.
+Recent-buffer/reply-source snippet limits and media budgets are unchanged; target history
+uses its configured text cap instead of the former fixed 2400-character per-row clipping.
+The runtime dashboard separates these collection settings from the selection budgets and
+from personal history/privacy. All new settings support startup environment values,
+runtime overrides and resets.
 
 ## Restart and missing evidence
 

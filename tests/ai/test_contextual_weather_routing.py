@@ -38,7 +38,7 @@ async def test_weather_followup_uses_prior_location_but_keeps_visible_message():
     llm = LLM(Settings(discord_token="test", openai_api_key="test",
         model="test-model",
         usage_log_path="",
-        chat_web_search=True,
+        web_search_backend="native",
     ), client=client)
     store = Store.create(":memory:")
     scope = Scope(None, 20, 100)

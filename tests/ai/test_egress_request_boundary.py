@@ -41,7 +41,7 @@ async def test_bot_interactions_only_filters_provider_payload_even_if_broad_cont
     llm = LLM(Settings(discord_token="test", openai_api_key="test",
         model="test-model",
         usage_log_path="",
-        chat_web_search=False,
+        web_search_backend="off",
         external_context_policy="bot_interactions_only",
     ), client=client)
     store = Store.create(":memory:")
