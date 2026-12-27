@@ -20,6 +20,8 @@ from hina_bot.ai.vision import VisualInput
 from hina_bot.core.image_mime import sniff_image_mime
 from hina_bot.core.pending_visuals import MemoryVisual
 
+from .forward_snapshot import message_forward_snapshots, message_forward_text
+
 log = logging.getLogger("hina")
 
 MAX_VISUAL_BYTES = 5 * 1024 * 1024
@@ -303,7 +305,14 @@ async def _download_embed(url: str) -> bytes:
 
 
 def message_has_visual(message, *, include_inline_emojis: bool = True) -> bool:
-    """Return whether a Discord message carries a supported visual source without fetching bytes."""
+    """Detect visual sources on the message and its visible Forward snapshots."""
+    return any(
+        _has_visual_sources(target, include_inline_emojis=include_inline_emojis)
+        for target in (message, *message_forward_snapshots(message))
+    )
+
+
+def _has_visual_sources(message, *, include_inline_emojis: bool) -> bool:
     for attachment in getattr(message, "attachments", ()):
         content_type = str(getattr(attachment, "content_type", "") or "").lower()
         if not content_type or content_type.startswith("image/"):
@@ -424,6 +433,7 @@ async def collect_visual_inputs(
         metadata: dict[str, str],
         *,
         uri: str = "",
+        forwarded: bool = False,
     ):
         nonlocal used
         if not has_room(source):
@@ -459,26 +469,19 @@ async def collect_visual_inputs(
             source=source,
             name=name,
             uri=uri,
+            forwarded=forwarded,
             **metadata,
         ))
         counts[source] += 1
         used += len(data)
 
-    async def collect_message(
+    async def collect_sources(
         target,
         *,
-        context_kind: str,
-        reference_strength: str,
+        metadata: dict[str, str],
         include_inline_emojis: bool,
-    ) -> int:
-        message_id = str(getattr(target, "id", "") or "")
-        if message_id and message_id in seen_message_ids:
-            return 0
-        if message_id:
-            seen_message_ids.add(message_id)
-
-        before = len(result)
-        metadata = _message_metadata(target, context_kind, reference_strength)
+        forwarded: bool = False,
+    ) -> None:
         for attachment in getattr(target, "attachments", ()):
             content_type = str(getattr(attachment, "content_type", "") or "").lower()
             filename = str(getattr(attachment, "filename", "") or "")
@@ -508,6 +511,7 @@ async def collect_visual_inputs(
                 filename,
                 metadata,
                 uri=str(getattr(attachment, "url", "") or ""),
+                forwarded=forwarded,
             )
 
         remote = []
@@ -537,7 +541,39 @@ async def collect_visual_inputs(
                 log.warning("Visual skipped: source=%s reason=download_failed error=%s",
                             source, type(exc).__name__)
                 continue
-            await add_bytes(data, source, name, metadata, uri=url)
+            await add_bytes(data, source, name, metadata, uri=url, forwarded=forwarded)
+
+    async def collect_message(
+        target,
+        *,
+        context_kind: str,
+        reference_strength: str,
+        include_inline_emojis: bool,
+    ) -> int:
+        message_id = str(getattr(target, "id", "") or "")
+        if message_id and message_id in seen_message_ids:
+            return 0
+        if message_id:
+            seen_message_ids.add(message_id)
+
+        before = len(result)
+        metadata = _message_metadata(target, context_kind, reference_strength)
+        snapshots = message_forward_snapshots(target)
+        if snapshots:
+            # All visuals are grouped under the visible forwarding message, not the
+            # inaccessible original. Keep its text and attributed snapshot text together.
+            metadata["message_content"] = "\n\n".join(
+                part for part in (metadata["message_content"], message_forward_text(target))
+                if part.strip()
+            )[:2000]
+        await collect_sources(
+            target, metadata=metadata, include_inline_emojis=include_inline_emojis,
+        )
+        for snapshot in snapshots:
+            await collect_sources(
+                snapshot, metadata=metadata, include_inline_emojis=include_inline_emojis,
+                forwarded=True,
+            )
         return len(result) - before
 
     await collect_message(
@@ -583,6 +619,7 @@ async def collect_visual_inputs(
                             "at": item.at,
                         },
                         uri=item.uri,
+                        forwarded=item.forwarded,
                     )
                 if len(result) > before:
                     accepted_context_messages += 1
@@ -629,14 +666,15 @@ async def collect_visual_inputs(
 def memory_visuals_for_turn(visuals, *, user_id, message_id) -> list[MemoryVisual]:
     """The photos this user attached to this very message, for later memory extraction.
 
-    Custom emoji, stickers, images from a replied-to or recent message and anything another
-    person posted never qualify: the memory is the sender's own, and only their own photo can
-    say something about them.
+    Custom emoji, stickers, forwarded images, images from a replied-to or recent message
+    and anything another person posted never qualify: the memory is the sender's own,
+    and only their own photo can say something about them.
     """
 
     mine = [
         visual for visual in visuals
         if visual.source == "attachment"
+        and not visual.forwarded
         and visual.context_kind == "current_message"
         and str(visual.author_user_id) == str(user_id)
         and str(visual.message_id) == str(message_id)
