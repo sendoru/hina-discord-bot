@@ -5,6 +5,7 @@ from contextvars import ContextVar
 
 import discord
 
+from hina_bot.core.channel_context_config import CHANNEL_CONTEXT_SETTINGS
 from hina_bot.core.routing import trigger_text
 
 from .audio import message_has_audio
@@ -14,7 +15,7 @@ from .vision import message_has_visual
 log = logging.getLogger("hina")
 
 REPLY_CONTEXT = ContextVar("reply_context", default=())
-MAX_REPLY_CHAIN_MESSAGES = 6
+MAX_REPLY_CHAIN_MESSAGES = CHANNEL_CONTEXT_SETTINGS["channel_reply_lookup_depth"].default
 _REPLY_LOOKUP_TIMEOUT = 3
 
 
@@ -112,6 +113,7 @@ async def collect_reply_context(
     scope=None,
     fetched_messages: dict | None = None,
     excluded_ids: set[str] | None = None,
+    lookup_depth: int = MAX_REPLY_CHAIN_MESSAGES,
 ) -> list[dict]:
     """Follow the current reply backwards through live messages in the same Discord channel."""
     reference = getattr(message, "reference", None)
@@ -157,7 +159,7 @@ async def collect_reply_context(
 
     try:
         async with asyncio.timeout(_REPLY_LOOKUP_TIMEOUT):
-            for depth in range(MAX_REPLY_CHAIN_MESSAGES if store is not None else 1):
+            for depth in range(max(1, lookup_depth) if store is not None else 1):
                 origin_author = None
                 reference = getattr(target, "reference", None)
                 if reference is not None:

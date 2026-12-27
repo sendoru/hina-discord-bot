@@ -12,6 +12,7 @@ from math import isfinite
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .channel_context_config import CHANNEL_CONTEXT_SETTINGS
 from .config import (
     CODE_EXECUTION_BACKENDS,
     EXTERNAL_CONTEXT_POLICIES,
@@ -108,9 +109,6 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "gemini_store_classifier_interactions": "semantic/web routing classifier 호출 저장 설정입니다. inherit이면 전역 기본값을 사용합니다.",
     "model_routing_smart_threshold": "채팅 routing score가 이 값 이상일 때 smart tier를 선택합니다.",
     "memory_routing_smart_threshold": "장기 기억 routing score가 이 값 이상일 때 smart tier를 선택합니다.",
-    "channel_context_chars": "최근 서버 채널 문맥에서 외부 모델 요청에 사용할 본문 문자 수 상한입니다. 0이면 전달하지 않습니다.",
-    "channel_related_context_max_chars": "현재 화자가 참여한 주변 대화(speaker_related)의 본문 문자 수 상한입니다. 0이면 자동 포함하지 않습니다. 전체 채널 예산과 주변 발화 배분 한도도 적용됩니다.",
-    "channel_related_context_max_messages": "현재 화자가 참여한 주변 대화(speaker_related)의 메시지 수 상한입니다. 0이면 자동 포함하지 않습니다. 전체 18개 슬롯 및 답장·직접 대화 우선순위는 유지됩니다.",
     "recent_context_window_minutes": "현재 서버 채널의 주변 문맥을 자동 참고할 시간 범위(분)입니다. 변경하면 기존 채널 버퍼를 비우고 Discord 히스토리를 다시 수집합니다. 다른 공개 채널의 직접 대화는 통합 개인 대화 세션 경계를 따릅니다. 메시지 수·문자 예산 및 privacy/reset 경계는 유지됩니다.",
     "conversation_session_gap_minutes": "현재 채널/DM 및 목적 공간별 정책에서 허용한 다른 채널의 본인과 히나의 완료된 과거 대화를 통합해 응답에 자동 포함할 때 인접 턴 사이 허용하는 최대 공백(분)입니다. 기본 480분, 양수 15~1440분이면 현재 시각 기준 24시간 절대 상한도 적용됩니다. 0이면 공백 제한과 24시간 상한을 모두 해제하지만 기존 턴 수·문자 예산과 privacy/reset 경계는 유지됩니다. 서버/DM 및 이전 발화 routing에 공통 적용하며, 명시적 답장·검색·장기기억 저장에는 적용하지 않습니다. 실행 중 변경 즉시 다음 요청부터 적용됩니다.",
     "history_max_chars": "DM 및 서버에서 목적 공간별 정책에서 허용한 본인과 히나의 최근 직접 대화를 통합하여 외부 모델에 전달할 때 적용하는 공통 본문 문자 수 상한입니다. 사용자 발화와 히나 답변을 합산하며, 기존 HISTORY_TURNS 및 세션 경계도 적용됩니다.",
@@ -356,17 +354,13 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
         minimum=0.1,
         maximum=10.0,
     ),
-    "channel_context_chars": _runtime_spec(
-        "channel_context_chars", "CHANNEL_CONTEXT_CHARS", "int", minimum=0, maximum=12000
-    ),
-    "channel_related_context_max_chars": _runtime_spec(
-        "channel_related_context_max_chars", "CHANNEL_RELATED_CONTEXT_MAX_CHARS", "int",
-        minimum=0, maximum=12000,
-    ),
-    "channel_related_context_max_messages": _runtime_spec(
-        "channel_related_context_max_messages", "CHANNEL_RELATED_CONTEXT_MAX_MESSAGES", "int",
-        minimum=0, maximum=18,
-    ),
+    **{
+        key: RuntimeSettingSpec(
+            key, key.upper(), "int", description=spec.description,
+            minimum=spec.minimum, maximum=spec.maximum,
+        )
+        for key, spec in CHANNEL_CONTEXT_SETTINGS.items()
+    },
     "recent_context_window_minutes": _runtime_spec(
         "recent_context_window_minutes", "RECENT_CONTEXT_WINDOW_MINUTES", "int", minimum=15, maximum=180
     ),
