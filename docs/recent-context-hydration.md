@@ -73,7 +73,8 @@ a higher-priority lane can exhaust the budget before later lanes. Character caps
 
 The candidate collection limits are separate: `CHANNEL_CONTEXT_CANDIDATE_MESSAGES` (30,
 1–100) controls per-channel buffering and hydration; changing it clears and rehydrates
-the buffer. `RECENT_CONTEXT_WINDOW_MINUTES` controls the time window.
+the buffer. `RECENT_CONTEXT_WINDOW_MINUTES` controls the time window (default 60 minutes, range
+15–720 minutes / up to 12 hours). The candidate count and selection budgets still apply.
 `CHANNEL_REPLY_LOOKUP_DEPTH` (6, 1–20) limits live chain traversal in logged server channels,
 subject to the same authorization, reset checks and timeout. Basic/deep target lookups use
 `CHANNEL_TARGET_{BASIC,DEEP}_LOOKUP_MESSAGES` (120/300, 1–1000) and
