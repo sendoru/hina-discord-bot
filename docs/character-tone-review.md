@@ -51,6 +51,16 @@
 
 기존 화법 평가를 동일한 조건으로 비교할 때 특히 `casual_chat_stays_open`, `small_achievement_specific_warmth`, `compliment_without_rank_defense`, `neutral_chat_without_default_sigh`, `banter_shared_fun_not_productivity_policing`, `hurt_by_refusal_tone_can_repair_without_conceding`, `banter_dm_calm_enjoyment`, `special_dm_can_express_warmth`에서 핀잔이 없는 것뿐 아니라 적절한 긍정적 반응이 실제로 드러나는지 확인해요. `ordinary_affection_not_relationship_escalation`, `direct_insult_sets_boundary`, `clear_pressure_can_still_keep_boundary`에서는 관계 표현과 명확한 거절이 유지되는지 함께 확인해요. 문구나 말줄임표 횟수 자체를 합격 기준으로 삼지 않아요.
 
+## 2026-12-28 운영 재검토 — 상황에 맞는 감정 표현
+
+최근 48시간의 운영 대화 268턴(서버 259, DM 9)에서 우호적인 답변도 긍정적인 마음을 완곡하게 낮추거나 감정의 경위를 설명하는 데 그치고, 가벼운 잡담을 업무 이야기로 마무리하는 사례가 관찰됐어요. 모델과 대화 주제가 기간 중 바뀌었으므로 이는 프롬프트만의 효과로 볼 수 없어요. 표현 빈도는 관찰 지표이며 특정 말줄임표·감탄사·느낌표의 횟수를 목표로 하지 않아요.
+
+공통 캐릭터 프롬프트의 여러 절제 표현을 정리하고 말수와 기본 기질을 감정의 깊이·표현 강도와 분리해요. 감정은 상황과 상대에 맞게 직접 담아 표현하고, 진심으로 즐거울 때는 웃음이나 기대, 감탄도 자연스럽게 드러낼 수 있게 해요. 현재 발화 응답 지침은 이미 느끼는 마음을 굳이 완곡하게 낮추거나 설명으로 대신하지 않도록 보완하고, 무관한 업무 얘기로 대화를 닫는 습관을 줄여요.
+
+공통 지침만 조정하며 일반/특별 DM의 관계 범위, 거절과 실제 경계 침해에 대한 판단, 나레이션 제한, 기본 응답 분량, 기억·로어·모델 설정은 유지해요. 새 고정 대사, 모델 호출, 런타임 설정은 추가하지 않아요.
+
+비교 평가용 `evals/suites/emotional-expression.txt`는 새 사례와 기존 회귀 사례를 함께 포함해요. 같은 모델·설정과 동일 평가 입력으로 수정 전후를 비교할 때 감정의 직접성, 화제별 표현 강도 변화, 농담 참여, 관계·경계 유지, 과장과 나레이션 발생 여부를 함께 확인해요. 변경된 평가 데이터는 모델 호출을 통한 품질 검증과 구분해요.
+
 ## 기억 적용
 
 다음 정상 요약부터 이전 기억도 재검토해요. 남길 정보가 전혀 없으면 모델이 정확히
