@@ -155,30 +155,31 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
     assert settings.event_log_path == "data/logs/events.jsonl"
 
 
-def test_recent_context_window_env_and_runtime_bounds(monkeypatch, tmp_path: Path):
+@pytest.mark.parametrize("startup_minutes", [90, 720])
+def test_recent_context_window_env_and_runtime_bounds(monkeypatch, tmp_path: Path, startup_minutes):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DISCORD_TOKEN", "token")
     monkeypatch.setenv("OPENAI_API_KEY", "key")
-    monkeypatch.setenv("RECENT_CONTEXT_WINDOW_MINUTES", "90")
+    monkeypatch.setenv("RECENT_CONTEXT_WINDOW_MINUTES", str(startup_minutes))
     base = Settings.load()
-    assert base.recent_context_window_minutes == 90
+    assert base.recent_context_window_minutes == startup_minutes
 
     store = Store.create(":memory:")
     try:
         runtime = RuntimeSettings(base, store)
-        assert runtime.set_text("RECENT_CONTEXT_WINDOW_MINUTES", "180") == 180
-        assert runtime.recent_context_window_minutes == 180
-        for invalid in ("14", "181", "nan", "90.5"):
+        assert runtime.set_text("RECENT_CONTEXT_WINDOW_MINUTES", "720") == 720
+        assert runtime.recent_context_window_minutes == 720
+        for invalid in ("14", "721", "nan", "90.5"):
             with pytest.raises(ValueError):
                 runtime.set_text("recent_context_window_minutes", invalid)
-        assert runtime.recent_context_window_minutes == 180
-        assert runtime.reset("RECENT_CONTEXT_WINDOW_MINUTES") == 90
-        assert runtime.recent_context_window_minutes == 90
+        assert runtime.recent_context_window_minutes == 720
+        assert runtime.reset("RECENT_CONTEXT_WINDOW_MINUTES") == startup_minutes
+        assert runtime.recent_context_window_minutes == startup_minutes
     finally:
         store.close()
 
 
-@pytest.mark.parametrize("raw", ["14", "181", "not-a-number"])
+@pytest.mark.parametrize("raw", ["14", "721", "not-a-number"])
 def test_recent_context_window_rejects_invalid_env(monkeypatch, tmp_path: Path, raw):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DISCORD_TOKEN", "token")

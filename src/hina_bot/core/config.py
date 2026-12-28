@@ -900,7 +900,7 @@ class Settings:
                 and 0.1 <= s.model_routing_smart_threshold <= 10.0
                 and 0.1 <= s.memory_routing_smart_threshold <= 10.0
                 and 0 <= s.history_max_chars <= 120000
-                and 15 <= s.recent_context_window_minutes <= 180
+                and 15 <= s.recent_context_window_minutes <= 720
                 and (s.conversation_session_gap_minutes == 0
                      or 15 <= s.conversation_session_gap_minutes <= 1440)
                 and 2 <= s.structured_memory_every <= s.history_turns <= 30
@@ -931,7 +931,7 @@ class Settings:
                              "memory output tokens 128~65536, "
                              "routing classifier timeout 0.25~30초, output tokens 32~1024, "
                              "model/memory routing smart threshold 0.1~10.0, "
-                             "recent context window 15~180분, "
+                             "recent context window 15~720분, "
                              "conversation session gap 15~1440분, "
                              "structured_memory_every와 summary_every는 각각 2 <= cadence <= history_turns <= 30, "
                              "structured memory stale은 60초~7일, sweep interval은 0 또는 60초~24시간, "

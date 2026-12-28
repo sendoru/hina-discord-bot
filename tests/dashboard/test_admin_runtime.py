@@ -78,11 +78,11 @@ async def test_recent_window_runtime_change_invalidates_hydration_state():
             AdminCommand(
                 id=3, request_id="e" * 32, actor="local-dashboard",
                 action="runtime.set", target="recent_context_window_minutes",
-                payload={"key": "recent_context_window_minutes", "value": "90"},
+                payload={"key": "recent_context_window_minutes", "value": "720"},
             ),
         )
         assert result["source"] == "db"
-        assert recent.ttl == 5400
+        assert recent.ttl == 43200
         recent.clear_all.assert_called_once()
 
         result = await execute_admin_command(
