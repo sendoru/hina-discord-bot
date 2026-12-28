@@ -543,6 +543,22 @@ def test_tone_cases_include_warm_banter_and_negative_context_regressions():
     assert boundary["turns"][0]["user_id"] != boundary["turns"][1]["user_id"]
 
 
+def test_emotional_expression_suite_references_valid_cases():
+    cases = {row["id"]: row for row in read_cases(Path("evals/tone_cases.jsonl"))}
+    suite = Path("evals/suites/emotional-expression.txt")
+    suite_ids = [
+        line.strip() for line in suite.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert len(suite_ids) == len(set(suite_ids))
+    assert set(suite_ids) <= cases.keys()
+    assert {key for key in cases if key.startswith("emotion_range_")} <= set(suite_ids)
+    assert {cases[key]["mode"] for key in suite_ids} == {"server", "dm", "special_dm"}
+    assert {"direct_insult_sets_boundary", "ordinary_affection_not_relationship_escalation"} <= set(
+        suite_ids
+    )
+
+
 def test_tone_cases_include_response_planning_leakage_regressions():
     cases = read_cases(Path("evals/tone_cases.jsonl"))
     by_id = {row["id"]: row for row in cases}
