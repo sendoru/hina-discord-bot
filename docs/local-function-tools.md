@@ -148,12 +148,13 @@ function output으로만 provider에 전달됩니다.
 
 도구 자체의 Discord 접근·privacy 범위는 [채널 멤버 도구](channel-member-tool.md)를 참고하세요.
 
-모든 Discord 답변 요청의 registry에는 `get_chat_history`와 `find_past_interactions`를
-사전 내용/채널 유형 판정 없이 등록합니다. 전자는 일반 채널 원문·인덱스·저장된 DM 개인 대화
-검색, 후자는 현재 화자와 히나의 Discord 원문 검증된 상호작용 조회입니다. 두 도구는 실제
-조회 및 잘못된 인자 재시도 예산을 공유하고 소진되면 후속 스키마에서 함께 제외됩니다. 모델이 실제로 호출했을 때 현재 채널·공개/비공개 스레드 또는 1:1 DM의 접근 가능 범위를
-검증하며, DM 전용 mode=owner는 로컬에 보존된 본인의 완료 대화만 별도 검색합니다.
-지원하지 않는 채널에서는 안전한 도구 오류를 반환합니다. 자동 문맥과 reset 이전 명시 조회의 구분, 조회 예산·권한·출처 처리는
-[과거 대화 조회 도구](chat-history-tool.md)를 참고하세요.
+Discord 답변 요청에는 원문 순회(`get_chat_history`), 특정 메시지/주변 문맥(`get_chat_message`),
+상호작용(`find_past_interactions`), 이어보기(`continue_chat_history`)를 등록합니다. 서버에는
+공식 인덱스(`search_chat_history`, `search_server_history`)와 채널 후보(`find_chat_channels`),
+1:1 DM에는 본인 완료 대화(`search_personal_history`)를 추가합니다. 각각 닫힌 스키마로
+지원하지 않는 인자 혼용을 차단하며 모든 텍스트 조회 도구의 실제 조회/잘못된 인자 재시도
+예산은 공유합니다. 명시적인 live 조회는 reset 이전을 기본 포함하지만 자동 문맥, 개인 보존
+대화, 별도 집계/미디어 조회의 reset 정책은 변경하지 않습니다. 실제 접근 가능 범위는 호출
+시 검증합니다. 세부 범위, 예산, 권한, 출처 처리는 [과거 대화 조회 도구](chat-history-tool.md)를 참고하세요.
 
 서버 조회가 가능한 요청에서는 `recall_memory`로 P4 서버 공유 기억을 조회합니다. 개인 기억 읽기 모드와 독립적으로 동작하며, 호출할 때 원 채널의 열람권을 확인합니다. 개인 기억은 답변을 만들기 전에 선택합니다. [구조화 기억](structured-memory.md#personal-memory-read-modes)

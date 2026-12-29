@@ -20,18 +20,7 @@ ID_FILTERS = {
     'replied_to_message_ids': 'replied_to_message_id',
 }
 TEXT_FILTERS = ('link_hostname', 'attachment_filename', 'attachment_extension')
-EXTENDED_PROPERTIES = {
-    'mode': {'type': 'string', 'enum': ['indexed', 'message', 'around', 'channels']},
-    'search_scope': {'type': 'string', 'enum': ['current', 'server'], 'description': 'indexed only'},
-    'message_id': {'type': 'string', 'pattern': '^[0-9]{1,19}$', 'description': 'message only'},
-    'around_message_id': {'type': 'string', 'pattern': '^[0-9]{1,19}$', 'description': 'around only'},
-    **{key: {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 5}
-       for key in ID_FILTERS if key != 'author_user_ids'},
-    'has': {'type': 'array', 'items': {'type': 'string', 'enum': list(HAS)}, 'maxItems': 5},
-    **{key: {'type': 'string', 'maxLength': 200} for key in TEXT_FILTERS},
-    'sort_by': {'type': 'string', 'enum': ['timestamp', 'relevance'], 'description': 'indexed only'},
-    'sort_order': {'type': 'string', 'enum': ['asc', 'desc'], 'description': 'indexed or owner only'},
-}
+EXTENDED_MODES = ('indexed', 'message', 'around', 'channels')
 INDEX_KEYS = {'mode', 'search_scope', 'query', 'channel_ids', 'start_at', 'end_at',
               'before_message_id', 'include_before_reset', *ID_FILTERS, *TEXT_FILTERS,
               'has', 'sort_by', 'sort_order', 'cursor'}
@@ -61,18 +50,18 @@ def _text(value, limit=200):
     return value.strip()
 
 
-def _include(arguments):
-    value = arguments.get('include_before_reset', False)
+def _include(arguments, *, default=False):
+    value = arguments.get('include_before_reset', default)
     if type(value) is not bool:
         raise LocalToolError('invalid_arguments')
     return value
 
 
-def _bounds(lookup, args):
+def _bounds(lookup, args, *, default_include=False):
     if any(key in args and args[key] is None for key in ('start_at', 'end_at')):
         raise LocalToolError('invalid_arguments')
     cutoff = lookup.store.latest_conversation_reset_cutoff()
-    lower = 0 if _include(args) else cutoff
+    lower = 0 if _include(args, default=default_include) else cutoff
     upper = lookup.message.id
     start = lookup._timestamp(args.get('start_at'))
     end = lookup._timestamp(args.get('end_at'))
@@ -350,7 +339,7 @@ def _index_args(lookup, args):
     if (args.get('sort_by', 'timestamp') not in ('timestamp', 'relevance')
             or args.get('sort_order', 'desc') not in ('asc', 'desc')):
         raise LocalToolError('invalid_arguments')
-    _bounds(lookup, args)
+    _bounds(lookup, args, default_include=True)
     return args, 0, None
 
 
@@ -485,9 +474,9 @@ async def _indexed(lookup, args, deadline):
     channel_ids = tuple(channel.id for channel in channels)
     if saved_channels is not None and channel_ids != saved_channels:
         raise LocalToolError('invalid_cursor')
-    cutoff, lower, upper = _bounds(lookup, args)
+    cutoff, lower, upper = _bounds(lookup, args, default_include=True)
     base = {'backend': 'discord_index', 'initial': initial, 'lower': lower, 'upper': upper,
-            'include': _include(args)}
+            'include': _include(args, default=True)}
     if not channels or upper <= lower + 1:
         return _result(lookup, reason='no_searchable_range', **base)
     selected = {channel.id: channel for channel in channels}
@@ -556,7 +545,7 @@ async def _targeted(lookup, args, mode):
         raise LocalToolError('invalid_arguments')
     channel = channels[0]
     visibility = await _check(lookup, channel)
-    cutoff, lower, upper = _bounds(lookup, args)
+    cutoff, lower, upper = _bounds(lookup, args, default_include=True)
     reads = LiveReads(lookup, lower, upper)
     anchor = await reads.fetch(channel, mid)
     if anchor is None:
@@ -588,7 +577,7 @@ async def _targeted(lookup, args, mode):
     rows.sort(key=lambda row: int(row['message_id']))
     return _result(lookup, backend=mode, rows=rows, initial=reads.initial,
                    reason='bounded_window' if mode == 'around' else 'message_verified',
-                   lower=lower, upper=upper, include=_include(args),
+                   lower=lower, upper=upper, include=_include(args, default=True),
                    status='ok' if mode == 'message' and not rows[0]['truncated'] else 'partial')
 
 

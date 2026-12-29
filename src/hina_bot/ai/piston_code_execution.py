@@ -51,10 +51,12 @@ PISTON_SPEC = LocalToolSpec(
     parameters={
         "type": "object",
         "properties": {
-            "language": {"type": "string", "description": "Language name or alias, e.g. python, c++, ruby"},
-            "code": {"type": "string", "description": "Complete source code"},
+            "language": {"type": "string", "pattern": f"^{_LANGUAGE.pattern}$",
+                         "description": "Language name or alias, e.g. python, c++, ruby"},
+            "code": {"type": "string", "minLength": 1, "description": "Complete source code"},
             "stdin": {"type": "string", "description": "Standard input, defaults to empty"},
-            "filename": {"type": "string", "description": "Optional single source filename (no path)"},
+            "filename": {"type": "string", "pattern": f"^{_FILENAME.pattern}$",
+                         "description": "Optional single source filename (no path)"},
         },
         "required": ["language", "code"],
         "additionalProperties": False,

@@ -1,0 +1,1 @@
+이번 답변에서 get_chat_history, search_chat_history, search_server_history 또는 search_personal_history가 반환한 next_cursor를 그대로 사용하여 같은 검색의 다음 페이지를 확인합니다. 기존 검색 조건과 권한을 유지하며 다른 요청의 커서는 사용할 수 없습니다. 새 조건으로 검색하려면 해당 검색 도구를 새로 호출하세요. budget_exhausted이면 반복하지 마세요.

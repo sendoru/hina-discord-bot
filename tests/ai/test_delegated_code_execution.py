@@ -182,6 +182,7 @@ def test_invalid_execution_budget_rejected(maximum):
 
 @pytest.mark.parametrize("arguments", [
     None, {}, {"task": "compute"}, {"task": 123, "input_data": ""},
+    {"task": "", "input_data": ""},
     {"task": "compute", "input_data": "", "private_field": "secret"},
 ])
 async def test_schema_rejection_keeps_computation_error_and_worker_budget(arguments):

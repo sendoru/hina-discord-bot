@@ -234,7 +234,7 @@ another user's memory to enter the DM.
 
 Owner DM always permits automatic recent retained owner conversation history from
 public and private guild channels/threads in DM (see [recent personal conversations](cross-channel-recent-context.md))
-and the explicit retained-owner lookup (mode=owner), as well as the separately verified public-server
+and the explicit retained-owner lookup (`search_personal_history`), as well as the separately verified public-server
 sources eligible for live interaction-history lookup. This does not change structured-memory access:
 the owner's DM aggregates all of that owner's structured memory.
 
