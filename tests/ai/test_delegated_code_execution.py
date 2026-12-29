@@ -178,3 +178,24 @@ def test_gemini_pdf_and_audio_route_with_piston_configured(mode, expected):
 def test_invalid_execution_budget_rejected(maximum):
     with pytest.raises(ValueError, match="max_calls"):
         build(AsyncMock(), max_calls=maximum)
+
+
+@pytest.mark.parametrize("arguments", [
+    None, {}, {"task": "compute"}, {"task": 123, "input_data": ""},
+    {"task": "compute", "input_data": "", "private_field": "secret"},
+])
+async def test_schema_rejection_keeps_computation_error_and_worker_budget(arguments):
+    worker = AsyncMock(return_value=result())
+    registry, _ = build(worker, max_calls=1)
+    rejected = await registry.execute(LocalToolCall("invalid", "request_computation", arguments))
+    assert rejected.is_error
+    assert rejected.output["error"] == "invalid_computation_arguments"
+    assert rejected.output["detail"]
+    assert "secret" not in rejected.output["detail"] and "private_field" not in rejected.output["detail"]
+    worker.assert_not_awaited()
+    assert registry.schemas()
+    actual = await registry.execute(call())
+    assert not actual.is_error
+    assert not registry.schemas()
+    assert (await registry.execute(call(call_id="cached"))).output == actual.output
+    worker.assert_awaited_once()

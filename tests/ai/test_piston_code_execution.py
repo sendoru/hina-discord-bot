@@ -300,3 +300,28 @@ async def test_out_of_range_exit_code_is_not_accepted(transport):
 def test_invalid_execution_budget_rejected(maximum):
     with pytest.raises(ValueError, match="max_calls"):
         registry(max_calls=maximum)
+
+
+@pytest.mark.parametrize("arguments", [
+    None, {}, {"language": "py"}, {"language": False, "code": "print(42)"},
+    {"language": "py", "code": "print(42)", "filename": None},
+    {"language": "py", "code": "print(42)", "private_field": "secret"},
+])
+async def test_schema_rejection_keeps_code_error_and_real_execution_budget(transport, arguments):
+    seen, _ = transport
+    event = Mock()
+    reg = registry(event=event, max_calls=1)
+    invalid = await reg.execute(LocalToolCall("invalid", "execute_code", arguments))
+    assert invalid.is_error
+    assert invalid.output["error"] == "invalid_code_arguments"
+    assert invalid.output["detail"]
+    assert "secret" not in invalid.output["detail"] and "private_field" not in invalid.output["detail"]
+    assert not seen
+    event.assert_not_called()
+    assert reg.schemas()
+    actual = await call(reg)
+    assert not actual.is_error
+    assert not reg.schemas()
+    assert (await call(reg)).output == actual.output
+    assert len(seen) == 2
+    event.assert_called_once()

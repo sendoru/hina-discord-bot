@@ -43,14 +43,33 @@ Local tools use a common function schema:
 }
 ```
 
-OpenAI-compatible providers receive this shape directly. Gemini's adapter translates it to
-Interactions API function declarations and normalizes returned function-call steps back into the
-same response shape.
+This is the canonical execution contract. The adapters translate it for the wire
+without mutating that contract or the original function-call replay.
+
+For strict OpenAI-compatible requests, a wire-only projection marks every
+property required and encodes optional parameters as nullable (including enum nulls).
+The adapter identifies the tools it actually projected; just those calls decode
+optional nulls as omitted parameters before validation. Required nulls and unknown
+fields are still rejected, and original function-call arguments are preserved
+for provider continuations. Non-strict calls do not get this normalization.
 
 ## Registry and execution boundary
 
 `LocalToolRegistry` is an explicit allowlist. A function cannot execute merely because the model
 invented its name.
+
+Before invoking a handler, the registry validates the JSON object against its
+registered schema: declared types (without coercion), required fields, enum values,
+closed objects, nested array elements, length/item bounds, numeric bounds and string
+patterns. The local validator deliberately supports this project's bounded JSON Schema
+subset; unsupported schema keywords fail at declaration time rather than being ignored.
+Invalid calls return a model-safe field/constraint hint without exposing input values
+or unknown field names. History lookup schema failures consume the same separate
+correction budget as mode-specific errors; lore search retains its existing attempt
+budget. Piston and delegated computation preserve their respective
+`invalid_code_arguments` and `invalid_computation_arguments` errors with schema hints;
+rejection before execution does not consume the backend call budget. Format/semantic checks (timestamps, mode compatibility, permissions, budgets)
+remain in handlers.
 
 Handlers receive a JSON object and must return JSON-serializable data. They may be synchronous or
 asynchronous. Expected failures may raise `LocalToolError` with a safe error code. Unexpected
@@ -100,9 +119,18 @@ existing Discord generation failure path.
 
 ## Provider adapters
 
-- OpenAI: standard Responses function tool shape passes through natively.
+- OpenAI: known structured-output model families use explicit `strict: true` for
+  compatible closed function schemas; other schemas/models explicitly opt out of
+  implicit strict normalization.
 - Gemini: function declarations, calls, and results are translated to/from Interactions API steps.
-- OpenRouter: web search uses the OpenRouter server tool while local function declarations remain model
+  Gemini 3/4 function-only auto requests use `generation_config.tool_choice=validated`.
+  Mixed provider-managed tools, forced selection, unknown models and tool-free
+  finalization retain their previous selection modes.
+- OpenRouter: strict function declarations are enabled only when every catalog endpoint
+  eligible under the existing provider `only` restriction affirmatively advertises
+  `strict_tool_schemas`. Unknown or mixed capability stays non-strict; provider
+  selection/fallback preferences are not narrowed. Web search uses the OpenRouter
+  server tool while local function declarations remain model
   tools, so both may coexist in an auto-selection request.
 
 ## Current rollout
@@ -120,8 +148,10 @@ function output으로만 provider에 전달됩니다.
 
 도구 자체의 Discord 접근·privacy 범위는 [채널 멤버 도구](channel-member-tool.md)를 참고하세요.
 
-모든 Discord 답변 요청의 registry에는 `get_chat_history`를 사전 내용/채널 유형 판정 없이
-등록합니다. 모델이 실제로 호출했을 때 현재 채널·공개/비공개 스레드 또는 1:1 DM의 접근 가능 범위를
+모든 Discord 답변 요청의 registry에는 `get_chat_history`와 `find_past_interactions`를
+사전 내용/채널 유형 판정 없이 등록합니다. 전자는 일반 채널 원문·인덱스·저장된 DM 개인 대화
+검색, 후자는 현재 화자와 히나의 Discord 원문 검증된 상호작용 조회입니다. 두 도구는 실제
+조회 및 잘못된 인자 재시도 예산을 공유하고 소진되면 후속 스키마에서 함께 제외됩니다. 모델이 실제로 호출했을 때 현재 채널·공개/비공개 스레드 또는 1:1 DM의 접근 가능 범위를
 검증하며, DM 전용 mode=owner는 로컬에 보존된 본인의 완료 대화만 별도 검색합니다.
 지원하지 않는 채널에서는 안전한 도구 오류를 반환합니다. 자동 문맥과 reset 이전 명시 조회의 구분, 조회 예산·권한·출처 처리는
 [과거 대화 조회 도구](chat-history-tool.md)를 참고하세요.

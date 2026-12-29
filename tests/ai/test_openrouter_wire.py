@@ -858,14 +858,42 @@ async def test_real_pdf_bytes_keep_native_media_and_current_text(wire):
 
 
 @pytest.mark.parametrize("maximum", [1, 2])
-async def test_piston_execution_on_openrouter_wire(wire, monkeypatch, tmp_path, maximum):
+@pytest.mark.parametrize("strict", [False, True])
+async def test_piston_execution_on_openrouter_wire(wire, monkeypatch, tmp_path, maximum, strict):
     from hina_bot.ai import piston_code_execution as piston
 
     posts, _, outputs = wire
-    outputs.extend([[{
+    args = {"language": "ruby", "code": "puts 42"}
+    if strict:
+        # Catalog-advertised strict support, without changing provider routing.
+        original_model = providers.EndpointCatalog.model
+
+        async def model(self, slug):
+            data = await original_model(self, slug)
+            return {**data, "endpoints": [
+                {**endpoint, "supported_parameters": [
+                    *endpoint["supported_parameters"], "strict_tool_schemas",
+                ]} for endpoint in data["endpoints"]
+            ]}
+
+        monkeypatch.setattr(providers.EndpointCatalog, "model", model)
+        args.update(stdin=None, filename=None)
+    valid_call = {
         "type": "function_call", "id": "fc_piston", "call_id": "piston-1",
-        "name": "execute_code", "arguments": '{"language":"ruby","code":"puts 42"}',
-    }], "42야."])
+        "name": "execute_code", "arguments": json.dumps(args),
+    }
+    calls = [valid_call]
+    if strict:
+        # Even a strict provider that emits an invalid field must not dispatch it.
+        # A duplicate in the same model batch may reuse the valid result after
+        # the real execution budget has been consumed.
+        calls = [
+            {**valid_call, "id": "fc_bad", "call_id": "piston-bad",
+             "arguments": json.dumps({**args, "code": 123})},
+            valid_call,
+            {**valid_call, "id": "fc_dup", "call_id": "piston-dup"},
+        ]
+    outputs.extend([calls, "42야."])
     openrouter_transport = httpx.AsyncHTTPTransport.handle_async_request
     piston_requests = []
 
@@ -903,15 +931,29 @@ async def test_piston_execution_on_openrouter_wire(wire, monkeypatch, tmp_path, 
         store.close()
     assert len(posts) == len(piston_requests) == 2
     assert [tool["name"] for tool in posts[0]["tools"]] == ["execute_code"]
+    definition = posts[0]["tools"][0]
+    assert definition.get("strict", False) is strict
+    if strict:
+        assert set(definition["parameters"]["required"]) == {"language", "code", "stdin", "filename"}
+        for field in ("stdin", "filename"):
+            assert definition["parameters"]["properties"][field]["type"] == ["string", "null"]
     assert [tool["name"] for tool in posts[1].get("tools", [])] == (
         [] if maximum == 1 else ["execute_code"]
     )
     assert (piston.PISTON_CODE_POLICY in posts[1]["instructions"]) == (maximum > 1)
     assert posts[1]["provider"]["only"] == ["fixture"]
-    tool_result = next(item for item in posts[1]["input"]
-                       if item.get("type") == "function_call_output")
-    assert tool_result["call_id"] == "piston-1"
-    payload = json.loads(tool_result["output"])
+    tool_results = {item["call_id"]: json.loads(item["output"])
+                    for item in posts[1]["input"] if item.get("type") == "function_call_output"}
+    payload = tool_results["piston-1"]
+    if strict:
+        assert tool_results["piston-bad"] == {
+            "ok": False,
+            "result": {"error": "invalid_code_arguments", "detail": "arguments.code: expected string"},
+        }
+        assert tool_results["piston-dup"] == payload
+        assert [item for item in posts[1]["input"] if item.get("type") == "function_call"] == calls
+    else:
+        assert set(tool_results) == {"piston-1"}
     assert payload["ok"] and payload["result"]["success"]
     assert payload["result"]["run"]["stdout"] == "42\n"
     rows = [json.loads(line) for line in log.read_text().splitlines()]
@@ -924,3 +966,58 @@ async def test_piston_execution_on_openrouter_wire(wire, monkeypatch, tmp_path, 
     execution, = [row for row in rows if row["operation"] == "code_execution.piston"]
     assert execution["piston_outcome"] == "success"
     assert "puts 42" not in json.dumps(execution) and "piston.test" not in json.dumps(execution)
+
+
+@pytest.mark.parametrize("support,only,expected", [
+    (["strict", "strict"], [], True),
+    (["strict", "no"], [], False),
+    (["strict", "no"], ["fixture"], True),
+    (["no", "strict"], ["fixture"], False),
+    (["strict", "unknown"], [], False),
+    (["no", "no"], [], False),
+])
+async def test_strict_tools_only_when_all_eligible_endpoints_support_it(wire, monkeypatch,
+                                                                    support, only, expected):
+    posts, _, outputs = wire
+    endpoints = []
+    for tag, state in zip(("fixture", "other"), support, strict=True):
+        endpoint = {"tag": tag, "provider_name": tag.title()}
+        if state != "unknown":
+            endpoint["supported_parameters"] = [
+                "tools", "structured_outputs", *(["strict_tool_schemas"] if state == "strict" else []),
+            ]
+        endpoints.append(endpoint)
+    data = {"endpoints": endpoints}
+    monkeypatch.setattr(providers.EndpointCatalog, "model", AsyncMock(return_value=data))
+    settings = Settings(discord_token="fixture", provider="openrouter",
+                        openrouter_request_options={"provider": {"only": only}} if only else {})
+    client = OpenRouterClient("fixture", settings=settings)
+    handler = AsyncMock(return_value={})
+    registry = LocalToolRegistry()
+    registry.register(LocalToolSpec("echo", "Echo", {
+        "type": "object", "properties": {"query": {"type": "string"}},
+        "additionalProperties": False,
+    }), handler)
+    # Non-strict endpoints may return the same null, but it must be rejected.
+    call = {"type": "function_call", "id": "fc_1", "call_id": "1",
+            "name": "echo", "arguments": '{"query":null}'}
+    outputs.append([call])
+    try:
+        await LocalToolExecutor(registry).run(
+            lambda request: client.responses.create(**request),
+            {"model": MODEL, "input": "hello", "tools": registry.schemas()}, provider="openrouter",
+        )
+    finally:
+        await client.close()
+    first = posts[0]
+    assert first["tools"][0].get("strict", False) is expected
+    assert first["provider"].get("only", []) == only
+    assert first["provider"]["require_parameters"] is True
+    assert first["provider"].get("allow_fallbacks") is None
+    assert posts[1]["input"][1] == call
+    if expected:
+        handler.assert_awaited_once_with({})
+    else:
+        handler.assert_not_called()
+        assert "invalid_arguments" in posts[1]["input"][2]["output"]
+    assert registry.schemas()[0]["parameters"]["properties"]["query"]["type"] == "string"

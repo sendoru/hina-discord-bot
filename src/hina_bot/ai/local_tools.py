@@ -14,6 +14,7 @@ from openai.types.responses import Response
 
 from hina_bot.core.config import DEFAULT_LOCAL_TOOL_MAX_ROUNDS, LOCAL_TOOL_ROUND_LIMIT
 
+from .local_tool_schema import argument_error, check_schema, omit_strict_nulls
 from .openai_capabilities import supports_reference_image
 from .openrouter_capabilities import selected_provider
 from .prompts import load_prompt
@@ -65,6 +66,7 @@ class LocalToolSpec:
             raise ValueError("Local tool name must contain 1..64 characters")
         if not isinstance(self.parameters, dict) or self.parameters.get("type") != "object":
             raise ValueError("Local tool parameters must be an object JSON schema")
+        check_schema(self.parameters)
 
     def provider_schema(self) -> dict:
         return {
@@ -130,6 +132,7 @@ class _RegisteredTool:
     unavailable_error: Callable[[], str | None] | None
     media_aware: bool = False
     hide_when: Callable[[], bool] | None = None
+    on_invalid_arguments: Callable[[JsonObject | None, str], LocalToolError] | None = None
 
 
 class LocalToolRegistry:
@@ -143,11 +146,13 @@ class LocalToolRegistry:
         unavailable_error: Callable[[], str | None] | None = None,
         media_aware: bool = False,
         hide_when: Callable[[], bool] | None = None,
+        on_invalid_arguments: Callable[[JsonObject | None, str], LocalToolError] | None = None,
     ) -> None:
         if spec.name in self._tools:
             raise ValueError(f"Duplicate local tool: {spec.name}")
         self._tools[spec.name] = _RegisteredTool(
-            spec, handler, unavailable_error, media_aware, hide_when,
+            spec, handler, unavailable_error, media_aware=media_aware,
+            hide_when=hide_when, on_invalid_arguments=on_invalid_arguments,
         )
 
     def copy(self) -> LocalToolRegistry:
@@ -176,7 +181,8 @@ class LocalToolRegistry:
         return bool(self._tools)
 
     async def execute(self, call: LocalToolCall, *, allow_media: bool = False,
-                      web_media: ToolMediaSupport | None = None) -> LocalToolResult:
+                      web_media: ToolMediaSupport | None = None,
+                      strict: bool = False) -> LocalToolResult:
         web_media = web_media or ToolMediaSupport()
         registered = self._tools.get(call.name)
         if registered is None:
@@ -186,16 +192,18 @@ class LocalToolRegistry:
         unavailable = registered.unavailable_error() if registered.unavailable_error else None
         if unavailable:
             return LocalToolResult(call.call_id, call.name, {"error": unavailable}, True)
-        if call.error_code or call.arguments is None:
-            return LocalToolResult(
-                call.call_id,
-                call.name,
-                {"error": call.error_code or "invalid_arguments"},
-                True,
-            )
         try:
-            output = (registered.handler(dict(call.arguments), web_media)
-                      if registered.media_aware else registered.handler(dict(call.arguments)))
+            arguments = call.arguments
+            if strict and arguments is not None:
+                arguments = omit_strict_nulls(registered.spec.parameters, arguments)
+            detail = ("arguments: expected JSON object" if call.error_code or arguments is None
+                      else argument_error(registered.spec.parameters, arguments))
+            if detail:
+                if registered.on_invalid_arguments:
+                    raise registered.on_invalid_arguments(arguments, detail)
+                raise LocalToolError("invalid_arguments", detail=detail)
+            output = (registered.handler(dict(arguments), web_media)
+                      if registered.media_aware else registered.handler(dict(arguments)))
             if inspect.isawaitable(output):
                 output = await output
             if isinstance(output, LocalMediaOutput):
@@ -241,7 +249,7 @@ def extract_local_tool_calls(response) -> tuple[LocalToolCall, ...]:
             continue
         call_id = str(_field(item, "call_id") or _field(item, "id") or "")
         name = str(_field(item, "name") or "")
-        raw_arguments = _field(item, "arguments", {})
+        raw_arguments = _field(item, "arguments")
         error_code = ""
         if not call_id or not name:
             continue
@@ -250,7 +258,7 @@ def extract_local_tool_calls(response) -> tuple[LocalToolCall, ...]:
         elif isinstance(raw_arguments, str):
             try:
                 parsed = json.loads(raw_arguments)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 parsed = None
             if isinstance(parsed, dict):
                 arguments = parsed
@@ -568,8 +576,12 @@ class LocalToolExecutor:
                         )
                     except (TimeoutError, OSError, ValueError):
                         web_media = ToolMediaSupport()
+            strict_tools = getattr(response, "_hina_strict_tools", frozenset())
             results = tuple([
-                await self.registry.execute(call, allow_media=allow_media, web_media=web_media)
+                await self.registry.execute(
+                    call, allow_media=allow_media, web_media=web_media,
+                    strict=isinstance(strict_tools, frozenset) and call.name in strict_tools,
+                )
                 for call in calls
             ])
             if provider == "gemini":

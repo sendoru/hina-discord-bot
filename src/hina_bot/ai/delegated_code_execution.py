@@ -178,5 +178,10 @@ def attach_delegated_code_execution(
             VISION_REQUEST_ACTIVE.reset(token)
             _SLOTS.release()
 
-    registry.register(COMPUTATION_SPEC, handler, hide_when=lambda: attempts >= max_calls)
+    registry.register(
+        COMPUTATION_SPEC, handler, hide_when=lambda: attempts >= max_calls,
+        on_invalid_arguments=lambda _arguments, detail: LocalToolError(
+            "invalid_computation_arguments", detail=detail,
+        ),
+    )
     return registry

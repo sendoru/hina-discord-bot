@@ -320,5 +320,10 @@ def attach_piston_code_execution(
                 piston_elapsed_ms=round((perf_counter() - started) * 1000),
             )
 
-    registry.register(PISTON_SPEC, handler, hide_when=lambda: attempts >= max_calls)
+    registry.register(
+        PISTON_SPEC, handler, hide_when=lambda: attempts >= max_calls,
+        on_invalid_arguments=lambda _arguments, detail: LocalToolError(
+            "invalid_code_arguments", detail=detail,
+        ),
+    )
     return registry
