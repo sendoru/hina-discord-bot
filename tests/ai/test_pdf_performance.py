@@ -146,6 +146,43 @@ def unicode_font(monkeypatch):
     return font
 
 
+async def assert_compact_json_preserves_content(sample):
+    rows = [{"id": str(10**18 + i), "content": sample} for i in range(400)]
+    source = json.dumps({"records": rows}, ensure_ascii=False, separators=(",", ":"))
+    legacy, reason = pdf._encode(source, size=10, margin=30, leading=13)
+    assert legacy is not None, reason
+    compact, observation = await pdf.encode_reference(source)
+    assert compact is not None, observation
+    assert compact.pages < legacy.pages
+    assert observation["pages"] == compact.pages
+    explicit, reason = pdf._encode(source, size=8, margin=16, leading=9.6)
+    assert explicit is not None, reason
+    assert compact.pdf == explicit.pdf
+    recovered = "".join(
+        line
+        for page in PdfReader(io.BytesIO(compact.pdf)).pages
+        for line in page.extract_text().splitlines()
+    )
+    assert recovered == source
+    assert json.loads(recovered)["records"] == rows
+
+
+@pytest.mark.asyncio
+async def test_compact_default_reduces_pages_preserves_json_and_emoji(unicode_font):
+    await assert_compact_json_preserves_content("reference 😀: escaped newline\nidentifier")
+
+
+@pytest.mark.asyncio
+async def test_compact_default_reduces_pages_preserves_korean_json(monkeypatch):
+    path = Path("/usr/share/fonts/truetype/nanum/NanumGothic.ttf")
+    if not path.is_file():
+        pytest.skip("install fonts-nanum for Korean density coverage")
+    font = pdf._PDFUnicodeFont("HinaPDFCompactKorean", str(path))
+    pdfmetrics.registerFont(font)
+    monkeypatch.setattr(pdf, "_font", lambda: font)
+    await assert_compact_json_preserves_content("한글 참고 문맥: 대화 이력과 식별자")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("char", ["\u2002", "\u2003", "\u202f"])
 async def test_unicode_space_is_encoded_only_with_exact_roundtrip(unicode_font, char):
