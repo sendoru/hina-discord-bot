@@ -105,6 +105,9 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
         "GEMINI_SMART_THINKING_LEVEL",
         "GEMINI_STORE_SCOPES",
         "WEB_SEARCH_BACKEND",
+        "CODE_EXECUTION_MODE",
+        "CODE_EXECUTION_MAX_CALLS",
+        "PISTON_API_URL",
         "CHANNEL_CONTEXT_CHARS",
         "RECENT_CONTEXT_WINDOW_MINUTES",
         "CONVERSATION_SESSION_GAP_MINUTES",
@@ -122,6 +125,9 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
     assert settings.dm_always_reply is False
     assert settings.always_reply_channel_ids == frozenset()
     assert settings.web_search_backend == "native"
+    assert settings.code_execution_mode == "auto"
+    assert settings.code_execution_max_calls == 2
+    assert settings.piston_api_url == ""
     assert settings.community_lore is True
     assert settings.output_tokens == 1000
     assert settings.model_routing_mode == "fixed"
@@ -1329,16 +1335,17 @@ def test_migrate_openrouter_reasoning_db_rows():
         ))
 
 
-@pytest.mark.parametrize(("env", "attr", "maximum"), [
-    ("WEB_TOOL_MAX_CALLS", "web_tool_max_calls", 64),
-    ("LOCAL_TOOL_MAX_ROUNDS", "local_tool_max_rounds", 16),
+@pytest.mark.parametrize(("env", "attr", "maximum", "default"), [
+    ("WEB_TOOL_MAX_CALLS", "web_tool_max_calls", 64, 4),
+    ("LOCAL_TOOL_MAX_ROUNDS", "local_tool_max_rounds", 16, 4),
+    ("CODE_EXECUTION_MAX_CALLS", "code_execution_max_calls", 16, 2),
 ])
-def test_local_tool_budget_env_and_runtime(monkeypatch, tmp_path, env, attr, maximum):
+def test_local_tool_budget_env_and_runtime(monkeypatch, tmp_path, env, attr, maximum, default):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DISCORD_TOKEN", "token")
     monkeypatch.setenv("OPENAI_API_KEY", "key")
     monkeypatch.delenv(env, raising=False)
-    assert getattr(Settings.load(), attr) == 4
+    assert getattr(Settings.load(), attr) == default
     monkeypatch.setenv(env, "6")
     base = Settings.load()
     assert getattr(base, attr) == 6
@@ -1433,3 +1440,40 @@ def test_all_channel_context_settings_env_runtime_roundtrip(monkeypatch, tmp_pat
         with pytest.raises(ValueError, match=key.upper()):
             Settings.load()
         monkeypatch.setenv(key.upper(), str(spec.maximum))
+
+
+def test_code_execution_mode_and_startup_only_piston_url(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "token")
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.setenv("CODE_EXECUTION_MODE", "PISTON")
+    monkeypatch.setenv("PISTON_API_URL", "http://10.0.1.2:2000/api/v2/")
+    base = Settings.load()
+    assert base.code_execution_mode == "piston"
+    assert base.piston_api_url == "http://10.0.1.2:2000/api/v2"
+    with closing(Store.create(":memory:")) as store:
+        runtime = RuntimeSettings(base, store)
+        assert runtime.set_text("CODE_EXECUTION_MODE", "off") == "off"
+        assert RuntimeSettings(base, store).code_execution_mode == "off"
+        with runtime.pin_provider_route():
+            runtime.set_text("CODE_EXECUTION_MODE", "auto")
+            assert runtime.code_execution_mode == "off"
+        assert runtime.code_execution_mode == "auto"
+        with pytest.raises(ValueError):
+            runtime.set_text("PISTON_API_URL", "https://other.test/api/v2")
+        with pytest.raises(ValueError):
+            runtime.set_text("CODE_EXECUTION_MODE", "local")
+    monkeypatch.setenv("CODE_EXECUTION_MODE", "local")
+    with pytest.raises(ValueError, match="CODE_EXECUTION_MODE"):
+        Settings.load()
+
+
+@pytest.mark.parametrize("url", [
+    "file:///api/v2", "http://host", "http://user:pass@host/api/v2",
+    "http://host/api/v2?token=secret", "http://host:99999/api/v2",
+    "http://host/api/v2#fragment", "http://host\\evil/api/v2",
+])
+def test_invalid_piston_url(url):
+    from hina_bot.core.config import parse_piston_api_url
+    with pytest.raises(ValueError, match="PISTON_API_URL"):
+        parse_piston_api_url(url)

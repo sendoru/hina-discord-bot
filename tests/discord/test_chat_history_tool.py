@@ -974,7 +974,8 @@ async def test_multiple_calls_in_one_round_share_budget_and_return_safe_errors(r
 
     result = await LocalToolExecutor(registry).run(
         send, {'input': [], 'tool_choice': 'auto', 'tools': registry.schemas(),
-               'instructions': 'web guidance'}, web_instructions=('web guidance',),
+               'instructions': 'web guidance'},
+        tool_policy_groups=((frozenset({'search_web', 'read_url'}), ('web guidance',)),),
     )
     assert result.local_calls == 4
     assert len(runtime.calls) == 2

@@ -24,12 +24,12 @@ def result(*, failed=False, executed=True):
     )
 
 
-def build(worker, original=None):
+def build(worker, original=None, *, max_calls=2):
     usage = NS(request=worker)
     client = object()
     registry = attach_delegated_code_execution(
         original, client=client, usage=usage, model="gemini-test",
-        timeout=7.0, thinking_level="minimal",
+        timeout=7.0, thinking_level="minimal", max_calls=max_calls,
     )
     return registry, client
 
@@ -112,11 +112,33 @@ async def test_budget_and_failure():
     oversized = await registry.execute(call(data="x" * MAX_INPUT_BYTES))
     assert oversized.output["error"] == "computation_input_too_large"
     assert worker.await_count == 0
+    invalid = await registry.execute(call(data="\ud800"))
+    assert invalid.output["error"] == "invalid_computation_arguments"
+    assert worker.await_count == 0
     assert (await registry.execute(call())).is_error
     assert (await registry.execute(call("compute 1+2"))).is_error
     third = await registry.execute(call("compute 3+4"))
     assert third.output["error"] == "computation_limit_exceeded"
     assert worker.await_count == 2
+    assert not registry.schemas()
+    assert (await registry.execute(call())).is_error
+    assert worker.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("maximum", [1, 3, 16])
+async def test_configured_budget_hides_worker_but_preserves_cache(maximum):
+    worker = AsyncMock(return_value=result())
+    registry, _ = build(worker, max_calls=maximum)
+    for index in range(maximum):
+        assert registry.schemas()
+        assert not (await registry.execute(call(task=f"compute {index}"))).is_error
+    assert not registry.schemas()
+    assert not (await registry.execute(call(task="compute 0"))).is_error
+    assert (await registry.execute(call(task="new task"))).output == {
+        "error": "computation_limit_exceeded",
+    }
+    assert worker.await_count == maximum
 
 
 @pytest.mark.parametrize(("mode", "fixed_level", "fast_level", "expected"), [
@@ -139,3 +161,41 @@ def test_auto_keeps_delegated_when_pdf_requested_but_encoding_failed():
     assert code_execution_backend("gemini", pdf_requested=True, has_pdf=False) == "delegated"
     assert code_execution_backend("gemini", pdf_requested=False) == "native"
     assert code_execution_backend("openai", pdf_requested=True) == "native"
+
+
+@pytest.mark.parametrize(("mode", "expected"), [
+    ("auto", "delegated"), ("native", "delegated"),
+    ("piston", "piston"), ("off", "none"),
+])
+def test_gemini_pdf_and_audio_route_with_piston_configured(mode, expected):
+    assert code_execution_backend(
+        "gemini", has_audio=True, has_pdf=True, pdf_requested=True,
+        mode=mode, piston_configured=True,
+    ) == expected
+
+
+@pytest.mark.parametrize("maximum", [0, 17, 1.5, True])
+def test_invalid_execution_budget_rejected(maximum):
+    with pytest.raises(ValueError, match="max_calls"):
+        build(AsyncMock(), max_calls=maximum)
+
+
+@pytest.mark.parametrize("arguments", [
+    None, {}, {"task": "compute"}, {"task": 123, "input_data": ""},
+    {"task": "compute", "input_data": "", "private_field": "secret"},
+])
+async def test_schema_rejection_keeps_computation_error_and_worker_budget(arguments):
+    worker = AsyncMock(return_value=result())
+    registry, _ = build(worker, max_calls=1)
+    rejected = await registry.execute(LocalToolCall("invalid", "request_computation", arguments))
+    assert rejected.is_error
+    assert rejected.output["error"] == "invalid_computation_arguments"
+    assert rejected.output["detail"]
+    assert "secret" not in rejected.output["detail"] and "private_field" not in rejected.output["detail"]
+    worker.assert_not_awaited()
+    assert registry.schemas()
+    actual = await registry.execute(call())
+    assert not actual.is_error
+    assert not registry.schemas()
+    assert (await registry.execute(call(call_id="cached"))).output == actual.output
+    worker.assert_awaited_once()

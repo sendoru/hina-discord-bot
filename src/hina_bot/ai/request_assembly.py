@@ -25,6 +25,7 @@ from .audio import AUDIO_UNAVAILABLE_POLICY, CURRENT_AUDIO_INPUTS, CURRENT_AUDIO
 from .context_input import EMPTY_CURRENT_TURN_POLICY, build_context_input
 from .context_provenance import build_context_provenance
 from .delegated_code_execution import (
+    COMPUTATION_SPEC,
     DELEGATED_CODE_POLICY,
     attach_delegated_code_execution,
     code_execution_backend,
@@ -57,6 +58,7 @@ from .managed_tools import (
 from .model_routing import ModelPlan, fixed_model_plan
 from .openai_capabilities import reasoning_options
 from .pdf_transport import InstructionReferenceText, pdf_enabled, prepare_answer_references
+from .piston_code_execution import PISTON_CODE_POLICY, PISTON_SPEC, attach_piston_code_execution
 from .prompts import load_prompt
 from .provider_contract import operation_options
 from .providers import ProviderAPIError
@@ -807,6 +809,8 @@ class RequestAssembler(BaseLLM):
             self.settings.provider,
             has_audio=bool(CURRENT_AUDIO_INPUTS.get()) or history_media_available,
             has_pdf=has_pdf, pdf_requested=pdf_active,
+            mode=self.settings.code_execution_mode,
+            piston_configured=bool(self.settings.piston_api_url),
         )
         if code_backend == "delegated":
             worker_model, worker_thinking_level = delegated_model_settings(self.settings)
@@ -817,6 +821,15 @@ class RequestAssembler(BaseLLM):
                 model=worker_model,
                 timeout=self.settings.answer_timeout_seconds,
                 thinking_level=worker_thinking_level,
+                max_calls=self.settings.code_execution_max_calls,
+            )
+        elif code_backend == "piston":
+            local_tool_registry = attach_piston_code_execution(
+                local_tool_registry,
+                api_url=self.settings.piston_api_url,
+                timeout=self.settings.answer_timeout_seconds,
+                event=self.usage.routing_event,
+                max_calls=self.settings.code_execution_max_calls,
             )
         local_tool_schemas = (
             [s for s in local_tool_registry.schemas()
@@ -840,6 +853,7 @@ class RequestAssembler(BaseLLM):
         instruction_parts.extend(reference_policies[1:])
         tool_instructions = [capability_policy] if search_backend != "off" else []
         local_web_instructions = [capability_policy] if local_search else []
+        local_code_instructions = []
         instruction_group_chars = {
             "instruction_base_chars": len(POLICY),
             "instruction_reference_chars": sum(map(len, reference_policies)),
@@ -912,10 +926,15 @@ class RequestAssembler(BaseLLM):
         if lore_mode == "tool":
             add_tool_instruction(LORE_TOOL_POLICY, "instruction_tools_chars")
         if code_backend != "none":
-            code_policy = (
-                DELEGATED_CODE_POLICY if code_backend == "delegated" else CODE_EXECUTION_POLICY
-            )
+            code_policy = {
+                "delegated": DELEGATED_CODE_POLICY,
+                "native": CODE_EXECUTION_POLICY,
+                "piston": PISTON_CODE_POLICY,
+            }[code_backend]
             add_tool_instruction(code_policy, "instruction_tools_chars")
+            if code_backend in {"delegated", "piston"}:
+                code_name = COMPUTATION_SPEC.name if code_backend == "delegated" else PISTON_SPEC.name
+                local_code_instructions.append((frozenset({code_name}), (code_policy,)))
         instruction_parts.append(TURN_RESPONSE_POLICY)
         instruction_group_chars["instruction_response_chars"] += len(
             TURN_RESPONSE_POLICY
@@ -1000,6 +1019,8 @@ class RequestAssembler(BaseLLM):
 
         route_metadata = model_plan.telemetry()
         route_metadata["code_execution_backend"] = code_backend
+        if code_backend in {"delegated", "piston"}:
+            route_metadata["code_execution_max_calls"] = self.settings.code_execution_max_calls
         if self.settings.provider != "gemini":
             route_metadata.pop("requested_thinking_level", None)
         transient_retry_used = False
@@ -1091,7 +1112,10 @@ class RequestAssembler(BaseLLM):
                     send_answer,
                     request, provider=self.settings.provider,
                     tool_instructions=tool_instructions,
-                    web_instructions=tuple(local_web_instructions),
+                    tool_policy_groups=(
+                        (frozenset({"search_web", "read_url"}), tuple(local_web_instructions)),
+                        *local_code_instructions,
+                    ),
                     send_recovery=lambda current: send_answer(current, regenerate=True),
                     media_support_lookup=getattr(self.client.responses, "media_support", None),
                 )

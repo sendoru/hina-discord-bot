@@ -66,7 +66,9 @@ subset; unsupported schema keywords fail at declaration time rather than being i
 Invalid calls return a model-safe field/constraint hint without exposing input values
 or unknown field names. History lookup schema failures consume the same separate
 correction budget as mode-specific errors; lore search retains its existing attempt
-budget. Format/semantic checks (timestamps, mode compatibility, permissions, budgets)
+budget. Piston and delegated computation preserve their respective
+`invalid_code_arguments` and `invalid_computation_arguments` errors with schema hints;
+rejection before execution does not consume the backend call budget. Format/semantic checks (timestamps, mode compatibility, permissions, budgets)
 remain in handlers.
 
 Handlers receive a JSON object and must return JSON-serializable data. They may be synchronous or
@@ -86,7 +88,12 @@ The executor:
 The loop is bounded to four local-tool execution rounds by default. When the shared
 local web budget runs out, both web functions are disabled in the registry and omitted
 from subsequent requests along with their usage instructions. Other enabled tools
-remain available until the round limit. See [runtime budgets](runtime-web-search.md#runtime-budgets).
+remain available until the round limit. Piston execution and Gemini delegated
+computation have a separate per-answer budget (`CODE_EXECUTION_MAX_CALLS`, default
+2, range 1–16); only that tool and its policies are removed when exhausted.
+Identical calls within the same answer can reuse cached results/errors even when
+the budget is exhausted, without another execution. Exhaustion of an unrelated
+tool does not remove the web or code tool policies. See [runtime budgets](runtime-web-search.md#runtime-budgets).
 
 At the round limit, or when budget exhaustion leaves no tools available, the
 final continuation omits all tool schemas and tool-specific instructions. Gemini
@@ -127,6 +134,10 @@ existing Discord generation failure path.
   tools, so both may coexist in an auto-selection request.
 
 ## Current rollout
+
+`execute_code`는 [Piston 코드 실행](model-providers.md#piston-코드-실행)이 선택된 답변에서만
+등록되는 공통 도구입니다. 별도 HTTP 샌드박스로 최소 소스/입력만 전송하며,
+기존 OpenAI/Gemini native 및 Gemini delegated 실행과 동시에 노출하지 않습니다.
 
 모든 Discord 답변 요청에 `get_current_channel_members` 로컬 function tool 스키마를
 등록합니다. 실제 호출은 모델이 판단하며, 현재 guild 텍스트 채널·공개/비공개 스레드에서만

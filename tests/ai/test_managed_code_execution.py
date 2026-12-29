@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from hina_bot.ai.audio import CURRENT_AUDIO_INPUTS
+from hina_bot.ai.delegated_code_execution import DELEGATED_CODE_POLICY
 from hina_bot.ai.information_pipeline import InformationPipeline
 from hina_bot.ai.managed_tools import (
     CODE_EXECUTION_POLICY,
@@ -12,6 +13,7 @@ from hina_bot.ai.managed_tools import (
     managed_tool_config,
 )
 from hina_bot.ai.model_routing import fixed_model_plan
+from hina_bot.ai.piston_code_execution import PISTON_CODE_POLICY
 from hina_bot.core.config import Settings
 from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
@@ -234,6 +236,7 @@ async def test_audio_delegates_only_on_function_call_and_resumes_answer(tmp_path
         fast_model="gemini-fast",
         gemini_fast_thinking_level="minimal",
         gemini_smart_thinking_level="medium",
+        code_execution_max_calls=1,
     )
     plan = replace(fixed_model_plan(config), thinking_level="medium")
     monkeypatch.setattr(
@@ -259,7 +262,12 @@ async def test_audio_delegates_only_on_function_call_and_resumes_answer(tmp_path
         assert worker["max_output_tokens"] == 4096
         assert isinstance(worker["input"], str)
         assert worker["store"] is False
-        assert {"type": "code_execution"} not in continuation["tools"]
+        assert {"type": "code_execution"} not in continuation.get("tools", [])
+        assert any(tool.get("name") == "request_computation" for tool in first["tools"])
+        assert not any(tool.get("name") == "request_computation"
+                       for tool in continuation.get("tools", []))
+        assert DELEGATED_CODE_POLICY in first["instructions"]
+        assert DELEGATED_CODE_POLICY not in continuation["instructions"]
         outputs = [
             item for item in continuation["input"]
             if item.get("type") == "function_call_output"
@@ -296,5 +304,86 @@ async def test_auto_code_backend_controls_actual_tools(tmp_path, audio, expected
         assert fake.responses.create.await_count == 1
     finally:
         CURRENT_AUDIO_INPUTS.reset(token)
+        await llm.close()
+        store.close()
+
+
+@pytest.mark.parametrize(("provider", "mode", "url", "expected"), [
+    ("openrouter", "auto", "", "none"),
+    ("openrouter", "auto", "http://piston:2000/api/v2", "piston"),
+    ("openrouter", "native", "http://piston:2000/api/v2", "none"),
+    ("openai", "auto", "http://piston:2000/api/v2", "native"),
+    ("gemini", "auto", "http://piston:2000/api/v2", "native"),
+    ("gemini", "piston", "http://piston:2000/api/v2", "piston"),
+    ("openai", "piston", "http://piston:2000/api/v2", "piston"),
+    ("openrouter", "piston", "", "none"),
+    ("gemini", "off", "http://piston:2000/api/v2", "none"),
+])
+@pytest.mark.asyncio
+async def test_piston_mode_exposes_only_selected_backend(tmp_path, provider, mode, url, expected):
+    from hina_bot.ai.piston_code_execution import PISTON_CODE_POLICY
+
+    fake = client("알겠어.", provider=provider)
+    config = replace(settings(tmp_path, provider=provider), code_execution_mode=mode,
+                     piston_api_url=url)
+    llm = InformationPipeline(config, client=fake)
+    store = Store.create(":memory:")
+    try:
+        await llm.answer(store, Scope(None, 10, 100), "사용자", "안녕", channel_context=[])
+        request = fake.responses.create.await_args.kwargs
+        tools = request.get("tools", [])
+        assert any(tool.get("name") == "execute_code" for tool in tools) == (expected == "piston")
+        assert any(tool.get("type") in {"code_execution", "code_interpreter"}
+                   for tool in tools) == (expected == "native")
+        assert (PISTON_CODE_POLICY in request["instructions"]) == (expected == "piston")
+        assert fake.responses.create.await_count == 1
+    finally:
+        await llm.close()
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_openrouter_piston_call_continues_with_real_result(tmp_path, monkeypatch):
+    from hina_bot.ai import piston_code_execution as piston
+
+    execute = AsyncMock(return_value={
+        "language": "ruby", "version": "3.0.1", "executed": True, "success": True,
+        "outcome": "success", "compile": None, "run": {"stdout": "42\n", "exit_code": 0},
+    })
+    monkeypatch.setattr(piston, "_execute", execute)
+    fake = client("42야.", provider="openrouter")
+    final = fake.responses.create.return_value
+    fake.responses.create.side_effect = [
+        NS(status="completed", output_text="", usage=None,
+           openrouter_metadata={"endpoints": {"available": [
+               {"provider": "siliconflow", "selected": True},
+           ]}}, output=[
+            NS(type="function_call", call_id="piston1", name="execute_code",
+               arguments='{"language":"ruby","code":"puts 42"}'),
+        ]),
+        final,
+    ]
+    config = replace(settings(tmp_path, provider="openrouter"),
+                     piston_api_url="http://piston:2000/api/v2", code_execution_max_calls=1)
+    llm = InformationPipeline(config, client=fake)
+    store = Store.create(":memory:")
+    try:
+        answer = await llm.answer(store, Scope(None, 10, 100), "사용자",
+                                  "ruby 코드 실제 실행해 줘", channel_context=[])
+        assert answer == "42야."
+        execute.assert_awaited_once_with(
+            config.piston_api_url, 20.0, ("ruby", "puts 42", "", None),
+        )
+        initial = fake.responses.create.await_args_list[0].kwargs
+        continuation = fake.responses.create.await_args.kwargs
+        assert any(tool.get("name") == "execute_code" for tool in initial["tools"])
+        assert not any(tool.get("name") == "execute_code" for tool in continuation.get("tools", []))
+        assert PISTON_CODE_POLICY in initial["instructions"]
+        assert PISTON_CODE_POLICY not in continuation["instructions"]
+        outputs = [item for item in continuation["input"] if item.get("type") == "function_call_output"]
+        assert len(outputs) == 1 and outputs[0]["call_id"] == "piston1"
+        assert '"executed":true' in outputs[0]["output"]
+        assert '"stdout":"42\\n"' in outputs[0]["output"]
+    finally:
         await llm.close()
         store.close()

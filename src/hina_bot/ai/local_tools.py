@@ -131,6 +131,7 @@ class _RegisteredTool:
     handler: ToolHandler
     unavailable_error: Callable[[], str | None] | None
     media_aware: bool = False
+    hide_when: Callable[[], bool] | None = None
     on_invalid_arguments: Callable[[JsonObject | None, str], LocalToolError] | None = None
 
 
@@ -144,12 +145,14 @@ class LocalToolRegistry:
         self, spec: LocalToolSpec, handler: ToolHandler, *,
         unavailable_error: Callable[[], str | None] | None = None,
         media_aware: bool = False,
+        hide_when: Callable[[], bool] | None = None,
         on_invalid_arguments: Callable[[JsonObject | None, str], LocalToolError] | None = None,
     ) -> None:
         if spec.name in self._tools:
             raise ValueError(f"Duplicate local tool: {spec.name}")
         self._tools[spec.name] = _RegisteredTool(
-            spec, handler, unavailable_error, media_aware, on_invalid_arguments,
+            spec, handler, unavailable_error, media_aware=media_aware,
+            hide_when=hide_when, on_invalid_arguments=on_invalid_arguments,
         )
 
     def copy(self) -> LocalToolRegistry:
@@ -159,17 +162,19 @@ class LocalToolRegistry:
         return clone
 
     def schemas(self) -> list[dict]:
-        unavailable = self.unavailable_names()
+        unavailable = self.unadvertised_names()
         return [
             registered.spec.provider_schema()
             for name, registered in self._tools.items()
             if name not in unavailable
         ]
 
-    def unavailable_names(self) -> set[str]:
+    def unadvertised_names(self) -> set[str]:
+        """Hide exhausted tools; a handler may still serve a cached same-batch call."""
         return {
             name for name, tool in self._tools.items()
-            if tool.unavailable_error is not None and tool.unavailable_error()
+            if (tool.unavailable_error is not None and tool.unavailable_error())
+            or (tool.hide_when is not None and tool.hide_when())
         }
 
     def __bool__(self) -> bool:
@@ -483,7 +488,7 @@ class LocalToolExecutor:
     async def run(
         self, send, request: dict, *, provider: str = "",
         tool_instructions: tuple[str, ...] = (),
-        web_instructions: tuple[str, ...] = (),
+        tool_policy_groups: tuple[tuple[frozenset[str], tuple[str, ...]], ...] = (),
         send_recovery=None,
         media_support_lookup=None,
     ) -> ToolLoopResult:
@@ -495,7 +500,7 @@ class LocalToolExecutor:
         local_calls = 0
         for round_index in range(self.max_rounds + 1):
             tools = current_request.get("tools") or []
-            unavailable = self.registry.unavailable_names()
+            unavailable = self.registry.unadvertised_names()
             available = [
                 tool for tool in tools
                 if tool.get("type") != "function" or tool.get("name") not in unavailable
@@ -507,15 +512,21 @@ class LocalToolExecutor:
                 )
             elif len(available) < len(tools):
                 current_request["tools"] = available
-                # History/media and web tools have independent budgets. Exhausting
-                # a non-web tool must not remove guidance for still-offered web tools.
-                if not any(
-                    tool.get("type") == "function" and tool.get("name") in {"search_web", "read_url"}
-                    for tool in available
-                ):
-                    current_request["instructions"] = _without_tool_instructions(
-                        current_request.get("instructions") or "", web_instructions,
-                    )
+                removed_names = {
+                    tool["name"] for tool in tools
+                    if tool.get("type") == "function" and tool.get("name") in unavailable
+                }
+                available_names = {
+                    tool.get("name") for tool in available if tool.get("type") == "function"
+                }
+                policies = tuple(
+                    policy for names, group in tool_policy_groups
+                    if names & removed_names and not names & available_names
+                    for policy in group
+                )
+                current_request["instructions"] = _without_tool_instructions(
+                    current_request.get("instructions") or "", policies,
+                )
 
             response = await send(current_request)
             responses.append(response)

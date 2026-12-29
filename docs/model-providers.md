@@ -269,20 +269,82 @@ Google managed code execution을 실행합니다. thinking은 해당 모델의 �
 minimal, 그 외에는 low로 제한합니다. 별도의 사전 분류/Decision 호출은 없습니다.
 
 코드 실행 방식은 자동 선택합니다. 일반 Gemini 요청에서는 native, Answer PDF
-또는 비호환 오디오 입력에서는 delegated를 사용합니다. OpenAI/OpenRouter 동작은
-변경하지 않으며, usage에는 실제 선택된 backend가 기록됩니다.
+또는 비호환 오디오 입력에서는 delegated를 사용합니다. OpenAI는 native를 유지하고,
+OpenRouter는 Piston 주소가 있으면 Piston을 사용합니다. usage에는 실제 선택된 backend가 기록됩니다.
+세부 모드와 배포 조건은 아래 [Piston 코드 실행](#piston-코드-실행)을 참고하세요.
 
 위임 호출은 원래 미디어, 전체 대화 문맥, 다른 도구, interaction ID를 전달하지 않고
-저장 설정을 false로 지정합니다. 답변당 최대 2회, 동시 최대 4회, 20초와 기존 답변
+저장 설정을 false로 지정합니다. 답변당 기본 2회(`CODE_EXECUTION_MAX_CALLS`), 동시 최대 4회, 20초와 기존 답변
 timeout 중 짧은 제한, 입력/반환 데이터 각각 16 KiB, 최대 생성 4096 tokens를 적용합니다.
 동일 요청의 결과/실패는 한 답변 내 재사용하며 빈 결과 재시도를 하지 않습니다.
 실제 코드 실행 결과가 확인되지 않으면 실패로 반환합니다. `usage.jsonl`에는
 `operation=code_execution.delegated`로 별도 호출이 기록됩니다.
 
-이 변경은 PDF 인코딩과 독립적입니다. PDF 입력 경로의 연결은 후속 PDF 브랜치에서
-진행합니다. 실제 API 조합과 모델 품질은 유료 테스트 없이 개발했으므로 운영 검증이
-필요합니다. 위임 계산은 원본 오디오를 직접 읽지 못하고 답변 모델이 전달하는 관측값에
-의존합니다. OpenAI와 OpenRouter의 도구 동작은 변경하지 않습니다.
+위임 실행은 PDF 인코딩과 독립적입니다. 실제 API 조합과 모델 품질은 유료 테스트 없이
+개발했으므로 운영 검증이 필요합니다. 위임 계산은 원본 오디오를 직접 읽지 못하고 답변 모델이 전달하는 관측값에
+의존합니다.
+
+## Piston 코드 실행
+
+별도 VM에서 운영하는 [Piston](https://github.com/engineer-man/piston)의
+[API v2](https://github.com/engineer-man/piston/blob/master/docs/api-v2.md)를 사용해
+다양한 언어를 실행할 수 있습니다. 봇 프로세스는 코드를 직접 실행하지 않습니다.
+
+```dotenv
+CODE_EXECUTION_MODE=auto
+CODE_EXECUTION_MAX_CALLS=2
+PISTON_API_URL=http://10.0.1.20:2000/api/v2
+```
+
+| CODE_EXECUTION_MODE | Gemini | OpenAI | OpenRouter |
+| --- | --- | --- | --- |
+| `auto` (기본) | native / PDF·오디오 시 delegated | native | Piston |
+| `native` | native / PDF·오디오 시 delegated | native | 미지원 |
+| `piston` | Piston | Piston | Piston |
+| `off` | 미지원 | 미지원 | 미지원 |
+
+`PISTON_API_URL`은 시작 설정이며 Dashboard에서 변경할 수 없습니다. 빈 주소일 때는
+Piston 도구를 등록하지 않습니다. 모드는 Dashboard → Runtime config → Search & Tools에서
+변경할 수 있습니다. 같은 화면의 `CODE_EXECUTION_MAX_CALLS`는 Piston과 Gemini delegated에 공통 적용되는
+한 답변의 신규 실행 시도 상한(기본 2, 범위 1–16)입니다. Gemini/OpenAI native 코드 실행은
+provider 내부 동작이므로 이 값의 적용 대상이 아닙니다. 신규 시도에는 실행 실패도 포함하며,
+동일 입력의 캐시 재사용, 잘못된 인자 및 동시 실행 한도로 인한 거절에는 횟수를 차감하지 않습니다.
+한도를 소진하면 해당 도구와 사용 지침을
+다음 모델 요청에서 제거합니다. `LOCAL_TOOL_MAX_ROUNDS`는 코드 실행을 포함한 모든 local tool
+라운드에 별도로 적용되므로, 실제 실행 가능 횟수는 라운드 예산의 영향을 받습니다. 각 실행·모델
+요청에는 별도 timeout이 적용되므로, 높은 호출 상한은 전체 응답 지연과 서버 부하를 늘릴 수 있습니다.
+이전에 제거한 `CODE_EXECUTION_BACKEND`는 재사용하지 않습니다
+(기존 DB/env의 오래된 값은 계속 폐기).
+
+- `execute_code(language, code, stdin?, filename?)`: 단일 UTF-8 소스 파일 실행.
+  설치된 언어 및 별칭을 지원하며 공유 별칭은 Piston 자체의 선택에 따릅니다.
+  실제 선택된 언어와 버전을 반환합니다. Piston은 stdin 마지막에 개행이 없으면 개행을 추가합니다.
+- 최초 호출 때만 설치 런타임을 조회하고 5분간 캐시합니다. 일반 대화에는 별도 HTTP 호출이
+  없으며, 없는 언어는 설치 목록과 함께 오류를 반환합니다. 자동 설치/삭제·실행 재시도·다른 백엔드로
+  자동 fallback은 하지 않습니다.
+- 컴파일/실행 결과, exit code, signal, timeout/output-limit 등의 상태와 (서버가 제공하면)
+  CPU/벽시계 시간(ms)·메모리(bytes)를 구분합니다. 컴파일 실패 시 run은 null입니다.
+- 답변당 기본 2번의 새로운 실행 시도(설정 가능), 봇 프로세스당 동시 2개, 입력 코드+stdin 합산 32 KiB,
+  HTTP 응답 128 KiB, stdout/stderr 각각 최대 4 KiB(UTF-8/JSON 기준)로 제한합니다.
+  동일한 입력의 실행 결과 또는 오류는 한 답변 내 재사용합니다. HTTP 전체 시간은 답변 timeout과
+  20초 중 짧은 값이며, timeout 시 원격 작업의 즉시 중단을 보장하지 않습니다.
+- 실행 요청은 컴파일 10,000ms / 실행 3,000ms, 컴파일 메모리 512 MiB / 실행 메모리 256 MiB를
+  명시합니다. 서버에서 더 작은 최대값을 설정하면 Piston이 요청을 거절할 수 있습니다.
+  서버 자체의 CPU/프로세스/출력/디스크 제한도 별도로 설정해야 합니다.
+- 모델은 URL, HTTP 헤더, 실행 인자, 리소스 상한, 파일 경로, 패키지 관리 API를 지정할 수 없습니다.
+  HTTP redirect 및 환경 proxy는 사용하지 않습니다.
+
+**운영 보안:** Piston의 privileged 컨테이너는 봇과 별도 VM에서 운영하고,
+sandbox 네트워크 차단(`PISTON_DISABLE_NETWORKING=true`), 전용 방화벽 및 private API 접근 제한을
+적용하세요. API의 패키지 관리 경로를 봇에 노출할 필요가 없습니다.
+Piston 서버에는 봇 DB, 키, 공유 호스트 디렉터리를 제공하지 마세요. 전용 VM의 보안과
+서버 측 강제 제한은 봇 HTTP 클라이언트가 대신 검증할 수 없습니다.
+
+실행 시도는 `usage.jsonl` 및 trace timeline에 `operation=code_execution.piston`으로
+기록합니다. 코드·stdin·stdout·서버 주소는 이 실행 이벤트에 기록하지 않으며
+모델 교환 기록에는 도구 인자/결과가 기존 정책에 따라 포함될 수 있습니다.
+Piston 이벤트는 유료 모델 API 호출이나 토큰 집계에 추가하지 않습니다.
+
 
 ## 이미지 입력과 모델 capability
 

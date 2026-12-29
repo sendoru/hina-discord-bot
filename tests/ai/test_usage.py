@@ -668,3 +668,28 @@ def test_context_size_event_keeps_only_numeric_attribution(tmp_path):
     assert row["request_input_chars"] == 900
     assert row["request_chars_total"] == 2300
     assert row["visible_input_chars"] == 30
+
+
+def test_piston_routing_event_is_content_free_and_not_api_usage(tmp_path):
+    path = tmp_path / "usage.jsonl"
+    logger = UsageLogger(str(path))
+    token = CURRENT_TURN_ID.set("trace-piston")
+    try:
+        logger.routing_event(
+            "code_execution.piston", status="completed", piston_outcome="compile_failed",
+            piston_exit_code=1, piston_stage_status="RE", piston_elapsed_ms=123, code="must-not-log",
+            stdin="must-not-log", stdout="must-not-log",
+        )
+    finally:
+        CURRENT_TURN_ID.reset(token)
+        logger.close()
+    raw = path.read_text()
+    assert "must-not-log" not in raw
+    row = json.loads(raw)
+    assert row["turn_id"] == "trace-piston"
+    assert row["operation"] == "code_execution.piston"
+    assert row["piston_outcome"] == "compile_failed"
+    assert row["piston_elapsed_ms"] == 123
+    assert row["piston_exit_code"] == 1
+    assert row["piston_stage_status"] == "RE"
+    assert "model" not in row and "total_tokens" not in row

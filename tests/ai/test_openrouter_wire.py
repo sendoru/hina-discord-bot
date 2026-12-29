@@ -857,6 +857,117 @@ async def test_real_pdf_bytes_keep_native_media_and_current_text(wire):
     assert result._hina_reference_transport[0]["fallback"] == "unsupported_glyph"
 
 
+@pytest.mark.parametrize("maximum", [1, 2])
+@pytest.mark.parametrize("strict", [False, True])
+async def test_piston_execution_on_openrouter_wire(wire, monkeypatch, tmp_path, maximum, strict):
+    from hina_bot.ai import piston_code_execution as piston
+
+    posts, _, outputs = wire
+    args = {"language": "ruby", "code": "puts 42"}
+    if strict:
+        # Catalog-advertised strict support, without changing provider routing.
+        original_model = providers.EndpointCatalog.model
+
+        async def model(self, slug):
+            data = await original_model(self, slug)
+            return {**data, "endpoints": [
+                {**endpoint, "supported_parameters": [
+                    *endpoint["supported_parameters"], "strict_tool_schemas",
+                ]} for endpoint in data["endpoints"]
+            ]}
+
+        monkeypatch.setattr(providers.EndpointCatalog, "model", model)
+        args.update(stdin=None, filename=None)
+    valid_call = {
+        "type": "function_call", "id": "fc_piston", "call_id": "piston-1",
+        "name": "execute_code", "arguments": json.dumps(args),
+    }
+    calls = [valid_call]
+    if strict:
+        # Even a strict provider that emits an invalid field must not dispatch it.
+        # A duplicate in the same model batch may reuse the valid result after
+        # the real execution budget has been consumed.
+        calls = [
+            {**valid_call, "id": "fc_bad", "call_id": "piston-bad",
+             "arguments": json.dumps({**args, "code": 123})},
+            valid_call,
+            {**valid_call, "id": "fc_dup", "call_id": "piston-dup"},
+        ]
+    outputs.extend([calls, "42야."])
+    openrouter_transport = httpx.AsyncHTTPTransport.handle_async_request
+    piston_requests = []
+
+    async def transport(self, req):
+        if req.url.host != "piston.test":
+            return await openrouter_transport(self, req)
+        piston_requests.append(req)
+        if req.method == "GET":
+            assert req.url.path == "/api/v2/runtimes"
+            data = [{"language": "ruby", "version": "3.0.1", "aliases": ["rb"]}]
+        else:
+            assert req.url.path == "/api/v2/execute" and req.method == "POST"
+            assert json.loads(req.content)["files"] == [{"name": "main.rb", "content": "puts 42"}]
+            assert "authorization" not in req.headers
+            data = {"language": "ruby", "version": "3.0.1",
+                    "run": {"stdout": "42\n", "stderr": "", "code": 0, "signal": None}}
+        return httpx.Response(200, stream=httpx.ByteStream(json.dumps(data).encode()))
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", transport)
+    monkeypatch.setattr(piston, "_runtime_cache", None)
+    log = tmp_path / "usage.jsonl"
+    settings = Settings(
+        discord_token="fixture", provider="openrouter", model=MODEL, usage_log_path=str(log),
+        output_repair_mode="off", web_search_backend="off", url_context_backend="off",
+        piston_api_url="http://piston.test:2000/api/v2", code_execution_max_calls=maximum,
+    )
+    bot = LLM(settings, client=OpenRouterClient("fixture", settings=settings))
+    store = Store.create(":memory:")
+    try:
+        answer = await bot.answer(store, Scope(None, 123, 456), "fixture",
+                                  "ruby 코드 실제 실행해 줘", use_memory=False)
+        assert answer == "42야."
+    finally:
+        await bot.close()
+        store.close()
+    assert len(posts) == len(piston_requests) == 2
+    assert [tool["name"] for tool in posts[0]["tools"]] == ["execute_code"]
+    definition = posts[0]["tools"][0]
+    assert definition.get("strict", False) is strict
+    if strict:
+        assert set(definition["parameters"]["required"]) == {"language", "code", "stdin", "filename"}
+        for field in ("stdin", "filename"):
+            assert definition["parameters"]["properties"][field]["type"] == ["string", "null"]
+    assert [tool["name"] for tool in posts[1].get("tools", [])] == (
+        [] if maximum == 1 else ["execute_code"]
+    )
+    assert (piston.PISTON_CODE_POLICY in posts[1]["instructions"]) == (maximum > 1)
+    assert posts[1]["provider"]["only"] == ["fixture"]
+    tool_results = {item["call_id"]: json.loads(item["output"])
+                    for item in posts[1]["input"] if item.get("type") == "function_call_output"}
+    payload = tool_results["piston-1"]
+    if strict:
+        assert tool_results["piston-bad"] == {
+            "ok": False,
+            "result": {"error": "invalid_code_arguments", "detail": "arguments.code: expected string"},
+        }
+        assert tool_results["piston-dup"] == payload
+        assert [item for item in posts[1]["input"] if item.get("type") == "function_call"] == calls
+    else:
+        assert set(tool_results) == {"piston-1"}
+    assert payload["ok"] and payload["result"]["success"]
+    assert payload["result"]["run"]["stdout"] == "42\n"
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [row["code_execution_backend"] for row in rows if row["operation"] == "answer"] == [
+        "piston", "piston",
+    ]
+    assert [row["code_execution_max_calls"] for row in rows if row["operation"] == "answer"] == [
+        maximum, maximum,
+    ]
+    execution, = [row for row in rows if row["operation"] == "code_execution.piston"]
+    assert execution["piston_outcome"] == "success"
+    assert "puts 42" not in json.dumps(execution) and "piston.test" not in json.dumps(execution)
+
+
 @pytest.mark.parametrize("support,only,expected", [
     (["strict", "strict"], [], True),
     (["strict", "no"], [], False),
