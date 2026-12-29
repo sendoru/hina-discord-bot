@@ -15,8 +15,10 @@ from hina_bot.ai.local_tools import (
     LocalToolError,
     LocalToolExecutor,
     LocalToolRegistry,
+    LocalToolSpec,
 )
-from hina_bot.ai.request_assembly import TURN_RESPONSE_POLICY
+from hina_bot.ai.prompts import load_prompt
+from hina_bot.ai.request_assembly import DIALOGUE_CONTEXT_POLICY, TURN_RESPONSE_POLICY
 from hina_bot.ai.runtime_llm import LLM
 from hina_bot.core.config import Settings
 from hina_bot.core.memory_context import CURRENT_CONTEXT_PROVENANCE
@@ -24,6 +26,7 @@ from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
 from hina_bot.discord.chat_history_tool import (
     CHAT_HISTORY_TOOL,
+    INTERACTION_HISTORY_TOOL,
     ChatHistoryLookup,
     register_chat_history_tool,
 )
@@ -543,11 +546,19 @@ def test_history_tool_description_covers_conversation_resumption_and_opt_out():
         '특정 표현이 이전 채팅에 있었는지', '최대 600개 메시지',
         '전체의 정확한', '부분 검색 결과를 전체 통계로 단정하지 마세요',
     ))
+    assert INTERACTION_HISTORY_TOOL.description == load_prompt('interaction_history_tool.md')
+    assert '나 기억해?' in INTERACTION_HISTORY_TOOL.description
+    assert 'include_before_reset=true' in DIALOGUE_CONTEXT_POLICY
+    assert 'find_past_interactions' in DIALOGUE_CONTEXT_POLICY
+    assert 'get_chat_history의 interaction_order' not in DIALOGUE_CONTEXT_POLICY
+    assert set(INTERACTION_HISTORY_TOOL.parameters['properties']) == {
+        'order', 'scope', 'limit', 'start_at', 'end_at', 'include_before_reset',
+    }
+    assert INTERACTION_HISTORY_TOOL.parameters['additionalProperties'] is False
     assert 'required' not in CHAT_HISTORY_TOOL.parameters
     assert set(CHAT_HISTORY_TOOL.parameters['properties']) == {
         'query', 'include_before_reset', 'before_message_id', 'cursor',
         'start_at', 'end_at', 'author_user_ids', 'channel_ids',
-        'interaction_order', 'interaction_scope', 'interaction_limit',
         'mode', 'search_scope', 'message_id', 'around_message_id',
         'mentioned_user_ids', 'replied_to_user_ids', 'replied_to_message_ids',
         'has', 'link_hostname', 'attachment_filename', 'attachment_extension',
@@ -561,7 +572,7 @@ async def test_schema_registration_does_not_read_history_and_coexists_with_membe
     channel_member_tool_registry(runtime.message, 99, registry=registry)
     register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings)
     assert {s['name'] for s in registry.schemas()} == {
-        'get_chat_history', 'get_current_channel_members', 'count_chat_history',
+        'get_chat_history', 'find_past_interactions', 'get_current_channel_members', 'count_chat_history',
     }
     assert runtime.calls == []
     result = await registry.execute(LocalToolCall('one', 'get_current_channel_members', {}))
@@ -597,7 +608,7 @@ async def test_history_and_member_schemas_reach_model_regardless_of_channel_type
     channel_member_tool_registry(runtime.message, 99, registry=registry)
     register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings)
     assert {s['name'] for s in registry.schemas()} == {
-        'get_chat_history', 'get_current_channel_members', 'count_chat_history',
+        'get_chat_history', 'find_past_interactions', 'get_current_channel_members', 'count_chat_history',
     }
     assert runtime.calls == []
 
@@ -618,7 +629,7 @@ async def test_history_and_member_schemas_reach_model_regardless_of_channel_type
         assert sent['tool_choice'] == 'auto'
         assert TURN_RESPONSE_POLICY.strip() in sent['instructions']
         assert {tool['name'] for tool in sent['tools'] if tool['type'] == 'function'} >= {
-            'get_chat_history', 'get_current_channel_members',
+            'get_chat_history', 'find_past_interactions', 'get_current_channel_members',
         }
         assert runtime.calls == []
     finally:
@@ -654,7 +665,9 @@ async def test_private_thread_history_reads_only_when_caller_and_bot_have_access
     runtime.messages.append(old(10, 'private thread message'))
     registry = LocalToolRegistry()
     register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings)
-    assert [schema['name'] for schema in registry.schemas()] == ['get_chat_history', 'count_chat_history']
+    assert [schema['name'] for schema in registry.schemas()] == [
+        'get_chat_history', 'find_past_interactions', 'count_chat_history',
+    ]
     result = await registry.execute(LocalToolCall('private', 'get_chat_history', {}))
     assert result.is_error is False
     assert [row['content'] for row in result.output['messages']] == ['private thread message']
@@ -941,18 +954,165 @@ async def test_source_failure_is_distinct_from_empty_and_partial_results(runtime
 async def test_multiple_calls_in_one_round_share_budget_and_return_safe_errors(runtime):
     registry = LocalToolRegistry()
     register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings)
+    registry.register(
+        LocalToolSpec('search_web', 'fixture', {'type': 'object', 'properties': {}}),
+        lambda _: {},
+    )
     requests = []
 
     async def send(request):
         requests.append(request)
         if len(requests) == 1:
-            return NS(output=[{'type': 'function_call', 'call_id': f'call-{i}',
-                               'name': 'get_chat_history', 'arguments': '{}'} for i in range(4)])
+            return NS(output=[
+                {'type': 'function_call', 'call_id': f'call-{i}', 'name': name, 'arguments': '{}'}
+                for i, name in enumerate([
+                    'get_chat_history', 'find_past_interactions',
+                    'get_chat_history', 'find_past_interactions',
+                ])
+            ])
         return NS(output=[])
-    result = await LocalToolExecutor(registry).run(send, {'input': [], 'tool_choice': 'auto'})
+
+    result = await LocalToolExecutor(registry).run(
+        send, {'input': [], 'tool_choice': 'auto', 'tools': registry.schemas(),
+               'instructions': 'web guidance'}, web_instructions=('web guidance',),
+    )
     assert result.local_calls == 4
-    assert len(runtime.calls) == 3
+    assert len(runtime.calls) == 2
     assert 'budget_exhausted' in requests[-1]['input'][-1]['output']
+    assert [s['name'] for s in requests[-1]['tools']] == ['count_chat_history', 'search_web']
+    assert [s['name'] for s in registry.schemas()] == ['count_chat_history', 'search_web']
+    assert requests[-1]['instructions'] == 'web guidance'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('provider', ['gemini', 'openrouter'])
+async def test_history_trace_invalid_calls_recover_before_reset(runtime, provider):
+    """Trace 92635245: three invalid calls must not consume three real searches."""
+    runtime.store.record_completed_turn(
+        runtime.scope, 30, "stored text", "stored reply",
+        context_provenance={"assistant_message_ids": ["31"]},
+    )
+    with runtime.store.db:
+        _archive_debug_rows(runtime.store.db, 1)
+        runtime.store.db.execute("DELETE FROM turns")
+    reset_cutoff(runtime, 100)
+    runtime.channel.fetch_message = AsyncMock(side_effect={
+        30: old(30, "히나야 previous conversation"),
+        31: old(31, "verified reply", author_id=99, bot=True),
+    }.__getitem__)
+    runtime.messages.append(old(40, "additional past chat"))
+    events = NS(emit=MagicMock())
+    registry = LocalToolRegistry()
+    register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings,
+                               events=events)
+    requests = []
+    calls_by_round = [
+        [
+            ('get_chat_history', {'author_user_ids': ['100'], 'interaction_limit': 3}),
+            ('get_chat_history', {'author_user_ids': ['100'], 'interaction_limit': 3,
+                                  'sort_order': 'desc'}),
+        ],
+        [('get_chat_history', {'author_user_ids': ['100'], 'sort_order': 'desc'})],
+        [
+            ('find_past_interactions', {'order': 'latest_first', 'scope': 'current',
+                                        'include_before_reset': True}),
+            ('get_chat_history', {'query': 'additional', 'include_before_reset': True}),
+        ],
+    ]
+
+    async def send(request):
+        requests.append(request)
+        idx = len(requests) - 1
+        if idx >= len(calls_by_round):
+            return NS(output=[])
+        assert runtime.calls == []
+        runtime.channel.fetch_message.assert_not_awaited()
+        assert {'get_chat_history', 'find_past_interactions'} <= {
+            tool['name'] for tool in request['tools']
+        }
+        return NS(output=[
+            {'type': 'function_call', 'call_id': f'{idx}-{i}',
+             'name': name, 'arguments': json.dumps(args)}
+            for i, (name, args) in enumerate(calls_by_round[idx])
+        ], openrouter_metadata={'endpoints': {'available': [
+            {'provider': 'fixture', 'selected': True},
+        ]}})
+
+    result = await LocalToolExecutor(registry).run(
+        send, {'input': [], 'tool_choice': 'auto', 'tools': registry.schemas()}, provider=provider,
+    )
+    outputs = [json.loads(item['output']) for item in requests[-1]['input']
+               if item['type'] == 'function_call_output']
+    assert result.local_calls == 5
+    assert [output['ok'] for output in outputs] == [False, False, False, True, True]
+    assert all(output['result']['error'] == 'invalid_arguments' for output in outputs[:3])
+    assert 'unsupported_fields=interaction_limit' in outputs[0]['result']['detail']
+    assert 'alternative_tool=find_past_interactions' in outputs[0]['result']['detail']
+    assert 'unsupported_fields=sort_order' in outputs[2]['result']['detail']
+    assert [row['message_id'] for row in outputs[3]['result']['messages']] == ['30', '31']
+    assert outputs[3]['result']['range']['contains_before_reset']
+    assert [row['message_id'] for row in outputs[4]['result']['messages']] == ['40']
+    assert len(runtime.calls) == 1
+    assert runtime.channel.fetch_message.await_count == 2
+    assert CURRENT_CONTEXT_PROVENANCE.get()['history_lookup']['message_ids'] == ['30', '31', '40']
+    errors = [call.kwargs for call in events.emit.call_args_list if call.kwargs['status'] == 'error']
+    assert [error['lookup_calls'] for error in errors] == [0, 0, 0]
+    assert [error['invalid_calls'] for error in errors] == [1, 2, 3]
+
+
+@pytest.mark.asyncio
+async def test_invalid_correction_budget_bounded_and_shared(runtime):
+    lookup = runtime.lookup()
+    invalid = [
+        (lookup, {'sort_order': 'asc'}, 'invalid_arguments'),
+        (lookup.interactions, {'limit': 0}, 'invalid_arguments'),
+        (lookup, {'cursor': 'private cursor'}, 'invalid_cursor'),
+        (lookup.interactions, {'query': 'private message'}, 'invalid_arguments'),
+    ]
+    for handler, args, error in invalid:
+        with pytest.raises(LocalToolError, match=error) as caught:
+            await handler(args)
+        assert caught.value.detail
+        assert 'private cursor' not in caught.value.detail
+        assert 'private message' not in caught.value.detail
+        assert lookup.calls == 0
+    assert lookup.invalid_calls == lookup.MAX_INVALID_CALLS
+    assert lookup.exhausted()
+    for handler in (lookup, lookup.interactions):
+        with pytest.raises(LocalToolError, match='budget_exhausted'):
+            await handler({})
+    assert runtime.calls == []
+
+
+@pytest.mark.asyncio
+async def test_lookup_permission_error_is_not_refunded(runtime):
+    lookup = runtime.lookup()
+    runtime.channel.permissions_for.return_value = NS(
+        view_channel=False, read_message_history=False,
+    )
+    for handler in (lookup, lookup.interactions, lookup):
+        with pytest.raises(LocalToolError, match='permission_denied'):
+            await handler({})
+    assert lookup.calls == lookup.MAX_CALLS
+    assert lookup.invalid_calls == 0
+    assert lookup.exhausted()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('args', [
+    {'mode': 'indexed'}, {'author_user_ids': ['100']}, {'query': 'old'},
+    {'interaction_order': 'oldest_first'}, {'order': 'desc'}, {'scope': 'server'},
+    {'limit': True}, {'limit': 6}, {'include_before_reset': 'true'}, {'start_at': None},
+])
+async def test_interaction_tool_rejects_foreign_arguments_without_reads(runtime, args):
+    lookup = runtime.lookup()
+    runtime.channel.fetch_message = AsyncMock()
+    with pytest.raises(LocalToolError, match='invalid_arguments'):
+        await lookup.interactions(args)
+    assert lookup.calls == 0
+    assert lookup.invalid_calls == 1
+    assert not runtime.calls
+    runtime.channel.fetch_message.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -1173,8 +1333,8 @@ async def test_interaction_mode_jumps_to_earliest_archive_and_verifies_discord(r
         200: old(200, "히나야 new message"),
     }
     runtime.channel.fetch_message = AsyncMock(side_effect=lambda mid: originals[mid])
-    result = await runtime.lookup()({
-        "interaction_order": "oldest_first", "include_before_reset": True, "interaction_limit": 1,
+    result = await runtime.lookup().interactions({
+        "order": "oldest_first", "include_before_reset": True, "limit": 1,
     })
     assert result["status"] == "partial"
     assert result["messages"][0]["reply_verified"] is True
@@ -1194,7 +1354,7 @@ async def test_interaction_mode_skips_unauthenticated_and_does_not_invent_reply(
         20: old(20, "히나야 real question"),
     }[mid])
     runtime.messages.append(old(21, "unrelated", author_id=99, bot=True))
-    result = await runtime.lookup()({"interaction_order": "oldest_first"})
+    result = await runtime.lookup().interactions({"order": "oldest_first"})
     assert [row["message_id"] for row in result["messages"]] == ["20"]
     assert result["messages"][0]["reply_verified"] is False
     assert result["stop_reason"] == "verification_incomplete"
@@ -1217,11 +1377,11 @@ async def test_interaction_mode_discovery_only_exposes_verified_public_channels(
         if False:
             yield kwargs
     other.history.side_effect = empty
-    result = await runtime.lookup()({"interaction_order": "oldest_first", "interaction_scope": "accessible"})
+    result = await runtime.lookup().interactions({"order": "oldest_first", "scope": "accessible"})
     assert [row["channel_id"] for row in result["messages"]] == ["20"]
     other.fetch_message.assert_awaited_once_with(10)
     other.permissions_for.return_value = NS(view_channel=False, read_message_history=False)
-    result = await runtime.lookup()({"interaction_order": "oldest_first", "interaction_scope": "accessible"})
+    result = await runtime.lookup().interactions({"order": "oldest_first", "scope": "accessible"})
     assert result["messages"] == []
     other.fetch_message.assert_awaited_once_with(10)
 
@@ -1231,12 +1391,12 @@ async def test_interaction_mode_obeys_reset_and_memory_gate(runtime):
     runtime.store.record_completed_turn(runtime.scope, 10, "old", "reply")
     reset_cutoff(runtime, 100)
     runtime.channel.fetch_message = AsyncMock()
-    result = await runtime.lookup()({"interaction_order": "oldest_first"})
+    result = await runtime.lookup().interactions({"order": "oldest_first"})
     assert result["messages"] == []
     runtime.channel.fetch_message.assert_not_awaited()
     runtime.store.set_memory_mode_override(runtime.scope.channel, "off")
     with pytest.raises(LocalToolError, match="permission_denied"):
-        await runtime.lookup()({"interaction_order": "oldest_first", "include_before_reset": True})
+        await runtime.lookup().interactions({"order": "oldest_first", "include_before_reset": True})
 
 
 @pytest.mark.asyncio
@@ -1415,13 +1575,18 @@ async def test_owner_search_guild_denied_and_argument_diagnostics_model_safe(run
     events = NS(emit=MagicMock())
     register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings, events=events)
     result = await registry.execute(LocalToolCall('invalid', 'get_chat_history', {
-        'interaction_order': 'latest_first', 'query': 'private secret', 'unknown secret key': True,
+        'mode': 'owner', 'interaction_order': 'latest_first', 'query': 'private secret',
+        'unknown secret key': True,
     }))
     assert result.is_error and result.output['error'] == 'invalid_arguments'
     assert 'mode=owner' in result.output['detail']
-    assert 'private secret' not in str(events.emit.call_args)
-    assert 'unknown secret key' not in str(events.emit.call_args)
-    assert events.emit.call_args.kwargs['argument_fields'] == ['interaction_order', 'query']
+    assert 'unsupported_fields=interaction_order' in result.output['detail']
+    assert 'alternative_tool=find_past_interactions' in result.output['detail']
+    assert 'unknown_fields_present=true' in result.output['detail']
+    for secret in ('private secret', 'unknown secret key', 'latest_first'):
+        assert secret not in str(events.emit.call_args)
+        assert secret not in result.output['detail']
+    assert events.emit.call_args.kwargs['argument_fields'] == ['interaction_order', 'mode', 'query']
 
 
 @pytest.mark.asyncio

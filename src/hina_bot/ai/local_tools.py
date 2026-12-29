@@ -498,9 +498,15 @@ class LocalToolExecutor:
                 )
             elif len(available) < len(tools):
                 current_request["tools"] = available
-                current_request["instructions"] = _without_tool_instructions(
-                    current_request.get("instructions") or "", web_instructions,
-                )
+                # History/media and web tools have independent budgets. Exhausting
+                # a non-web tool must not remove guidance for still-offered web tools.
+                if not any(
+                    tool.get("type") == "function" and tool.get("name") in {"search_web", "read_url"}
+                    for tool in available
+                ):
+                    current_request["instructions"] = _without_tool_instructions(
+                        current_request.get("instructions") or "", web_instructions,
+                    )
 
             response = await send(current_request)
             responses.append(response)

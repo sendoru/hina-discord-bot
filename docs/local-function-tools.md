@@ -111,8 +111,10 @@ function output으로만 provider에 전달됩니다.
 
 도구 자체의 Discord 접근·privacy 범위는 [채널 멤버 도구](channel-member-tool.md)를 참고하세요.
 
-모든 Discord 답변 요청의 registry에는 `get_chat_history`를 사전 내용/채널 유형 판정 없이
-등록합니다. 모델이 실제로 호출했을 때 현재 채널·공개/비공개 스레드 또는 1:1 DM의 접근 가능 범위를
+모든 Discord 답변 요청의 registry에는 `get_chat_history`와 `find_past_interactions`를
+사전 내용/채널 유형 판정 없이 등록합니다. 전자는 일반 채널 원문·인덱스·저장된 DM 개인 대화
+검색, 후자는 현재 화자와 히나의 Discord 원문 검증된 상호작용 조회입니다. 두 도구는 실제
+조회 및 잘못된 인자 재시도 예산을 공유하고 소진되면 후속 스키마에서 함께 제외됩니다. 모델이 실제로 호출했을 때 현재 채널·공개/비공개 스레드 또는 1:1 DM의 접근 가능 범위를
 검증하며, DM 전용 mode=owner는 로컬에 보존된 본인의 완료 대화만 별도 검색합니다.
 지원하지 않는 채널에서는 안전한 도구 오류를 반환합니다. 자동 문맥과 reset 이전 명시 조회의 구분, 조회 예산·권한·출처 처리는
 [과거 대화 조회 도구](chat-history-tool.md)를 참고하세요.
