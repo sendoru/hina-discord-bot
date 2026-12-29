@@ -305,6 +305,9 @@ def test_invalid_execution_budget_rejected(maximum):
 @pytest.mark.parametrize("arguments", [
     None, {}, {"language": "py"}, {"language": False, "code": "print(42)"},
     {"language": "py", "code": "print(42)", "filename": None},
+    {"language": "py", "code": ""},
+    {"language": "bad language", "code": "print(42)"},
+    {"language": "py", "code": "print(42)", "filename": "../escape.py"},
     {"language": "py", "code": "print(42)", "private_field": "secret"},
 ])
 async def test_schema_rejection_keeps_code_error_and_real_execution_budget(transport, arguments):

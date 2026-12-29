@@ -29,7 +29,7 @@ COMPUTATION_SPEC = LocalToolSpec(
     parameters={
         "type": "object",
         "properties": {
-            "task": {"type": "string", "description": "Specific computational task"},
+            "task": {"type": "string", "minLength": 1, "description": "Specific computational task"},
             "input_data": {"type": "string", "description": "Minimal necessary text data"},
         },
         "required": ["task", "input_data"],

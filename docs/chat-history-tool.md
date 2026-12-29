@@ -1,9 +1,12 @@
 # 필요한 때에만 과거 대화 조회
 
-일반 답변 모델에는 채널 종류나 사용자 발화 내용으로 사전 판별하지 않고 **항상**
-`get_chat_history`와 `find_past_interactions` 스키마를 제공합니다. 실제 조회는 모델이 `tool_choice=auto`로
-선택한 경우에만 실행하며, **현재 guild 텍스트 채널·공개/비공개 스레드 또는 현재 1:1 DM**에서
-허용된 원문을 읽거나, DM의 개인 보존 대화(`mode=owner`)를 찾을 수 있습니다. 실제 함수 호출 전에는
+일반 답변 모델에는 `get_chat_history`, `find_past_interactions`, `get_chat_message`,
+`continue_chat_history`를 제공합니다. 서버에서는 `search_chat_history`,
+`search_server_history`, `find_chat_channels`를, 1:1 DM에서는
+`search_personal_history`를 추가합니다. 복합 모드 대신 각 함수에 필요한 필드만 등록하는
+닫힌 스키마를 사용하며, 실제 조회는 모델이 `tool_choice=auto`로 선택한 경우에만 실행합니다.
+**현재 guild 텍스트 채널·공개/비공개 스레드 또는 현재 1:1 DM**에서 허용된 원문을
+읽거나 DM의 개인 보존 대화를 찾을 수 있습니다. 실제 함수 호출 전에는
 이 도구의 Discord history·원문 repository 조회가 실행되지 않습니다. 멤버 조회 도구와 같은
 요청별 registry 및 기존 Gemini Interactions adapter/local-function loop를 사용합니다.
 
@@ -18,7 +21,7 @@
   단지 마지막 대화 시점이 오래되었다는 이유만으로 호출하지 않는다.
 - 과거 문구를 정확히 모르거나 대화 흐름부터 파악해야 한다면 **`query`를 생략**해
   최근 원문을 확인한다. `query`는 단순 부분 문자열 필터이므로 근거 없는 키워드를 넣어
-  관련 대화를 놓치지 않는다. 필요한 경우에만 cursor로 제한된 범위 안에서 더 탐색한다.
+  관련 대화를 놓치지 않는다. 필요한 경우에만 `continue_chat_history`의 cursor로 제한된 범위 안에서 더 탐색한다.
 - `get_chat_history`는 **현재 채널/DM의 원문·이전 결정·대화 연속성**을 복원한다.
   `find_past_interactions`는 **현재 화자와 히나의 실제 과거 대화**를 찾아 Discord 원문을
   검증한다. "나 기억해?"나 첫/최신 대화 질문에 현재 문맥이 부족할 때 서버에서 우선 사용한다.
@@ -32,13 +35,14 @@
 ## 입력과 범위
 
 - `query`: 선택적인 원문 부분 문자열, 최대 200자. 대소문자를 구분하지 않으며 정규식·의미 검색이 아닙니다.
-- `include_before_reset`: 기본 false. true이면 reset cutoff 이전도 조회할 수 있습니다.
+- `include_before_reset`: 명시적인 live 조회에서는 기본 true. false이면 reset cutoff 이후만 조회합니다.
 - `before_message_id`: 선택적인 배타적 상한. 현재 요청 메시지보다 뒤로 범위를 확장할 수 없습니다.
 - `start_at` / `end_at`: 타임존을 포함한 ISO 8601 시각(시작 포함, 끝 제외). Discord Snowflake 경계로 변환하여 요청한 기간으로 직접 이동합니다. "어제" 같은 자연어는 모델이 시각으로 변환해 전달해야 하며, 모호한 시간대는 임의로 확정하지 않습니다.
 - `author_user_ids`: 특정 작성자 Discord ID 목록(최대 5개). 표시 이름을 추측해 ID를 생성하지 않습니다.
 - `channel_ids`: 같은 서버 내 명시적 채널/스레드 ID 목록(최대 5개). 생략하면 현재 채널/DM만 조회합니다. 다른 DM이나 서버는 조회할 수 없습니다. 캐시에 없는 채널은 Discord API로 확인하며, 접근·권한 오류는 차단합니다.
-- `cursor`: 이전 호출이 반환한 요청 내부 커서. query·reset·기간·작성자·채널 범위를 유지합니다.
-  커서와 `before_message_id`를 함께 쓰거나 다른 요청의 커서를 재사용할 수 없습니다.
+- `has`: 원문 순회의 첨부 필터(image, sound, file).
+- 이어보기는 별도의 `continue_chat_history({"cursor":"..."})`를 사용합니다.
+  이전 query·reset·기간·작성자·채널 범위를 유지하며 다른 필드를 함께 전달하거나 다른 요청의 커서를 재사용할 수 없습니다.
 
 모델은 임의 guild ID, 저장소 또는 조회 한도를 지정할 수 없습니다. 다만 현재 서버에서 확인 가능한
 명시적 channel ID와 author ID를 최대 5개까지 필터로 지정할 수 있습니다. 기존 원문 모드의 기본 검색 범위는
@@ -46,17 +50,17 @@
 비공개 스레드에서는 요청자와 봇이 스레드에 참여했거나 `manage_threads` 권한을 가졌는지
 실제 참여자 목록을 확인해 검증합니다. group DM이나 기타 채널 유형에서도
 도구 스키마는 제공되지만, 지원하지 않는 범위에서 호출되면 `unsupported_scope`를 반환하며
-Discord 기록은 읽지 않습니다. 현재 서버의 명시적으로 선택한 복수 채널 검색만 지원하며 서버 전체 자동 탐색은 지원하지 않습니다.
-현재 요청 메시지와 이후 메시지는 반환하지 않습니다. DM의 개인 보존 대화 검색은 아래 별도 모드를 참고하세요.
+Discord 기록은 읽지 않습니다. 원문 순회는 명시적인 복수 채널까지만 지원합니다. 공개 서버 전체의 인덱스 검색은 별도 도구를 사용합니다.
+현재 요청 메시지와 이후 메시지는 반환하지 않습니다. DM의 개인 보존 대화 검색은 아래 별도 도구를 참고하세요.
 
 ## Reset과 자료 출처
 
-자동 최근 문맥과 Discord hydration에는 기존 reset cutoff를 계속 적용합니다. 기본 도구 조회도
-cutoff 이후를 검사합니다. 과거 자료가 필요하면 모델이 `include_before_reset=true`로 처음부터
-조회할 수 있으며, 최근 검색이 먼저 실패해야 한다는 조건은 없습니다. 이전 대화가 질문의 핵심이고
-자동 문맥이 비어 있는 경우 모델에는 이 인자를 명시하도록 안내합니다. 요청자가 reset 이후만
-요구한 경우는 기본 범위를 유지합니다. 알고 있는 과거 메시지 ID가
-있으면 `before_message_id`로 바로 이동할 수 있습니다.
+자동 최근 문맥과 Discord hydration에는 기존 reset cutoff를 계속 적용합니다.
+명시적으로 호출한 원문 순회, 인덱스 검색, 특정 메시지/주변 문맥 조회 및 상호작용 조회는
+기본적으로 reset 이전도 확인합니다. 요청자가 reset 이후만 요구한 경우
+`include_before_reset=false`를 전달합니다. 개인 보존 대화는 계속 reset 이후만 조회하며
+이 인자를 받지 않습니다. 별도 집계 및 미디어 도구의 기본값은 false로 유지합니다.
+알고 있는 과거 메시지 ID가 있으면 `get_chat_message`로 바로 조회할 수 있습니다.
 
 물리 reset은 SQLite runtime 원문을 지우며 Discord 메시지를 지우지는 않습니다. SQLite에 행이
 없어도 Discord history에 현재 남아 있고 접근 가능한 메시지는 조회합니다. 이미 prune된 DB 행이나
@@ -100,8 +104,8 @@ assistant ID로 사용하거나 DB 저장 시각을 답변 작성 시각으로 �
 
 | 예산 | 한도 |
 | --- | --- |
-| 실제 history 조회 | 요청당 3회, 두 도구와 같은 round의 여러 호출이 공유 |
-| 파라미터 수정 시도 | 요청당 최대 4회, 두 도구 공유 |
+| 실제 history 조회 | 요청당 3회, 모든 텍스트 조회 도구와 같은 round의 여러 호출이 공유 |
+| 파라미터 수정 시도 | 요청당 최대 4회, 모든 텍스트 조회 도구 공유 |
 | Discord 검사 | 호출당 200개, 요청당 600개 (복수 채널에서는 호출당 검사 예산을 채널별로 균등 분할) |
 | 반환 메시지 | 호출당 최대 12개 |
 | 메시지 본문 | 메시지당 2,000자, 호출당 6,000자, 요청당 12,000자 |
@@ -111,11 +115,11 @@ assistant ID로 사용하거나 DB 저장 시각을 답변 작성 시각으로 �
 `invalid_cursor`는 실제 조회 횟수를 차감하지 않고 별도 수정 시도 예산을 사용합니다. 검사에
 진입한 오류, 접근 권한 오류, 출처 오류 등은 실제 조회 횟수를 차감하며 모든 시도에 소요된
 시간은 누적 시간 한도에 포함합니다. 실제 조회·수정 시도·검사·문자·시간 중 어느 예산이라도
-소진되면 두 툴 모두 후속 스키마에서 제외되고 이미 요청된 추가 호출은 `budget_exhausted`로
+소진되면 모든 텍스트 조회 툴이 후속 스키마에서 제외되고 이미 요청된 추가 호출은 `budget_exhausted`로
 거절됩니다. 집계(count)와 미디어 조회는 기존 별도 예산을 유지합니다.
 커서는 키워드 일치 여부와 관계없이 각 채널별로 실제 처리한 위치를 저장하며, 여러 채널의 메시지를 Discord ID 최신순으로 합쳐 보여줍니다. 한도에 먼저 도달해 처리하지 못한 다른 채널의 메시지는 커서로 이어받습니다. 기존과 같이 커서는 현재 요청 안에서만 유효합니다.
 
-기간 지정으로 과거 구간에 직접 진입할 수 있지만, Discord의 서버측 검색 인덱스를 사용하는 기능은 아닙니다. 내부에서 메시지 본문을 부분 문자열 비교하므로 긴 기간 전체를 빠짐없이 검색하거나 **정확한 출현 건수를 보장하지 않습니다.** 특히 여러 채널·접근 제한·호출 예산 때문에 결과가 일부일 수 있습니다.
+원문 순회는 기간 지정으로 과거 구간에 직접 진입할 수 있지만, Discord의 서버측 검색 인덱스를 사용하는 기능은 아닙니다. 내부에서 메시지 본문을 부분 문자열 비교하므로 긴 기간 전체를 빠짐없이 검색하거나 **정확한 출현 건수를 보장하지 않습니다.** 특히 여러 채널·접근 제한·호출 예산 때문에 결과가 일부일 수 있습니다.
 
 커서는 키워드에 일치한 마지막 결과가 아닌 실제 검사 진행 지점을 기준으로 합니다. 한 페이지가
 비어도 더 검사할 자료가 남아 있을 수 있습니다. `has_more`는 남은 탐색 가능성을 나타내며 추가
@@ -148,7 +152,7 @@ prune된 행의 출처를 복원하지 않습니다. #399의 [원본 보존 정�
 더 넓은 명시 검색·Dashboard 연계는 #401의 별도 범위입니다.
 
 `history.lookup` telemetry에는 호출 결과·반환 건수/문자 수·검사 건수·출처 종류·소요 시간 또는
-안전한 오류 코드만 기록합니다. 인자 오류의 detail에는 선택된 모드, 허용 필드/알려진 비호환
+안전한 오류 코드만 기록합니다. 인자 오류의 detail에는 선택된 도구와 내부 backend, 허용 필드/알려진 비호환
 필드/타입·열거값 제약 및 관련 대체 도구가 포함됩니다. 오류 telemetry에는 고정된 스키마 필드
 이름과 실제 조회/수정 시도 카운터를 기록합니다. query, 원문, 표시 이름, 커서, 임의 필드 이름과
 모델이 입력한 값은 기록하지 않습니다.
@@ -168,12 +172,12 @@ archive 선별, 페이지 경계, 출력·호출 예산, Gemini 답변의 on-dem
 `order=oldest_first|latest_first`(기본 latest_first), `scope=current|accessible`(기본 current),
 `limit=1..5`(기본 3), 선택적인 `start_at/end_at/include_before_reset`의 6개 필드로 한정합니다.
 현재 화자는 요청에서 자동으로 결정되므로 author ID, query, mode, channel IDs, cursor 등은
-허용하지 않습니다. reset 이전 조회는 기본 false이며 이전 대화 확인/최초 만남 질문에 true를
+허용하지 않습니다. 초기화 이전 조회는 기본 true이며 초기화 이후만 필요한 경우 false를
 명시합니다. 기존 반환 필드 `interaction_order`, `interaction_scope`는 유지합니다.
 
-예: `find_past_interactions({"order":"latest_first","scope":"accessible","include_before_reset":true})`.
+예: `find_past_interactions({"order":"latest_first","scope":"accessible"})`.
 
-기존 일반 조회와 저장된 owner 대화 조회는 그대로 유지하며 두 도구는 동일한 요청별 조회 상태,
+일반 조회와 개인 보존 대화를 포함한 모든 텍스트 조회 도구는 동일한 요청별 조회 상태,
 호출 예산, 출력 중복 방지 및 출처 표시를 공유합니다.
 
 - 후보는 live turns, 완료된 debug archive 및 현재 scope의 chronology 양 끝 ID에서 찾습니다. archive는 사용자 발화·응답을 공개하는 저장소가 아니라 실제 Discord 메시지의 위치를 찾는 내부 인덱스입니다. 이전 forget/purge가 남긴 archive도 자동 문맥이나 기억에 부활시키지 않습니다. 명시적 과거 조회에서는 현재 Discord에 독립적으로 존재하고 접근이 허용되는 원문만 반환합니다.
@@ -181,21 +185,20 @@ archive 선별, 페이지 경계, 출력·호출 예산, Gemini 답변의 on-dem
 - 현재 화자의 실제 Discord 메시지와 직접 호출 근거를 검증합니다. 알려진 전달 ID 또는 명시적 Discord reply 연결이 확인된 히나 원문만 반환합니다. 구형 기록의 ID가 없으면 제한된 직후 구간에서 명시적인 답장 연결만 찾습니다. 유사한 문구·시간상 인접성만으로 답변을 연결하지 않습니다. 확인되지 않은 답변은 reply_verified=false입니다.
 - 기존 요청당 3회/600개 검사/문자/시간 예산을 공유합니다. 호출당 최대 24개 후보, 최대 12개 메시지, 최대 5개 상호작용을 반환합니다. 별도 무제한 검색이나 전체 채널 순회는 하지 않습니다. 반환 status는 항상 partial이며, 후보가 없거나 모두 접근 불가해도 처음 만났다는 뜻이 아닙니다. chronology를 자동 변경하거나 원문을 기억으로 복제하지 않습니다.
 
-## DM 개인 보존 대화 검색 (mode=owner)
+## DM 개인 보존 대화 검색 (`search_personal_history`)
 
-본인 DM에서 과거 히나와 나눈 대화를 찾을 때 우선 사용하는 조회 모드입니다. 원문 확인이
+본인 DM에서 과거 히나와 나눈 대화를 찾을 때 우선 사용하는 조회 도구입니다. 원문 확인이
 필요한 기존 조회와 달리 Discord API를 호출하지 않고 보존된 완료 `turns`만 읽습니다.
 
-- `mode=owner`는 현재 1:1 DM에서만 지원합니다. 현재 DM과 #707의 자동 주입과 동일한
+- `search_personal_history`는 현재 1:1 DM에서만 지원합니다. 현재 DM과 #707의 자동 주입과 동일한
   개인 소스 허용 정책(guild allowlist, 원천 memory/chatlog
   read gate)을 적용합니다. 공개·비공개 채널/스레드나 탈퇴한 서버라도 보존된 본인 완료
   대화는 허용하지만 다른 DM, 다른 사용자, 주변 채팅, 실패 턴, withdrawn/bot 기록,
   debug archive는 읽지 않습니다. DM 자체의 memory/chatlog read gate도 적용합니다.
 - `query`는 선택적 Unicode 대소문자 무시 부분 문자열이며 입력/응답 양쪽에서 검색합니다.
   `start_at/end_at`는 사용자 메시지 ID의 Discord timestamp 기준 시작 포함/끝 제외입니다.
-  `sort_order=desc|asc`(기본 desc), 선택적 `channel_ids`(최대 5개), `before_message_id`,
-  `cursor`로 검색을 이어갈 수 있습니다. 커서는 요청 내부에서만 유효하며 조건 변경이나
-  다른 mode로 전환할 수 없습니다. 현재 권한과 reset cutoff는 매 페이지 다시 확인합니다.
+  `sort_order=desc|asc`(기본 desc), 선택적 `channel_ids`(최대 5개), `before_message_id`를 지원합니다.
+  이어보기는 `continue_chat_history`를 사용하며 커서는 요청 내부에서만 유효하고 조건이나 backend를 바꿀 수 없습니다. 현재 권한과 reset cutoff는 매 페이지 다시 확인합니다.
 - 자동 주입의 세션 간격, 최근 소스/턴 수 및 문자 예산에 제한되지 않습니다. 대신 기존
   조회의 요청당 호출/시간/문자 예산과 호출당 최대 12개 메시지(6개 교환)를 공유합니다.
   결과는 선택한 정렬 순서의 사용자/응답 쌍이며, 문자 예산에 맞춰 잘릴 수 있습니다.
@@ -205,7 +208,7 @@ archive 선별, 페이지 경계, 출력·호출 예산, Gemini 답변의 on-dem
   저장된 처리 본문, `stored_reply`는 저장된 답변입니다. 답변의 message_id는 null,
   timestamp는 턴 완료 시각입니다. 원문 검증이 아니므로 media 도구의 확인된 ID로
   등록하지 않고, 조회 결과는 기존과 동일하게 과거 참고 자료 provenance로 표시합니다.
-- `include_before_reset=true`, 작성자/첨부 등 다른 모드의 전용 필드는 지원하지 않습니다.
+- `include_before_reset`, 작성자/첨부 등 다른 도구의 전용 필드는 지원하지 않습니다.
   과거 원문 확인은 일반 live 조회 또는 `find_past_interactions`를 사용하세요. 결과는 보존 상태에 의존하므로 항상 partial이며 전체 대화 또는 실제 첫
   만남을 증명하지 않습니다. 결과가 비어 있어도 대화 자체가 없었다고 단정하지 않습니다.
 - DM의 Discord Gateway 채널 객체는 recipient가 비어 있을 수 있습니다. 이 경우 현재
@@ -216,25 +219,25 @@ archive 선별, 페이지 경계, 출력·호출 예산, Gemini 답변의 on-dem
 
 ## 공식 Discord 검색 및 메시지 문맥 (#693)
 
-`get_chat_history`는 선택적 `mode`를 지원합니다. 생략한 기존 일반 호출은
-그대로 동작합니다. 각 모드와 별도 `find_past_interactions`도 동일한 요청별 조회·시간·출력
-예산을 공유합니다.
+기능별로 독립적인 스키마를 사용합니다. 모든 도구는 동일한 요청별 조회·시간·출력 예산을 공유하며,
+예전 `mode`, `search_scope`, 복합 커서 입력은 공개 스키마에서 제거했습니다.
 
-| mode | 입력 | 동작 |
+| 도구 | 입력 | 동작 |
 | --- | --- | --- |
-| `indexed` | `query`, `start_at/end_at`, `author_user_ids`, `channel_ids`, `before_message_id`, `include_before_reset`, `search_scope`, 검색 필터, `cursor` | Discord 공식 guild 인덱스에서 후보를 찾고 실제 원문을 재검증 |
-| `message` | `message_id`, `channel_ids` (선택적으로 한 채널), `include_before_reset` | 확인된 특정 Discord 메시지 직접 조회 |
-| `around` | `around_message_id`, `channel_ids` (선택적으로 한 채널), `include_before_reset` | 기준 메시지와 최대 11개 주변 후보 조회 |
-| `channels` | `query` (선택적 이름/카테고리 부분 문자열) | 현재 서버의 접근 가능한 공개 채널 후보 메타데이터 조회 |
+| `search_chat_history` | `query`, `start_at/end_at`, `author_user_ids`, `channel_ids`, `before_message_id`, `include_before_reset`, 검색 필터 | 현재 또는 명시한 서버 채널의 공식 인덱스에서 후보를 찾고 원문 재검증 |
+| `search_server_history` | 위 입력 중 `channel_ids` 제외 | 현재 서버의 허용된 공개 채널 인덱스 검색 |
+| `get_chat_message` | 필수 `message_id`, 선택적 `channel_id`, `include_surrounding`, `include_before_reset` | 특정 메시지 또는 기준 메시지와 최대 11개 주변 후보 조회 |
+| `find_chat_channels` | 선택적 이름/카테고리 부분 문자열 `query` | 현재 서버의 접근 가능한 공개 채널 후보 메타데이터 조회 |
+| `continue_chat_history` | 필수 `cursor`만 | 이전 페이지와 동일한 backend 및 조건으로 계속 조회 |
 
-`indexed`는 서버의 [Search Guild Messages](https://docs.discord.com/developers/resources/message#search-guild-messages)
-공식 endpoint를 discord.py의 인증/HTTP rate-limit 경로로 호출합니다. 기존의 `query`는
-casefold 부분 문자열 비교이지만 `mode=indexed`의 `query`는 Discord의 인덱스 검색 매칭을 따릅니다.
+인덱스 조회는 서버의 [Search Guild Messages](https://docs.discord.com/developers/resources/message#search-guild-messages)
+공식 endpoint를 discord.py의 인증/HTTP rate-limit 경로로 호출합니다. 원문 순회의 `query`는
+casefold 부분 문자열 비교이지만 인덱스 도구의 `query`는 Discord의 인덱스 검색 매칭을 따릅니다.
 관련도순은 의미/벡터 검색과 다릅니다. Discord는 메시지 검색 인덱스와 별도의 MESSAGE_CONTENT
-privileged intent가 필요하며 DM에는 guild 검색 endpoint가 없어 기존 mode 생략 조회를 사용합니다.
+privileged intent가 필요하며 DM에는 guild 검색 endpoint가 없어 원문 순회 도구를 사용합니다.
 
-- `search_scope=current`가 기본입니다. 같은 서버의 명시적 `channel_ids` 또는 사용자가 명시적으로
-  서버 범위를 요청한 `search_scope=server`(채널 ID 목록과 혼용 불가)를 사용합니다. 서버 범위는 캐시에
+- `search_chat_history`는 현재 채널 또는 같은 서버의 명시적 `channel_ids`를 검색합니다.
+  사용자가 서버 범위를 요청했다면 `search_server_history`를 사용합니다. 서버 범위는 캐시에
   있는 공개 텍스트 채널 및 공개 스레드 중 현재 요청자/봇의 열람권과 chatlog 설정이 확인된 채널로
   좁힙니다. 비공개 스레드·연령 제한 채널은 자동 탐색에서 제외되며, 다른 채널로 비공개/연령 제한
   원문을 새로 가져오지 않습니다. 500개 초과는 좁은 조건을 요구하는 안전한 오류로 처리합니다.
@@ -261,7 +264,7 @@ privileged intent가 필요하며 DM에는 guild 검색 endpoint가 없어 기�
   검색 일치가 아닌 참고 메시지를 뜻합니다. 직접 확인을 요청한 기준 메시지는 이전에 반환했어도
   다시 제공할 수 있습니다. 메타데이터 문자 비용도 공유 출력 예산에 포함합니다.
 - 인덱스와 채널 명단 결과는 항상 `partial`입니다. `total_results`는 내부 페이지 이동 힌트로만
-  쓰며 선별 전 건수/다른 채널 수는 모델에 전달하지 않습니다. `channels`는 캐시 기반 제한된 이름 검색이므로
+  쓰며 선별 전 건수/다른 채널 수는 모델에 전달하지 않습니다. `find_chat_channels`는 캐시 기반 제한된 이름 검색이므로
   누락된 채널이 없다고 단정하지 않습니다. 동명 채널은 임의로 선택하지 않습니다.
 
 새 검색 경로의 원문도 동일한 `history_lookup`/`reference_derived` provenance와 기억 추출 제외 규칙을
@@ -299,16 +302,15 @@ returned. A permission or cutoff change discards the entire result.
 
 Use indexed search in a server; legacy bounded history also supports a
 `has` array containing image, sound, or file (including in DMs).
-An attachment-only message can match without a query. Text query semantics
-remain literal substring matching when no mode is selected. At most four
+An attachment-only message can match without a query. Text query semantics remain literal substring matching in `get_chat_history`. At most four
 metadata records per message are exposed, including attachment ID, MIME,
 filename, size and known duration. No external URL or file bytes are returned.
 
 `get_message_media` is separately opt-in (`HISTORY_MEDIA_TOOL_ENABLED=off` by
 default). It is advertised only for Gemini 3/4 Interactions answer models.
 Pass a confirmed message_id, channel_id (defaults to current), and one to
-three attachment_ids. Obtain IDs from accessible context or get_chat_history
-first. The source message and direct-interaction evidence are fetched live
+three attachment_ids. Obtain IDs from accessible context or a live history tool first.
+For a verified pre-reset anchor, explicitly pass include_before_reset=true; the media default remains false. The source message and direct-interaction evidence are fetched live
 before and again after download. A reset, revoked permission, removed
 attachment, unknown ID or changed metadata fails closed. Only the exact
 original Discord CDN attachment URL is accepted; no redirects or arbitrary

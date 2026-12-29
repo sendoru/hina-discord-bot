@@ -105,7 +105,7 @@ async def lookup_interactions(lookup, arguments):
     order = arguments.get("order", "latest_first")
     search_scope = arguments.get("scope", "current")
     limit = arguments.get("limit", 3)
-    include = arguments.get("include_before_reset", False)
+    include = arguments.get("include_before_reset", True)
     if (set(arguments) - INTERACTION_KEYS or order not in ("oldest_first", "latest_first")
             or search_scope not in ("current", "accessible") or type(limit) is not int
             or not 1 <= limit <= 5 or type(include) is not bool
