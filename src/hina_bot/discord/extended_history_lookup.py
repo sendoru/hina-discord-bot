@@ -22,19 +22,24 @@ ID_FILTERS = {
 TEXT_FILTERS = ('link_hostname', 'attachment_filename', 'attachment_extension')
 EXTENDED_PROPERTIES = {
     'mode': {'type': 'string', 'enum': ['indexed', 'message', 'around', 'channels']},
-    'search_scope': {'type': 'string', 'enum': ['current', 'server']},
-    'message_id': {'type': 'string', 'pattern': '^[0-9]{1,19}$'},
-    'around_message_id': {'type': 'string', 'pattern': '^[0-9]{1,19}$'},
+    'search_scope': {'type': 'string', 'enum': ['current', 'server'], 'description': 'indexed only'},
+    'message_id': {'type': 'string', 'pattern': '^[0-9]{1,19}$', 'description': 'message only'},
+    'around_message_id': {'type': 'string', 'pattern': '^[0-9]{1,19}$', 'description': 'around only'},
     **{key: {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 5}
        for key in ID_FILTERS if key != 'author_user_ids'},
     'has': {'type': 'array', 'items': {'type': 'string', 'enum': list(HAS)}, 'maxItems': 5},
     **{key: {'type': 'string', 'maxLength': 200} for key in TEXT_FILTERS},
-    'sort_by': {'type': 'string', 'enum': ['timestamp', 'relevance']},
-    'sort_order': {'type': 'string', 'enum': ['asc', 'desc']},
+    'sort_by': {'type': 'string', 'enum': ['timestamp', 'relevance'], 'description': 'indexed only'},
+    'sort_order': {'type': 'string', 'enum': ['asc', 'desc'], 'description': 'indexed or owner only'},
 }
 INDEX_KEYS = {'mode', 'search_scope', 'query', 'channel_ids', 'start_at', 'end_at',
               'before_message_id', 'include_before_reset', *ID_FILTERS, *TEXT_FILTERS,
               'has', 'sort_by', 'sort_order', 'cursor'}
+TARGET_KEYS = {
+    'message': {'mode', 'message_id', 'channel_ids', 'include_before_reset'},
+    'around': {'mode', 'around_message_id', 'channel_ids', 'include_before_reset'},
+}
+DIRECTORY_KEYS = {'mode', 'query'}
 PAGE_SIZE = 12
 MAX_OFFSET = 9975
 MAX_CHANNELS = 500  # Discord API limit; never send an unscoped guild request.
@@ -543,7 +548,7 @@ async def _indexed(lookup, args, deadline):
 
 async def _targeted(lookup, args, mode):
     key = 'message_id' if mode == 'message' else 'around_message_id'
-    if set(args) - {'mode', key, 'channel_ids', 'include_before_reset'} or key not in args:
+    if set(args) - TARGET_KEYS[mode] or key not in args:
         raise LocalToolError('invalid_arguments')
     mid = lookup._ids([args[key]])[0]
     channels = await _selected_channels(lookup, args)
@@ -588,7 +593,7 @@ async def _targeted(lookup, args, mode):
 
 
 async def _directory(lookup, args):
-    if set(args) - {'mode', 'query'}:
+    if set(args) - DIRECTORY_KEYS:
         raise LocalToolError('invalid_arguments')
     query = _text(args.get('query', '')).casefold()
     rows, chars = [], 0

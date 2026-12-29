@@ -855,3 +855,58 @@ async def test_real_pdf_bytes_keep_native_media_and_current_text(wire):
     assert "plugins" not in posts[1] and posts[1]["input"][0]["content"] == native
     assert "plugins" not in posts[2] and posts[2]["input"] == failed
     assert result._hina_reference_transport[0]["fallback"] == "unsupported_glyph"
+
+
+@pytest.mark.parametrize("support,only,expected", [
+    (["strict", "strict"], [], True),
+    (["strict", "no"], [], False),
+    (["strict", "no"], ["fixture"], True),
+    (["no", "strict"], ["fixture"], False),
+    (["strict", "unknown"], [], False),
+    (["no", "no"], [], False),
+])
+async def test_strict_tools_only_when_all_eligible_endpoints_support_it(wire, monkeypatch,
+                                                                    support, only, expected):
+    posts, _, outputs = wire
+    endpoints = []
+    for tag, state in zip(("fixture", "other"), support, strict=True):
+        endpoint = {"tag": tag, "provider_name": tag.title()}
+        if state != "unknown":
+            endpoint["supported_parameters"] = [
+                "tools", "structured_outputs", *(["strict_tool_schemas"] if state == "strict" else []),
+            ]
+        endpoints.append(endpoint)
+    data = {"endpoints": endpoints}
+    monkeypatch.setattr(providers.EndpointCatalog, "model", AsyncMock(return_value=data))
+    settings = Settings(discord_token="fixture", provider="openrouter",
+                        openrouter_request_options={"provider": {"only": only}} if only else {})
+    client = OpenRouterClient("fixture", settings=settings)
+    handler = AsyncMock(return_value={})
+    registry = LocalToolRegistry()
+    registry.register(LocalToolSpec("echo", "Echo", {
+        "type": "object", "properties": {"query": {"type": "string"}},
+        "additionalProperties": False,
+    }), handler)
+    # Non-strict endpoints may return the same null, but it must be rejected.
+    call = {"type": "function_call", "id": "fc_1", "call_id": "1",
+            "name": "echo", "arguments": '{"query":null}'}
+    outputs.append([call])
+    try:
+        await LocalToolExecutor(registry).run(
+            lambda request: client.responses.create(**request),
+            {"model": MODEL, "input": "hello", "tools": registry.schemas()}, provider="openrouter",
+        )
+    finally:
+        await client.close()
+    first = posts[0]
+    assert first["tools"][0].get("strict", False) is expected
+    assert first["provider"].get("only", []) == only
+    assert first["provider"]["require_parameters"] is True
+    assert first["provider"].get("allow_fallbacks") is None
+    assert posts[1]["input"][1] == call
+    if expected:
+        handler.assert_awaited_once_with({})
+    else:
+        handler.assert_not_called()
+        assert "invalid_arguments" in posts[1]["input"][2]["output"]
+    assert registry.schemas()[0]["parameters"]["properties"]["query"]["type"] == "string"

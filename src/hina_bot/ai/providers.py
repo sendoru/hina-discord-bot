@@ -3,6 +3,7 @@
 import json
 import logging
 import mimetypes
+from functools import cached_property
 from types import SimpleNamespace as NS
 from urllib.parse import urlsplit
 
@@ -15,13 +16,16 @@ from hina_bot.core.config import (
     validate_openrouter_request_options,
 )
 
+from .local_tool_schema import strict_wire_tools
 from .local_tools import HISTORY_MEDIA_TOOL_NAME, supports_history_media
+from .openai_capabilities import supports_strict_tools
 from .openrouter_capabilities import (
     EndpointCatalog,
     bounded_model,
     continuation_preferences,
     modality_support,
     native_pdf_support,
+    parameter_support,
     reject_model_router,
     request_requirements,
     validate_request,
@@ -372,7 +376,7 @@ def _gemini_output(data: dict):
                     call_id=call_id,
                     name=name,
                     arguments=json.dumps(
-                        step.get("arguments") or {},
+                        step.get("arguments"),
                         ensure_ascii=False,
                         separators=(",", ":"),
                     ),
@@ -538,6 +542,14 @@ class _GeminiResponses:
         generation_config = {"thinking_level": thinking_level}
         if kwargs.get("tool_choice") == "none":
             generation_config["tool_choice"] = "none"
+        elif (function_tools and not (web_tools or url_context_tools or code_execution_tools)
+              and str(kwargs.get("model", "")).removeprefix("models/").startswith(
+                  ("gemini-3", "gemini-4")
+              )
+              and kwargs.get("tool_choice") in (None, "auto")):
+            # VALIDATED retains the choice to answer directly, unlike ANY.
+            # Leave mixed native tools and unknown model families on their existing mode.
+            generation_config["tool_choice"] = "validated"
         max_output_tokens = kwargs.get("max_output_tokens")
         if isinstance(max_output_tokens, int):
             generation_config["max_output_tokens"] = max_output_tokens
@@ -717,8 +729,9 @@ class _OpenRouterResponses:
         if request_requirements(effective):
             # Do not permit the router to silently drop reasoning, schema or function tools.
             preferences["require_parameters"] = True
+        catalog_data = {}
         if self._catalog is not None:
-            await validate_request(self._catalog, effective, preferences)
+            catalog_data = await validate_request(self._catalog, effective, preferences)
         if preferences:
             extra_body["provider"] = preferences
         if extra_body:
@@ -731,9 +744,16 @@ class _OpenRouterResponses:
         if unknown_tools:
             raise ValueError("OpenRouter provider가 지원하지 않는 tool type입니다.")
 
+        strict_names = frozenset()
         if tools:
+            # Require affirmative endpoint-level support without narrowing routing.
+            # Catalog metadata at model level or structured_outputs alone is insufficient.
+            strict_supported = parameter_support(
+                catalog_data, "strict_tool_schemas", preferences.get("only", ()),
+            ) is True
+            projected_tools, strict_names = strict_wire_tools(tools, enabled=strict_supported)
             wire_tools = []
-            for tool in tools:
+            for tool in projected_tools:
                 if tool["type"] == "function":
                     wire_tools.append(tool)
                     continue
@@ -791,6 +811,27 @@ class _OpenRouterResponses:
             error.reference_transport = metrics
             raise error from None
         response._hina_reference_transport = metrics
+        response._hina_strict_tools = strict_names
+        return response
+
+
+class _NativeOpenAIResponses:
+    def __init__(self, responses):
+        self._responses = responses
+
+    def __getattr__(self, name):
+        return getattr(self._responses, name)
+
+    async def create(self, **kwargs):
+        tools = kwargs.get("tools")
+        strict_names = frozenset()
+        if isinstance(tools, (list, tuple)) and tools:
+            kwargs["tools"], strict_names = strict_wire_tools(
+                tools, enabled=supports_strict_tools(kwargs.get("model", "")),
+                explicit_nonstrict=True,
+            )
+        response = await self._responses.create(**kwargs)
+        response._hina_strict_tools = strict_names
         return response
 
 
@@ -798,6 +839,10 @@ class OpenAIClient(AsyncOpenAI):
     """Native Responses client with attribution for metered operations."""
 
     provider_name = "openai"
+
+    @cached_property
+    def responses(self):
+        return _NativeOpenAIResponses(super().responses)
 
 
 class OpenRouterClient:

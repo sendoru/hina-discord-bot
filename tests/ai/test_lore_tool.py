@@ -55,7 +55,7 @@ async def test_tool_isolated_registry_validation_and_two_search_limit():
     assert {row["name"] for row in registry.schemas()} == {"other_tool", "search_lore"}
     invalid = await registry.execute(LocalToolCall("invalid", "search_lore", {"queries": []}))
     assert invalid.is_error
-    assert invalid.output == {"error": "invalid_lore_query"}
+    assert invalid.output == {"error": "invalid_lore_query", "detail": "arguments.queries: minItems=1"}
 
     first = await registry.execute(LocalToolCall(
         "first", "search_lore", {"queries": ["기록 업무"]},

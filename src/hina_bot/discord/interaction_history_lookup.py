@@ -98,16 +98,18 @@ def _row(message, mid, cutoff, role, remaining):
     }
 
 
+INTERACTION_KEYS = {"order", "scope", "limit", "include_before_reset", "start_at", "end_at"}
+
+
 async def lookup_interactions(lookup, arguments):
-    keys = {"interaction_order", "interaction_scope", "interaction_limit",
-            "include_before_reset", "start_at", "end_at"}
-    order = arguments.get("interaction_order")
-    search_scope = arguments.get("interaction_scope", "current")
-    limit = arguments.get("interaction_limit", 3)
+    order = arguments.get("order", "latest_first")
+    search_scope = arguments.get("scope", "current")
+    limit = arguments.get("limit", 3)
     include = arguments.get("include_before_reset", False)
-    if (set(arguments) - keys or order not in ("oldest_first", "latest_first")
+    if (set(arguments) - INTERACTION_KEYS or order not in ("oldest_first", "latest_first")
             or search_scope not in ("current", "accessible") or type(limit) is not int
-            or not 1 <= limit <= 5 or type(include) is not bool):
+            or not 1 <= limit <= 5 or type(include) is not bool
+            or any(key in arguments and arguments[key] is None for key in ("start_at", "end_at"))):
         raise LocalToolError("invalid_arguments")
     start = lookup._timestamp(arguments.get("start_at"))
     end = lookup._timestamp(arguments.get("end_at"))
@@ -234,7 +236,8 @@ async def lookup_interactions(lookup, arguments):
     lookup.returned_chars += chars
     lookup.returned_ids.update(row["message_id"] for row in messages)
     return {
-        "status": "partial", "history_completeness": "partial", "messages": messages,
+        "backend": "interaction", "status": "partial", "history_completeness": "partial",
+        "messages": messages,
         "has_more": more or checked < len(candidates), "next_cursor": None,
         "stop_reason": "verification_incomplete" if incomplete else (
             "candidate_limit" if more or checked < len(candidates) else "retained_candidates_exhausted"),

@@ -15,11 +15,19 @@ from hina_bot.core.memory_context import CURRENT_CONTEXT_PROVENANCE
 from hina_bot.core.routing import Scope
 
 from .chatlog_capture import capture_mode
-from .extended_history_lookup import EXTENDED_PROPERTIES, _attachments, _check, lookup_extended
+from .extended_history_lookup import (
+    DIRECTORY_KEYS,
+    EXTENDED_PROPERTIES,
+    INDEX_KEYS,
+    TARGET_KEYS,
+    _attachments,
+    _check,
+    lookup_extended,
+)
 from .history_count_tool import HISTORY_COUNT_TOOL, HistoryCountLookup
 from .history_media_tool import MEDIA_TOOL, HistoryMediaLookup
-from .interaction_history_lookup import lookup_interactions
-from .owner_history_lookup import lookup_owner_history
+from .interaction_history_lookup import INTERACTION_KEYS, lookup_interactions
+from .owner_history_lookup import OWNER_KEYS, lookup_owner_history
 from .private_thread_access import check_private_thread_access, private_thread_member_ids
 from .target_context import direct_history_trigger
 from .turn_provenance import CURRENT_TURN_PROVENANCE
@@ -31,32 +39,105 @@ CHAT_HISTORY_TOOL = LocalToolSpec(
         'type': 'object',
         'properties': {
             'query': {'type': 'string', 'maxLength': 200},
-            'interaction_order': {'type': 'string', 'enum': ['oldest_first', 'latest_first'],
-                                  'description': 'Find the current speaker’s verified past interactions, not ambient chat'},
-            'interaction_scope': {'type': 'string', 'enum': ['current', 'accessible'],
-                                  'description': 'Interaction mode only; default current'},
-            'interaction_limit': {'type': 'integer', 'minimum': 1, 'maximum': 5,
-                                  'description': 'Maximum exchanges in interaction mode; default 3'},
             'start_at': {'type': 'string', 'description': 'Inclusive ISO 8601 timestamp with timezone'},
             'end_at': {'type': 'string', 'description': 'Exclusive ISO 8601 timestamp with timezone'},
-            'author_user_ids': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 5},
+            'author_user_ids': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 5,
+                                'description': 'Raw or indexed history only'},
             'channel_ids': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 5},
-            'include_before_reset': {'type': 'boolean'},
+            'include_before_reset': {'type': 'boolean', 'description': 'Default false; not true in owner mode'},
             'before_message_id': {'type': 'string', 'pattern': '^[0-9]{1,19}$'},
             'cursor': {'type': 'string', 'maxLength': 64},
             **EXTENDED_PROPERTIES,
             'mode': {'type': 'string', 'enum': [*EXTENDED_PROPERTIES['mode']['enum'], 'owner'],
-                     'description': 'owner: retained exchanges of the current DM speaker'},
+                     'description': 'Omit for channel history; owner is DM-only; indexed is guild-only'},
         },
         'additionalProperties': False,
     },
 )
 
 
+INTERACTION_HISTORY_TOOL = LocalToolSpec(
+    name='find_past_interactions',
+    description=load_prompt('interaction_history_tool.md', section='integration').strip(),
+    parameters={
+        'type': 'object',
+        'properties': {
+            'order': {'type': 'string', 'enum': ['oldest_first', 'latest_first'],
+                      'description': 'Default latest_first'},
+            'scope': {'type': 'string', 'enum': ['current', 'accessible'],
+                      'description': 'Default current'},
+            'limit': {'type': 'integer', 'minimum': 1, 'maximum': 5,
+                      'description': 'Maximum exchanges; default 3'},
+            **{key: CHAT_HISTORY_TOOL.parameters['properties'][key]
+               for key in ('start_at', 'end_at')},
+            'include_before_reset': {'type': 'boolean', 'description': 'Default false'},
+        },
+        'additionalProperties': False,
+    },
+)
+
+HISTORY_KEYS = {'query', 'include_before_reset', 'before_message_id', 'cursor',
+                'start_at', 'end_at', 'author_user_ids', 'channel_ids', 'has'}
+MODE_KEYS = {
+    'history': HISTORY_KEYS, 'owner': OWNER_KEYS, 'interaction': INTERACTION_KEYS,
+    'indexed': INDEX_KEYS, **TARGET_KEYS, 'channels': DIRECTORY_KEYS, 'unknown': {'mode'},
+}
+# Recognize old field names for diagnostics only, not as accepted arguments.
+LEGACY_INTERACTION_KEYS = {'interaction_order', 'interaction_scope', 'interaction_limit'}
+KNOWN_HISTORY_FIELDS = (CHAT_HISTORY_TOOL.parameters['properties'].keys()
+                        | INTERACTION_HISTORY_TOOL.parameters['properties'].keys()
+                        | LEGACY_INTERACTION_KEYS)
+
+
+def _argument_detail(mode, args):
+    """Only fixed schema metadata reaches error outputs, not input values or unknown keys."""
+    fields = set(args) if isinstance(args, dict) else set()
+    allowed = MODE_KEYS[mode]
+    tool = INTERACTION_HISTORY_TOOL if mode == 'interaction' else CHAT_HISTORY_TOOL
+    properties = tool.parameters['properties']
+    parts = [f'tool={tool.name}', f'mode={mode}', 'allowed_fields=' + ','.join(sorted(allowed))]
+    incompatible = sorted((fields & KNOWN_HISTORY_FIELDS) - allowed)
+    if incompatible:
+        parts.append('unsupported_fields=' + ','.join(incompatible))
+    if fields - KNOWN_HISTORY_FIELDS:
+        parts.append('unknown_fields_present=true')
+    required = {'message': {'message_id'}, 'around': {'around_message_id'}}.get(mode, set())
+    if required - fields:
+        parts.append('missing_fields=' + ','.join(sorted(required - fields)))
+    # Describe the constraints of supplied, compatible parameters for type/enum errors.
+    for field in sorted(fields & allowed):
+        schema = properties[field]
+        constraint = '|'.join(schema['enum']) if 'enum' in schema else schema['type']
+        if schema['type'] == 'array':
+            constraint += '[' + schema['items']['type'] + ']'
+            if 'maxItems' in schema:
+                constraint += f" (max {schema['maxItems']})"
+        if 'minimum' in schema:
+            constraint += f" ({schema['minimum']}..{schema['maximum']})"
+        if 'maxLength' in schema:
+            constraint += f" (maxLength={schema['maxLength']})"
+        parts.append(f'{field}: {constraint}')
+    if mode == 'owner':
+        parts.append('include_before_reset=false')
+    if mode != 'interaction' and fields & (
+        LEGACY_INTERACTION_KEYS | (INTERACTION_KEYS - HISTORY_KEYS)
+    ):
+        parts.append('alternative_tool=find_past_interactions(order,scope,limit,'
+                     'include_before_reset,start_at,end_at)')
+    if mode == 'history' and fields & {'sort_by', 'sort_order'}:
+        parts.append('sort_by: mode=indexed; sort_order: mode=indexed|owner')
+    if mode == 'interaction' and (fields - allowed) & CHAT_HISTORY_TOOL.parameters['properties'].keys():
+        parts.append('alternative_tool=get_chat_history (query,author_user_ids,mode)')
+    if 'cursor' in fields & allowed:
+        parts.append('cursor_constraints=request_local,unchanged_filters')
+    return '; '.join(parts)
+
+
 class ChatHistoryLookup:
     """Request-local, access-checked, bounded Discord history lookup."""
 
     MAX_CALLS = 3
+    MAX_INVALID_CALLS = 4
     MAX_SCANNED = 600
     MAX_SCAN_PER_CALL = 200
     MAX_ROWS = 12
@@ -69,7 +150,7 @@ class ChatHistoryLookup:
                            message.channel.id, message.author.id)
         self.events = events
         self.client = client
-        self.calls = self.scanned = self.returned_chars = 0
+        self.calls = self.invalid_calls = self.scanned = self.returned_chars = 0
         self.elapsed = 0.0
         self.cursors = {}
         self.indexed_cursors = {}
@@ -157,9 +238,7 @@ class ChatHistoryLookup:
         return parsed.astimezone(UTC)
 
     def _arguments(self, arguments):
-        keys = {'query', 'include_before_reset', 'before_message_id', 'cursor',
-                'start_at', 'end_at', 'author_user_ids', 'channel_ids', 'has'}
-        if not isinstance(arguments, dict) or set(arguments) - keys:
+        if not isinstance(arguments, dict) or set(arguments) - HISTORY_KEYS:
             raise LocalToolError('invalid_arguments')
         query = arguments.get('query', '')
         include = arguments.get('include_before_reset', False)
@@ -267,66 +346,91 @@ class ChatHistoryLookup:
             return False
         return visibility == 'all' or self._direct(old)
 
+    def exhausted(self):
+        return (self.calls >= self.MAX_CALLS or self.invalid_calls >= self.MAX_INVALID_CALLS
+                or self.scanned >= self.MAX_SCANNED
+                or self.returned_chars >= self.MAX_CHARS_PER_REQUEST or self.elapsed >= 10)
+
+    def unavailable(self):
+        return 'budget_exhausted' if self.exhausted() else None
+
+    def _history_mode(self, arguments):
+        if not isinstance(arguments, dict):
+            return 'history'
+        cursor = arguments.get('cursor')
+        if arguments.get('mode') == 'owner' or (
+            isinstance(cursor, str) and cursor in self.owner_cursors
+        ):
+            return 'owner'
+        if 'mode' in arguments or (isinstance(cursor, str) and cursor in self.indexed_cursors):
+            mode = arguments.get('mode', 'indexed')
+            return mode if mode in EXTENDED_PROPERTIES['mode']['enum'] else 'unknown'
+        return 'history'
+
+    def reject_schema_arguments(self, arguments, detail, *, interaction=False):
+        """Registry rejection shares the history correction budget without backend I/O."""
+        mode = 'interaction' if interaction else self._history_mode(arguments)
+        self.invalid_calls += 1
+        if self.events is not None:
+            fields = (sorted(set(arguments) & KNOWN_HISTORY_FIELDS)
+                      if isinstance(arguments, dict) else [])
+            self.events.emit('history.lookup', status='error', error_code='invalid_arguments',
+                             backend=mode, argument_fields=fields, lookup_calls=self.calls,
+                             invalid_calls=self.invalid_calls, elapsed_ms=0)
+        return LocalToolError('invalid_arguments',
+                              detail=detail + '; ' + _argument_detail(mode, arguments))
+
     async def __call__(self, arguments):
+        return await self._execute(arguments, self._history_mode(arguments))
+
+    async def interactions(self, arguments):
+        return await self._execute(arguments, 'interaction')
+
+    async def _execute(self, arguments, mode):
         started = time.perf_counter()
-        self.calls += 1
-        mode = 'history'
+        initial_scanned = self.scanned
+        charged = False
         try:
-            if (self.calls > self.MAX_CALLS or self.scanned >= self.MAX_SCANNED
-                    or self.returned_chars >= self.MAX_CHARS_PER_REQUEST
-                    or self.elapsed >= 10):
+            if self.exhausted():
                 raise LocalToolError('budget_exhausted')
-            if isinstance(arguments, dict) and (
-                arguments.get('mode') == 'owner' or (
-                    isinstance(arguments.get('cursor'), str)
-                    and arguments['cursor'] in self.owner_cursors)
-            ):
-                mode = 'owner'
+            self.calls += 1
+            charged = True
+            # Reject incompatible fields before entering any backend or doing permission I/O.
+            if (not isinstance(arguments, dict) or mode == 'unknown'
+                    or set(arguments) - MODE_KEYS[mode]):
+                raise LocalToolError('invalid_arguments')
+            if mode == 'owner':
                 result = lookup_owner_history(self, arguments)
-                self._record(result, elapsed=time.perf_counter() - started)
-                return result
-            if isinstance(arguments, dict) and 'interaction_order' in arguments:
-                mode = 'interaction'
+            elif mode == 'interaction':
                 result = await lookup_interactions(self, arguments)
-                self._record(result, elapsed=time.perf_counter() - started)
-                return result
-            if isinstance(arguments, dict) and (
-                'mode' in arguments or (isinstance(arguments.get('cursor'), str)
-                                        and arguments['cursor'] in self.indexed_cursors)
-            ):
-                mode = arguments.get('mode', 'indexed')
-                if mode not in EXTENDED_PROPERTIES['mode']['enum']:
-                    mode = 'unknown'
+            elif mode != 'history':
                 result = await lookup_extended(self, arguments)
-                self._record(result, elapsed=time.perf_counter() - started)
-                return result
-            filters, uppers = self._arguments(arguments)
-            channels = await self._channels(uppers)
-            cutoff = self.store.latest_conversation_reset_cutoff()
-            lower = 0 if filters['include_before_reset'] else cutoff
-            if filters['start_at'] is not None:
-                lower = max(lower, max(0, discord.utils.time_snowflake(
-                    filters['start_at']) - 1))
-            result = await self._lookup(filters, uppers, channels, lower, cutoff)
+            else:
+                filters, uppers = self._arguments(arguments)
+                channels = await self._channels(uppers)
+                cutoff = self.store.latest_conversation_reset_cutoff()
+                lower = 0 if filters['include_before_reset'] else cutoff
+                if filters['start_at'] is not None:
+                    lower = max(lower, max(0, discord.utils.time_snowflake(
+                        filters['start_at']) - 1))
+                result = await self._lookup(filters, uppers, channels, lower, cutoff)
             self._record(result, elapsed=time.perf_counter() - started)
             return result
         except LocalToolError as exc:
-            # Only static schema field names and mode labels reach telemetry.
-            # Never log model-supplied search strings, IDs or unknown field names.
-            if exc.code == 'invalid_arguments' and exc.detail is None:
-                exc.detail = {
-                    'owner': 'mode=owner accepts query, dates, channel_ids, sort_order, '
-                             'before_message_id and cursor; no pre-reset search.',
-                    'interaction': 'interaction_order accepts interaction_scope, interaction_limit, '
-                                   'dates and include_before_reset; no query, mode or cursor. '
-                                   'For retained DM exchanges with keywords use mode=owner instead.',
-                    'history': 'Omit mode for current-channel history; check parameter types and scope.',
-                }.get(mode, 'Check the allowed parameters for the selected mode.')
+            # A bounded correction budget is independent of actual message searches.
+            # Still charge elapsed time and any scan work, even on malformed inputs.
+            if charged and exc.code in ('invalid_arguments', 'invalid_cursor'):
+                self.invalid_calls += 1
+                if self.scanned == initial_scanned:
+                    self.calls -= 1
+                if exc.detail is None:
+                    exc.detail = _argument_detail(mode, arguments)
             if self.events is not None:
-                fields = (sorted(set(arguments) & CHAT_HISTORY_TOOL.parameters['properties'].keys())
+                fields = (sorted(set(arguments) & KNOWN_HISTORY_FIELDS)
                           if isinstance(arguments, dict) else [])
                 self.events.emit('history.lookup', status='error', error_code=exc.code,
                                  backend=mode, argument_fields=fields,
+                                 lookup_calls=self.calls, invalid_calls=self.invalid_calls,
                                  elapsed_ms=round((time.perf_counter() - started) * 1000))
             raise
         finally:
@@ -532,11 +636,16 @@ class ChatHistoryLookup:
 
 def register_chat_history_tool(registry, message, bot_id, store, settings, *, events=None, client=None,
                                confirmed_message_ids=()):
-    """Offer the function on every answer; validate the channel at invocation time."""
+    """Offer both history tools with one request-scoped lookup budget."""
     history = ChatHistoryLookup(
         message, bot_id, store, settings, events=events, client=client,
     )
-    registry.register(CHAT_HISTORY_TOOL, history)
+    registry.register(CHAT_HISTORY_TOOL, history, unavailable_error=history.unavailable,
+                      on_invalid_arguments=history.reject_schema_arguments)
+    registry.register(INTERACTION_HISTORY_TOOL, history.interactions,
+                      unavailable_error=history.unavailable,
+                      on_invalid_arguments=lambda args, detail: history.reject_schema_arguments(
+                          args, detail, interaction=True))
     registry.register(HISTORY_COUNT_TOOL, HistoryCountLookup(ChatHistoryLookup(
         message, bot_id, store, settings, events=events, client=client,
     )))
