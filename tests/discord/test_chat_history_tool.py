@@ -1617,3 +1617,28 @@ async def test_uncached_gateway_dm_allows_live_media(runtime, monkeypatch):
     adapter._download = lookup._download
     result = await adapter({'message_id': '20', 'attachment_ids': ['45']})
     assert result.media[0]['type'] == 'input_image'
+
+
+async def test_registry_schema_rejection_charges_shared_correction_budget(runtime):
+    registry = LocalToolRegistry()
+    events = NS(emit=MagicMock())
+    register_chat_history_tool(registry, runtime.message, 99, runtime.store, runtime.settings,
+                               events=events)
+    for args, name in [
+        (None, 'get_chat_history'),
+        ({'mode': ['private']}, 'get_chat_history'),
+        ({'limit': True}, 'find_past_interactions'),
+        ({'secret_input': 'private'}, 'find_past_interactions'),
+    ]:
+        result = await registry.execute(LocalToolCall('1', name, args))
+        assert result.output['error'] == 'invalid_arguments'
+        assert 'private' not in result.output['detail']
+        assert 'secret_input' not in result.output['detail']
+    assert not runtime.calls
+    errors = [call.kwargs for call in events.emit.call_args_list]
+    assert [error['invalid_calls'] for error in errors] == [1, 2, 3, 4]
+    assert all(error['lookup_calls'] == 0 for error in errors)
+    assert {tool['name'] for tool in registry.schemas()} == {'count_chat_history'}
+    for name in ('get_chat_history', 'find_past_interactions'):
+        result = await registry.execute(LocalToolCall('2', name, {}))
+        assert result.output == {'error': 'budget_exhausted'}

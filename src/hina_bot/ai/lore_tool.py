@@ -146,7 +146,31 @@ def attach_lore_search(
                 rag_tool_elapsed_ms=round((perf_counter() - started) * 1000),
             )
 
-    registry.register(LORE_TOOL_SPEC, handler)
+    def reject_arguments(arguments, detail):
+        # Keep the existing per-turn attempt limit and content-free telemetry
+        # even when the common validator rejects before the search handler.
+        nonlocal calls
+        calls += 1
+        trace.calls += 1
+        trace.errors += 1
+        queries = arguments.get("queries") if isinstance(arguments, dict) else None
+        query_count = len(queries) if isinstance(queries, list) else 0
+        trace.query_count += query_count
+        exceeded = calls > 2
+        event(
+            "rag.tool",
+            status="limit_exceeded" if exceeded else "invalid_arguments",
+            rag_tool_calls=calls,
+            rag_tool_query_count=query_count,
+            rag_tool_result_items=0,
+            rag_tool_result_chars=len('{"status":"invalid_arguments","results":[]}'),
+            rag_tool_result_ids=[],
+            rag_tool_elapsed_ms=0,
+        )
+        return (LocalToolError("lore_search_limit_exceeded") if exceeded
+                else LocalToolError("invalid_lore_query", detail=detail))
+
+    registry.register(LORE_TOOL_SPEC, handler, on_invalid_arguments=reject_arguments)
     return registry
 
 

@@ -24,6 +24,11 @@ _VISION = (set(_REASONING) - {"o3-mini"}) | {
 }
 
 
+def supports_strict_tools(model: str) -> bool:
+    """Known native structured-output model families; unknown models stay non-strict."""
+    return model_family(model) in (_VISION | set(_REASONING))
+
+
 def reference_image_support(model: str) -> bool | None:
     """None denotes an unlisted model. Only affirmative support permits a reference."""
     family = model_family(model)

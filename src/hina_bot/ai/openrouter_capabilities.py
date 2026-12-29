@@ -245,7 +245,7 @@ async def validate_request(catalog, request, preferences):
                 # only its own verified native PDF after this validation.
                 raise ValueError("OpenRouter file transport is unavailable")
     if not (requirements or modalities):
-        return
+        return {}
     data = await bounded_model(catalog, request.get("model"))
     reasoning = request.get("reasoning") or {}
     profile = data.get("reasoning")
@@ -266,3 +266,4 @@ async def validate_request(catalog, request, preferences):
             raise ValueError(f"OpenRouter model does not support {parameter}")
         if parameter_support(data, parameter, preferences.get("only", ())) is False:
             raise ValueError(f"OpenRouter endpoints do not support {parameter}")
+    return data

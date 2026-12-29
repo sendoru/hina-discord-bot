@@ -367,6 +367,19 @@ class ChatHistoryLookup:
             return mode if mode in EXTENDED_PROPERTIES['mode']['enum'] else 'unknown'
         return 'history'
 
+    def reject_schema_arguments(self, arguments, detail, *, interaction=False):
+        """Registry rejection shares the history correction budget without backend I/O."""
+        mode = 'interaction' if interaction else self._history_mode(arguments)
+        self.invalid_calls += 1
+        if self.events is not None:
+            fields = (sorted(set(arguments) & KNOWN_HISTORY_FIELDS)
+                      if isinstance(arguments, dict) else [])
+            self.events.emit('history.lookup', status='error', error_code='invalid_arguments',
+                             backend=mode, argument_fields=fields, lookup_calls=self.calls,
+                             invalid_calls=self.invalid_calls, elapsed_ms=0)
+        return LocalToolError('invalid_arguments',
+                              detail=detail + '; ' + _argument_detail(mode, arguments))
+
     async def __call__(self, arguments):
         return await self._execute(arguments, self._history_mode(arguments))
 
@@ -627,9 +640,12 @@ def register_chat_history_tool(registry, message, bot_id, store, settings, *, ev
     history = ChatHistoryLookup(
         message, bot_id, store, settings, events=events, client=client,
     )
-    registry.register(CHAT_HISTORY_TOOL, history, unavailable_error=history.unavailable)
+    registry.register(CHAT_HISTORY_TOOL, history, unavailable_error=history.unavailable,
+                      on_invalid_arguments=history.reject_schema_arguments)
     registry.register(INTERACTION_HISTORY_TOOL, history.interactions,
-                      unavailable_error=history.unavailable)
+                      unavailable_error=history.unavailable,
+                      on_invalid_arguments=lambda args, detail: history.reject_schema_arguments(
+                          args, detail, interaction=True))
     registry.register(HISTORY_COUNT_TOOL, HistoryCountLookup(ChatHistoryLookup(
         message, bot_id, store, settings, events=events, client=client,
     )))

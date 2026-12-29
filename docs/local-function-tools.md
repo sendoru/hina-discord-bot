@@ -43,14 +43,31 @@ Local tools use a common function schema:
 }
 ```
 
-OpenAI-compatible providers receive this shape directly. Gemini's adapter translates it to
-Interactions API function declarations and normalizes returned function-call steps back into the
-same response shape.
+This is the canonical execution contract. The adapters translate it for the wire
+without mutating that contract or the original function-call replay.
+
+For strict OpenAI-compatible requests, a wire-only projection marks every
+property required and encodes optional parameters as nullable (including enum nulls).
+The adapter identifies the tools it actually projected; just those calls decode
+optional nulls as omitted parameters before validation. Required nulls and unknown
+fields are still rejected, and original function-call arguments are preserved
+for provider continuations. Non-strict calls do not get this normalization.
 
 ## Registry and execution boundary
 
 `LocalToolRegistry` is an explicit allowlist. A function cannot execute merely because the model
 invented its name.
+
+Before invoking a handler, the registry validates the JSON object against its
+registered schema: declared types (without coercion), required fields, enum values,
+closed objects, nested array elements, length/item bounds, numeric bounds and string
+patterns. The local validator deliberately supports this project's bounded JSON Schema
+subset; unsupported schema keywords fail at declaration time rather than being ignored.
+Invalid calls return a model-safe field/constraint hint without exposing input values
+or unknown field names. History lookup schema failures consume the same separate
+correction budget as mode-specific errors; lore search retains its existing attempt
+budget. Format/semantic checks (timestamps, mode compatibility, permissions, budgets)
+remain in handlers.
 
 Handlers receive a JSON object and must return JSON-serializable data. They may be synchronous or
 asynchronous. Expected failures may raise `LocalToolError` with a safe error code. Unexpected
@@ -95,9 +112,18 @@ existing Discord generation failure path.
 
 ## Provider adapters
 
-- OpenAI: standard Responses function tool shape passes through natively.
+- OpenAI: known structured-output model families use explicit `strict: true` for
+  compatible closed function schemas; other schemas/models explicitly opt out of
+  implicit strict normalization.
 - Gemini: function declarations, calls, and results are translated to/from Interactions API steps.
-- OpenRouter: web search uses the OpenRouter server tool while local function declarations remain model
+  Gemini 3/4 function-only auto requests use `generation_config.tool_choice=validated`.
+  Mixed provider-managed tools, forced selection, unknown models and tool-free
+  finalization retain their previous selection modes.
+- OpenRouter: strict function declarations are enabled only when every catalog endpoint
+  eligible under the existing provider `only` restriction affirmatively advertises
+  `strict_tool_schemas`. Unknown or mixed capability stays non-strict; provider
+  selection/fallback preferences are not narrowed. Web search uses the OpenRouter
+  server tool while local function declarations remain model
   tools, so both may coexist in an auto-selection request.
 
 ## Current rollout
