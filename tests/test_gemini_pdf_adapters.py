@@ -91,7 +91,8 @@ async def test_multipage_ids_are_atomic_and_unrepresentable_sources_stay_text():
 
     from hina_bot.ai.pdf_transport import encode_reference
 
-    ids = [str(10**18 + i) for i in range(360)]
+    # Keep the fixture multipage under the compact production layout.
+    ids = [str(10**18 + i) for i in range(1000)]
     source = ",".join(ids)
     document, _ = await encode_reference(source)
     again, _ = await encode_reference(source)

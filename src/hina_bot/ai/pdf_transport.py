@@ -137,7 +137,15 @@ class _RequestLayoutCache:
         self.chars += len(paragraph)
 
 
-def _encode(source, *, size=10, margin=30, leading=13, cancelled=None, layout_cache=None):
+DEFAULT_FONT_PT = 8
+DEFAULT_MARGIN_PT = 16
+DEFAULT_LEADING_PT = 9.6
+
+
+def _encode(
+    source, *, size=DEFAULT_FONT_PT, margin=DEFAULT_MARGIN_PT,
+    leading=DEFAULT_LEADING_PT, cancelled=None, layout_cache=None,
+):
     font = _font()
     by_char = {}
     widths = {}

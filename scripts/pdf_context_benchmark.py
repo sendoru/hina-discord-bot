@@ -8,10 +8,16 @@ from time import perf_counter
 
 import httpx
 
-from hina_bot.ai.pdf_transport import _encode, _font
+from hina_bot.ai.pdf_transport import (
+    DEFAULT_FONT_PT,
+    DEFAULT_LEADING_PT,
+    DEFAULT_MARGIN_PT,
+    _encode,
+    _font,
+)
 
 
-def measure(font_path: Path, rows: int, size: int, sample: str) -> dict:
+def measure(font_path: Path, rows: int, size: int | None, sample: str) -> dict:
     os.environ["GEMINI_PDF_FONT"] = str(font_path)
     _font.cache_clear()
     source = json.dumps(
@@ -19,10 +25,17 @@ def measure(font_path: Path, rows: int, size: int, sample: str) -> dict:
         ensure_ascii=False, separators=(",", ":"),
     )
     started = perf_counter()
-    margin, leading = (42, 16) if size == 11 else (30, size * 1.3)
-    document, reason = _encode(source, size=size, margin=margin, leading=leading)
+    production = size is None
+    if production:
+        size, margin, leading = DEFAULT_FONT_PT, DEFAULT_MARGIN_PT, DEFAULT_LEADING_PT
+        document, reason = _encode(source)
+    else:
+        # Preserve the previous 10 pt / 30 pt / 13 pt layout and historical sweeps.
+        margin, leading = (42, 16) if size == 11 else (30, size * 1.3)
+        document, reason = _encode(source, size=size, margin=margin, leading=leading)
     encoded_ms = round((perf_counter() - started) * 1000, 2)
     result = {
+        "profile": "production" if production else "comparison",
         "rows": rows, "source_chars": len(source), "font_pt": size, "margin_pt": margin,
         "leading_pt": leading, "encode_ms": encoded_ms, "fallback": reason,
         "eligible": document is not None, "billing": None, "model_fidelity": None,
@@ -62,5 +75,5 @@ if __name__ == "__main__":
     parser.add_argument("--size", type=int, nargs="+", choices=(8, 9, 10, 11, 12, 14), default=[9, 10, 11])
     args = parser.parse_args()
     for sample in ("alpha = 42", "히나 日本語 alpha", "히나 日本語 🙂"):
-        for size in args.size:
+        for size in [None, *args.size]:
             print(json.dumps(measure(args.font, args.rows, size, sample)))
