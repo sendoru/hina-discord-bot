@@ -461,7 +461,9 @@ models retain text transport. The decisions scope stays native-Gemini-only.
 
 The explicit pdf setting collects eligible original text in input order and
 renders one consolidated PDF. Tiny sections share the same pages and embedded
-fonts. The default renderer uses A4, 10 pt, 30 pt margins and 13 pt leading.
+fonts. The default renderer uses A4, 8 pt, 16 pt margins and 9.6 pt leading.
+The denser layout reduces pages without changing the selected source text, or
+setting a lower provider resolution. The same exact extraction guard applies.
 An offline extraction roundtrip guards against silent glyph or line loss.
 Supplementary Unicode characters (including emoji) use UTF-16BE ToUnicode
 mappings, correcting ReportLab's raw scalar hex output in the local PDF font
@@ -521,8 +523,9 @@ Trace and Analytics report physical document count, pages, PDF bytes, section
 coverage, eligible/native fallback reasons and observed provider modality tokens.
 Unreported modalities remain unknown; a cumulative provider count is not
 treated as an incremental per-call count. Coverage is original characters,
-not billed tokens. `scripts/pdf_context_benchmark.py` compares the production
-encoder's synthetic density configurations locally. `scripts/pdf_usage_report.py`
+not billed tokens. `scripts/pdf_context_benchmark.py` compares the current
+production layout against the previous 10 pt / 30 pt / 13 pt layout and other
+synthetic density configurations locally. `scripts/pdf_usage_report.py`
 uses explicitly supplied input/cache prices and existing usage logs to estimate
 input cost; compare model, operation, media, cache, API and attempts. Estimates
 are not invoices. No model fidelity or actual cost saving is established by
