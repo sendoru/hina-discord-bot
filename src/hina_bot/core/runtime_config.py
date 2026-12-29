@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .channel_context_config import CHANNEL_CONTEXT_SETTINGS
 from .config import (
+    CODE_EXECUTION_MODES,
     EXTERNAL_CONTEXT_POLICIES,
     GEMINI_THINKING_LEVELS,
     LOCAL_TOOL_ROUND_LIMIT,
@@ -60,6 +61,11 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "dm_always_reply": "DM에서 호출어·멘션 없이 보낸 일반 메시지에도 항상 답할지 정합니다.",
     "always_reply_channel_ids": "호출어 없이도 사람의 일반 메시지에 답하는 서버 채널 ID 목록입니다.",
     "external_context_policy": "외부 LLM provider로 보낼 수 있는 대화 문맥의 최종 프라이버시 경계를 정합니다.",
+    "code_execution_mode": (
+        "코드 실행 방식: auto는 기존 provider 도구 우선, OpenRouter에서 Piston을 사용합니다. "
+        "piston은 모든 provider에서 Piston만, native는 기존 내장·위임 도구만 사용합니다. "
+        "off는 비활성화합니다. Piston은 시작 설정 PISTON_API_URL이 필요합니다."
+    ),
     "web_search_backend": "웹 검색 실행 방식입니다. local은 Brave API 키가 필요합니다.",
     "url_context_backend": "URL 조회 실행 방식입니다. auto는 native 우선, 미지원 provider에서는 local입니다.",
     "web_tool_max_calls": "한 답변에서 local 웹 검색과 URL 조회를 합산한 최대 실행 시도 횟수입니다. Native 도구에는 적용하지 않습니다.",
@@ -172,6 +178,10 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
         "EXTERNAL_CONTEXT_POLICY",
         "string",
         choices=tuple(sorted(EXTERNAL_CONTEXT_POLICIES)),
+    ),
+    "code_execution_mode": _runtime_spec(
+        "code_execution_mode", "CODE_EXECUTION_MODE", "string",
+        choices=tuple(sorted(CODE_EXECUTION_MODES)),
     ),
     "web_search_backend": _runtime_spec("web_search_backend", "WEB_SEARCH_BACKEND", "string", choices=tuple(sorted(WEB_TOOL_BACKENDS))),
     "url_context_backend": _runtime_spec("url_context_backend", "URL_CONTEXT_BACKEND", "string", choices=tuple(sorted(WEB_TOOL_BACKENDS))),
@@ -439,7 +449,7 @@ def parse_runtime_value(spec: RuntimeSettingSpec, raw: str, *, settings=None) ->
             return parse_openai_effort(text)
         if spec.attr == "gemini_store_scopes":
             return parse_store_scopes(text)
-        if spec.attr in {"web_search_backend", "url_context_backend"}:
+        if spec.attr in {"web_search_backend", "url_context_backend", "code_execution_mode"}:
             text = text.lower()
         if spec.empty_allowed and text.lower() in {"none", "null", "off", "-"}:
             text = ""
@@ -557,6 +567,7 @@ _PROVIDER_SNAPSHOT_KEYS = frozenset(PROVIDER_ROUTE_KEYS) | frozenset(
         "answer_timeout_seconds", "decision_timeout_seconds", "output_repair_mode",
         "output_repair_timeout_seconds",
         "web_search_backend", "url_context_backend", "web_tool_max_calls", "local_tool_max_rounds",
+        "code_execution_mode",
     }
 )
 

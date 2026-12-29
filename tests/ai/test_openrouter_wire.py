@@ -855,3 +855,64 @@ async def test_real_pdf_bytes_keep_native_media_and_current_text(wire):
     assert "plugins" not in posts[1] and posts[1]["input"][0]["content"] == native
     assert "plugins" not in posts[2] and posts[2]["input"] == failed
     assert result._hina_reference_transport[0]["fallback"] == "unsupported_glyph"
+
+
+async def test_piston_execution_on_openrouter_wire(wire, monkeypatch, tmp_path):
+    from hina_bot.ai import piston_code_execution as piston
+
+    posts, _, outputs = wire
+    outputs.extend([[{
+        "type": "function_call", "id": "fc_piston", "call_id": "piston-1",
+        "name": "execute_code", "arguments": '{"language":"ruby","code":"puts 42"}',
+    }], "42야."])
+    openrouter_transport = httpx.AsyncHTTPTransport.handle_async_request
+    piston_requests = []
+
+    async def transport(self, req):
+        if req.url.host != "piston.test":
+            return await openrouter_transport(self, req)
+        piston_requests.append(req)
+        if req.method == "GET":
+            assert req.url.path == "/api/v2/runtimes"
+            data = [{"language": "ruby", "version": "3.0.1", "aliases": ["rb"]}]
+        else:
+            assert req.url.path == "/api/v2/execute" and req.method == "POST"
+            assert json.loads(req.content)["files"] == [{"name": "main.rb", "content": "puts 42"}]
+            assert "authorization" not in req.headers
+            data = {"language": "ruby", "version": "3.0.1",
+                    "run": {"stdout": "42\n", "stderr": "", "code": 0, "signal": None}}
+        return httpx.Response(200, stream=httpx.ByteStream(json.dumps(data).encode()))
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", transport)
+    monkeypatch.setattr(piston, "_runtime_cache", None)
+    log = tmp_path / "usage.jsonl"
+    settings = Settings(
+        discord_token="fixture", provider="openrouter", model=MODEL, usage_log_path=str(log),
+        output_repair_mode="off", web_search_backend="off", url_context_backend="off",
+        piston_api_url="http://piston.test:2000/api/v2",
+    )
+    bot = LLM(settings, client=OpenRouterClient("fixture", settings=settings))
+    store = Store.create(":memory:")
+    try:
+        answer = await bot.answer(store, Scope(None, 123, 456), "fixture",
+                                  "ruby 코드 실제 실행해 줘", use_memory=False)
+        assert answer == "42야."
+    finally:
+        await bot.close()
+        store.close()
+    assert len(posts) == len(piston_requests) == 2
+    assert [tool["name"] for tool in posts[0]["tools"]] == ["execute_code"]
+    assert posts[1]["provider"]["only"] == ["fixture"]
+    tool_result = next(item for item in posts[1]["input"]
+                       if item.get("type") == "function_call_output")
+    assert tool_result["call_id"] == "piston-1"
+    payload = json.loads(tool_result["output"])
+    assert payload["ok"] and payload["result"]["success"]
+    assert payload["result"]["run"]["stdout"] == "42\n"
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [row["code_execution_backend"] for row in rows if row["operation"] == "answer"] == [
+        "piston", "piston",
+    ]
+    execution, = [row for row in rows if row["operation"] == "code_execution.piston"]
+    assert execution["piston_outcome"] == "success"
+    assert "puts 42" not in json.dumps(execution) and "piston.test" not in json.dumps(execution)

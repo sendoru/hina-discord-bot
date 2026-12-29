@@ -744,3 +744,8 @@ generation, total turn의 평균/p50/p95 및 관측 범위를 표시합니다. N
 기준으로 적용합니다. 연결되지 않은 호출 및 누락된 이벤트는 별도로 표시하며, 관측되지 않은 실행을
 실행하지 않았다고 단정하지 않습니다. 그룹 간 차이는 작업 난이도 차이가 포함된 관측값이며 인과적인
 위임 오버헤드 측정이 아닙니다. Worker API 시간은 generation residual에서 제외합니다. 추가 API 호출은 없습니다.
+
+Piston은 별도 LLM API 호출이 아니므로 위 Gemini worker 통계와 구분합니다.
+개별 Trace Timeline의 `code_execution.piston` 이벤트에서 실행 결과 유형, exit code,
+HTTP 포함 경과 시간(ms)을 확인할 수 있습니다. Runtime config의 Search & Tools에서
+`CODE_EXECUTION_MODE`를 변경할 수 있으며, 주소는 봇 시작 시 `PISTON_API_URL`로만 설정합니다.

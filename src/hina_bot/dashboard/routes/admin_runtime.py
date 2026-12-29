@@ -144,6 +144,7 @@ RUNTIME_CONFIG_SECTIONS = (
             "url_context_backend",
             "web_tool_max_calls",
             "local_tool_max_rounds",
+            "code_execution_mode",
         ),
     ),
     (

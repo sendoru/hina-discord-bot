@@ -139,3 +139,14 @@ def test_auto_keeps_delegated_when_pdf_requested_but_encoding_failed():
     assert code_execution_backend("gemini", pdf_requested=True, has_pdf=False) == "delegated"
     assert code_execution_backend("gemini", pdf_requested=False) == "native"
     assert code_execution_backend("openai", pdf_requested=True) == "native"
+
+
+@pytest.mark.parametrize(("mode", "expected"), [
+    ("auto", "delegated"), ("native", "delegated"),
+    ("piston", "piston"), ("off", "none"),
+])
+def test_gemini_pdf_and_audio_route_with_piston_configured(mode, expected):
+    assert code_execution_backend(
+        "gemini", has_audio=True, has_pdf=True, pdf_requested=True,
+        mode=mode, piston_configured=True,
+    ) == expected

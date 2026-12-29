@@ -5,6 +5,7 @@ from hina_bot.ai.memory_extraction import (
     DIRECTIVE_VERIFICATION_POLICY,
     SHADOW_EXTRACTION_POLICY,
 )
+from hina_bot.ai.piston_code_execution import PISTON_CODE_POLICY
 from hina_bot.ai.prompts import load_prompt
 from hina_bot.ai.request_assembly import (
     DIALOGUE_CONTEXT_POLICY,
@@ -45,6 +46,7 @@ def test_static_answer_policies_are_loaded_from_named_resources():
         "target_history.md": TARGET_HISTORY_POLICY,
         "structured_memory.md": STRUCTURED_MEMORY_POLICY,
         "code_execution.md": CODE_EXECUTION_POLICY,
+        "piston_code_execution.md": PISTON_CODE_POLICY,
         "vision_input.md": VISION_INPUT_POLICY,
     }
 

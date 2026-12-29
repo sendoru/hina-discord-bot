@@ -102,6 +102,10 @@ existing Discord generation failure path.
 
 ## Current rollout
 
+`execute_code`는 [Piston 코드 실행](model-providers.md#piston-코드-실행)이 선택된 답변에서만
+등록되는 공통 도구입니다. 별도 HTTP 샌드박스로 최소 소스/입력만 전송하며,
+기존 OpenAI/Gemini native 및 Gemini delegated 실행과 동시에 노출하지 않습니다.
+
 모든 Discord 답변 요청에 `get_current_channel_members` 로컬 function tool 스키마를
 등록합니다. 실제 호출은 모델이 판단하며, 현재 guild 텍스트 채널·공개/비공개 스레드에서만
 멤버를 조회합니다. 다른 공간에서는 안전한 오류를 반환합니다. 모델이 현재 채널의

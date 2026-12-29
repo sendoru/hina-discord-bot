@@ -298,3 +298,79 @@ async def test_auto_code_backend_controls_actual_tools(tmp_path, audio, expected
         CURRENT_AUDIO_INPUTS.reset(token)
         await llm.close()
         store.close()
+
+
+@pytest.mark.parametrize(("provider", "mode", "url", "expected"), [
+    ("openrouter", "auto", "", "none"),
+    ("openrouter", "auto", "http://piston:2000/api/v2", "piston"),
+    ("openrouter", "native", "http://piston:2000/api/v2", "none"),
+    ("openai", "auto", "http://piston:2000/api/v2", "native"),
+    ("gemini", "auto", "http://piston:2000/api/v2", "native"),
+    ("gemini", "piston", "http://piston:2000/api/v2", "piston"),
+    ("openai", "piston", "http://piston:2000/api/v2", "piston"),
+    ("openrouter", "piston", "", "none"),
+    ("gemini", "off", "http://piston:2000/api/v2", "none"),
+])
+@pytest.mark.asyncio
+async def test_piston_mode_exposes_only_selected_backend(tmp_path, provider, mode, url, expected):
+    from hina_bot.ai.piston_code_execution import PISTON_CODE_POLICY
+
+    fake = client("알겠어.", provider=provider)
+    config = replace(settings(tmp_path, provider=provider), code_execution_mode=mode,
+                     piston_api_url=url)
+    llm = InformationPipeline(config, client=fake)
+    store = Store.create(":memory:")
+    try:
+        await llm.answer(store, Scope(None, 10, 100), "사용자", "안녕", channel_context=[])
+        request = fake.responses.create.await_args.kwargs
+        tools = request.get("tools", [])
+        assert any(tool.get("name") == "execute_code" for tool in tools) == (expected == "piston")
+        assert any(tool.get("type") in {"code_execution", "code_interpreter"}
+                   for tool in tools) == (expected == "native")
+        assert (PISTON_CODE_POLICY in request["instructions"]) == (expected == "piston")
+        assert fake.responses.create.await_count == 1
+    finally:
+        await llm.close()
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_openrouter_piston_call_continues_with_real_result(tmp_path, monkeypatch):
+    from hina_bot.ai import piston_code_execution as piston
+
+    execute = AsyncMock(return_value={
+        "language": "ruby", "version": "3.0.1", "executed": True, "success": True,
+        "outcome": "success", "compile": None, "run": {"stdout": "42\n", "exit_code": 0},
+    })
+    monkeypatch.setattr(piston, "_execute", execute)
+    fake = client("42야.", provider="openrouter")
+    final = fake.responses.create.return_value
+    fake.responses.create.side_effect = [
+        NS(status="completed", output_text="", usage=None,
+           openrouter_metadata={"endpoints": {"available": [
+               {"provider": "siliconflow", "selected": True},
+           ]}}, output=[
+            NS(type="function_call", call_id="piston1", name="execute_code",
+               arguments='{"language":"ruby","code":"puts 42"}'),
+        ]),
+        final,
+    ]
+    config = replace(settings(tmp_path, provider="openrouter"),
+                     piston_api_url="http://piston:2000/api/v2")
+    llm = InformationPipeline(config, client=fake)
+    store = Store.create(":memory:")
+    try:
+        answer = await llm.answer(store, Scope(None, 10, 100), "사용자",
+                                  "ruby 코드 실제 실행해 줘", channel_context=[])
+        assert answer == "42야."
+        execute.assert_awaited_once_with(
+            config.piston_api_url, 20.0, ("ruby", "puts 42", "", None),
+        )
+        continuation = fake.responses.create.await_args.kwargs
+        outputs = [item for item in continuation["input"] if item.get("type") == "function_call_output"]
+        assert len(outputs) == 1 and outputs[0]["call_id"] == "piston1"
+        assert '"executed":true' in outputs[0]["output"]
+        assert '"stdout":"42\\n"' in outputs[0]["output"]
+    finally:
+        await llm.close()
+        store.close()

@@ -4,6 +4,7 @@ import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
@@ -221,11 +222,40 @@ def parse_openai_effort(value: str) -> str:
 
 GEMINI_THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
 WEB_TOOL_BACKENDS = frozenset({"auto", "native", "local", "off"})
+CODE_EXECUTION_MODES = frozenset({"auto", "native", "piston", "off"})
 DEFAULT_WEB_TOOL_MAX_CALLS = 4
 DEFAULT_LOCAL_TOOL_MAX_ROUNDS = 4
 WEB_TOOL_CALL_LIMIT = 64
 LOCAL_TOOL_ROUND_LIMIT = 16
 GEMINI_STORE_DOMAINS = ("answer", "memory", "classifier", "output_repair", "knowledge")
+
+
+def parse_code_execution_mode(value: str) -> str:
+    mode = value.strip().lower()
+    if mode not in CODE_EXECUTION_MODES:
+        raise ValueError("CODE_EXECUTION_MODE는 auto/native/piston/off 중 하나여야 합니다.")
+    return mode
+
+
+def parse_piston_api_url(value: str) -> str:
+    """A deployment-owned HTTP(S) API base, never a model-supplied URL."""
+    if not value.strip():
+        return ""
+    url = value.strip().rstrip("/")
+    try:
+        parts = urlsplit(url)
+        if (
+            parts.scheme not in {"http", "https"} or not parts.hostname
+            or parts.username is not None or parts.password is not None
+            or "?" in url or "#" in url or "\\" in url
+            or any(c.isspace() or ord(c) < 32 for c in url)
+            or not parts.path.endswith("/api/v2")
+            or parts.port == 0
+        ):
+            raise ValueError
+    except ValueError:
+        raise ValueError("PISTON_API_URL은 /api/v2로 끝나는 HTTP(S) 주소여야 합니다.") from None
+    return url
 
 
 def parse_tool_budget(value: str, variable: str, maximum: int) -> int:
@@ -481,6 +511,9 @@ class Settings:
     web_tool_max_calls: int = DEFAULT_WEB_TOOL_MAX_CALLS
     local_tool_max_rounds: int = DEFAULT_LOCAL_TOOL_MAX_ROUNDS
     brave_search_api_key: str = field(default="", repr=False)
+    code_execution_mode: str = "auto"
+    # Startup-only: model and dashboard must not be able to redirect code execution.
+    piston_api_url: str = field(default="", repr=False)
     rag_mode: str = "full"
     runtime_timezone: str = "Asia/Seoul"
     personal_memory_cross_scope: str = "on"
@@ -851,6 +884,8 @@ class Settings:
             lore_max_items=int(os.getenv("LORE_MAX_ITEMS", "6")),
             lore_max_chars=int(os.getenv("LORE_MAX_CHARS", "3200")),
             community_lore=community_lore == "true",
+            code_execution_mode=parse_code_execution_mode(os.getenv("CODE_EXECUTION_MODE", "auto")),
+            piston_api_url=parse_piston_api_url(os.getenv("PISTON_API_URL", "")),
             web_search_backend=web_search_backend,
             url_context_backend=url_context_backend,
             web_tool_max_calls=parse_tool_budget(

@@ -48,10 +48,17 @@ COMPUTATION_SPEC = LocalToolSpec(
 
 def code_execution_backend(
     provider: str, *, has_audio=False, has_pdf=False, pdf_requested=False,
+    mode: str = "auto", piston_configured: bool = False,
 ) -> str:
     """Select the compatible backend for the current input."""
+    if mode == "off":
+        return "none"
+    if mode == "piston":
+        return "piston" if piston_configured else "none"
     if provider != "gemini":
-        return "native" if provider == "openai" else "none"
+        if provider == "openai":
+            return "native"
+        return "piston" if mode == "auto" and piston_configured else "none"
     if pdf_requested:
         return "delegated"
     if has_audio or has_pdf:

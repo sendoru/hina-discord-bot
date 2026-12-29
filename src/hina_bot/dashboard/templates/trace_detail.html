@@ -440,7 +440,13 @@
   {% if data.timeline %}
     {% for item in data.timeline %}
     <details class="timeline-item" {% if item.source == "event" %}open{% endif %}>
-      <summary><span class="source {{ item.source }}">{{ item.source }}</span> {{ item.at | localtime }}</summary>
+      <summary><span class="source {{ item.source }}">{{ item.source }}</span> {{ item.at | localtime }}
+        {% if item.row.get("operation") == "code_execution.piston" %}
+        · <code>code_execution.piston</code> · {{ item.row.get("piston_outcome", "unknown") }}
+        {% if item.row.get("piston_stage_status") %} · {{ item.row.piston_stage_status }}{% endif %}
+        · {{ observed(item.row.get("piston_elapsed_ms")) }} ms
+        {% endif %}
+      </summary>
       {% set decision = item.row.get("decision_transport") or {} %}
       {% set coverage = item.row.get("pdf_coverage") or decision %}
       {% if coverage and coverage.get("source_chars") is not none %}
