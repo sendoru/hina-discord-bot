@@ -69,7 +69,12 @@ The executor:
 The loop is bounded to four local-tool execution rounds by default. When the shared
 local web budget runs out, both web functions are disabled in the registry and omitted
 from subsequent requests along with their usage instructions. Other enabled tools
-remain available until the round limit. See [runtime budgets](runtime-web-search.md#runtime-budgets).
+remain available until the round limit. Piston execution and Gemini delegated
+computation have a separate per-answer budget (`CODE_EXECUTION_MAX_CALLS`, default
+2, range 1–16); only that tool and its policies are removed when exhausted.
+Identical calls within the same answer can reuse cached results/errors even when
+the budget is exhausted, without another execution. Exhaustion of an unrelated
+tool does not remove the web or code tool policies. See [runtime budgets](runtime-web-search.md#runtime-budgets).
 
 At the round limit, or when budget exhaustion leaves no tools available, the
 final continuation omits all tool schemas and tool-specific instructions. Gemini

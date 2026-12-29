@@ -57,9 +57,9 @@ def transport(monkeypatch):
     return seen, responder
 
 
-def registry(*, original=None, timeout=20, event=None):
+def registry(*, original=None, timeout=20, event=None, max_calls=2):
     return piston.attach_piston_code_execution(
-        original, api_url=API, timeout=timeout, event=event or Mock(),
+        original, api_url=API, timeout=timeout, event=event or Mock(), max_calls=max_calls,
     )
 
 
@@ -95,6 +95,8 @@ async def test_lazy_runtime_discovery_fixed_payload_cache_and_trace(transport):
     assert (await call(reg, stdin="data")).output == first.output
     assert len(seen) == 2
     assert not (await call(reg, code="print(43)")).is_error
+    assert [tool["name"] for tool in reg.schemas()] == ["other"]
+    assert (await call(reg, stdin="data")).output == first.output
     assert (await call(reg, code="print(44)")).output == {"error": "code_execution_limit_exceeded"}
     assert len(seen) == 3
     assert event.call_count == 2
@@ -187,10 +189,12 @@ async def test_http_errors_are_bounded_and_not_retried(transport, status, expect
         mock_response(RUNTIMES),
         mock_response({"message": "private VM detail"}, status, headers={"Location": "http://evil.test"}),
     ]
-    reg = registry()
+    reg = registry(max_calls=1)
     for _ in range(2):
         assert (await call(reg)).output == {"error": expected}
     assert len(seen) == 2
+    assert not reg.schemas()
+    assert (await call(reg, code="other")).output == {"error": "code_execution_limit_exceeded"}
 
 
 @pytest.mark.asyncio
@@ -244,3 +248,55 @@ async def test_malformed_stage_cannot_be_reported_as_success(transport):
     _, responder = transport
     responder.side_effect = [mock_response(RUNTIMES), mock_response(result(run={"code": 0}))]
     assert (await call(registry())).output == {"error": "piston_invalid_response"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("maximum", [1, 3, 16])
+async def test_configured_budget_and_cache(transport, maximum):
+    seen, _ = transport
+    reg = registry(max_calls=maximum)
+    for index in range(maximum):
+        assert reg.schemas()
+        assert not (await call(reg, code=f"print({index})")).is_error
+    assert not reg.schemas()
+    assert not (await call(reg, code="print(0)")).is_error
+    assert (await call(reg, code="new")).output == {"error": "code_execution_limit_exceeded"}
+    assert len(seen) == maximum + 1  # one discovery, N execution requests
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requested", ["cs", "csharp"])
+async def test_shared_runtime_alias_accepts_actual_server_choice(transport, requested):
+    seen, responder = transport
+    runtimes = [
+        {"language": "csharp", "version": "6.12.0", "aliases": ["cs"]},
+        {"language": "csharp.net", "version": "8.0.0", "aliases": ["cs", "csharp"]},
+    ]
+    responder.side_effect = [
+        mock_response(runtimes),
+        mock_response(result("csharp.net", version="8.0.0")),
+        mock_response(result("python")),
+    ]
+    reg = registry()
+    observed = await call(reg, language=requested)
+    assert not observed.is_error
+    assert observed.output["language"] == "csharp.net"
+    payload = json.loads(seen[-1].content)
+    assert payload["language"] == requested
+    assert payload["files"][0]["name"] == "Main.cs"
+    assert (await call(reg, language=requested, code="other")).output == {
+        "error": "piston_invalid_response",
+    }
+
+
+@pytest.mark.asyncio
+async def test_out_of_range_exit_code_is_not_accepted(transport):
+    _, responder = transport
+    responder.side_effect = [mock_response(RUNTIMES), mock_response(result(run=stage(code=999)))]
+    assert (await call(registry())).output == {"error": "piston_invalid_response"}
+
+
+@pytest.mark.parametrize("maximum", [0, 17, 1.5, True])
+def test_invalid_execution_budget_rejected(maximum):
+    with pytest.raises(ValueError, match="max_calls"):
+        registry(max_calls=maximum)

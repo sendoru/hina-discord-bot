@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .channel_context_config import CHANNEL_CONTEXT_SETTINGS
 from .config import (
+    CODE_EXECUTION_CALL_LIMIT,
     CODE_EXECUTION_MODES,
     EXTERNAL_CONTEXT_POLICIES,
     GEMINI_THINKING_LEVELS,
@@ -65,6 +66,10 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
         "코드 실행 방식: auto는 기존 provider 도구 우선, OpenRouter에서 Piston을 사용합니다. "
         "piston은 모든 provider에서 Piston만, native는 기존 내장·위임 도구만 사용합니다. "
         "off는 비활성화합니다. Piston은 시작 설정 PISTON_API_URL이 필요합니다."
+    ),
+    "code_execution_max_calls": (
+        "한 답변의 Piston 또는 Gemini 위임 계산 최대 신규 실행 시도 횟수입니다. "
+        "실패한 시도도 포함하며 동일 입력의 캐시 재사용과 provider 내장 도구에는 적용하지 않습니다."
     ),
     "web_search_backend": "웹 검색 실행 방식입니다. local은 Brave API 키가 필요합니다.",
     "url_context_backend": "URL 조회 실행 방식입니다. auto는 native 우선, 미지원 provider에서는 local입니다.",
@@ -182,6 +187,10 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
     "code_execution_mode": _runtime_spec(
         "code_execution_mode", "CODE_EXECUTION_MODE", "string",
         choices=tuple(sorted(CODE_EXECUTION_MODES)),
+    ),
+    "code_execution_max_calls": _runtime_spec(
+        "code_execution_max_calls", "CODE_EXECUTION_MAX_CALLS", "int",
+        minimum=1, maximum=CODE_EXECUTION_CALL_LIMIT,
     ),
     "web_search_backend": _runtime_spec("web_search_backend", "WEB_SEARCH_BACKEND", "string", choices=tuple(sorted(WEB_TOOL_BACKENDS))),
     "url_context_backend": _runtime_spec("url_context_backend", "URL_CONTEXT_BACKEND", "string", choices=tuple(sorted(WEB_TOOL_BACKENDS))),
@@ -567,7 +576,7 @@ _PROVIDER_SNAPSHOT_KEYS = frozenset(PROVIDER_ROUTE_KEYS) | frozenset(
         "answer_timeout_seconds", "decision_timeout_seconds", "output_repair_mode",
         "output_repair_timeout_seconds",
         "web_search_backend", "url_context_backend", "web_tool_max_calls", "local_tool_max_rounds",
-        "code_execution_mode",
+        "code_execution_mode", "code_execution_max_calls",
     }
 )
 

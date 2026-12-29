@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from hina_bot.ai.audio import CURRENT_AUDIO_INPUTS
+from hina_bot.ai.delegated_code_execution import DELEGATED_CODE_POLICY
 from hina_bot.ai.information_pipeline import InformationPipeline
 from hina_bot.ai.managed_tools import (
     CODE_EXECUTION_POLICY,
@@ -12,6 +13,7 @@ from hina_bot.ai.managed_tools import (
     managed_tool_config,
 )
 from hina_bot.ai.model_routing import fixed_model_plan
+from hina_bot.ai.piston_code_execution import PISTON_CODE_POLICY
 from hina_bot.core.config import Settings
 from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
@@ -234,6 +236,7 @@ async def test_audio_delegates_only_on_function_call_and_resumes_answer(tmp_path
         fast_model="gemini-fast",
         gemini_fast_thinking_level="minimal",
         gemini_smart_thinking_level="medium",
+        code_execution_max_calls=1,
     )
     plan = replace(fixed_model_plan(config), thinking_level="medium")
     monkeypatch.setattr(
@@ -259,7 +262,12 @@ async def test_audio_delegates_only_on_function_call_and_resumes_answer(tmp_path
         assert worker["max_output_tokens"] == 4096
         assert isinstance(worker["input"], str)
         assert worker["store"] is False
-        assert {"type": "code_execution"} not in continuation["tools"]
+        assert {"type": "code_execution"} not in continuation.get("tools", [])
+        assert any(tool.get("name") == "request_computation" for tool in first["tools"])
+        assert not any(tool.get("name") == "request_computation"
+                       for tool in continuation.get("tools", []))
+        assert DELEGATED_CODE_POLICY in first["instructions"]
+        assert DELEGATED_CODE_POLICY not in continuation["instructions"]
         outputs = [
             item for item in continuation["input"]
             if item.get("type") == "function_call_output"
@@ -356,7 +364,7 @@ async def test_openrouter_piston_call_continues_with_real_result(tmp_path, monke
         final,
     ]
     config = replace(settings(tmp_path, provider="openrouter"),
-                     piston_api_url="http://piston:2000/api/v2")
+                     piston_api_url="http://piston:2000/api/v2", code_execution_max_calls=1)
     llm = InformationPipeline(config, client=fake)
     store = Store.create(":memory:")
     try:
@@ -366,7 +374,12 @@ async def test_openrouter_piston_call_continues_with_real_result(tmp_path, monke
         execute.assert_awaited_once_with(
             config.piston_api_url, 20.0, ("ruby", "puts 42", "", None),
         )
+        initial = fake.responses.create.await_args_list[0].kwargs
         continuation = fake.responses.create.await_args.kwargs
+        assert any(tool.get("name") == "execute_code" for tool in initial["tools"])
+        assert not any(tool.get("name") == "execute_code" for tool in continuation.get("tools", []))
+        assert PISTON_CODE_POLICY in initial["instructions"]
+        assert PISTON_CODE_POLICY not in continuation["instructions"]
         outputs = [item for item in continuation["input"] if item.get("type") == "function_call_output"]
         assert len(outputs) == 1 and outputs[0]["call_id"] == "piston1"
         assert '"executed":true' in outputs[0]["output"]

@@ -717,3 +717,49 @@ async def test_gemini_recovers_when_budget_disables_all_tools_before_round_limit
     assert requests[-1]["tool_choice"] == recoveries[0]["tool_choice"] == "none"
     assert "tools" not in recoveries[0]
     assert recoveries[0]["input"][-1]["content"] == "original question"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["execute_code", "search_web", "other"])
+async def test_exhaustion_removes_only_the_affected_tool_policy_group(first):
+    registry = LocalToolRegistry()
+    exhausted = set()
+
+    def register(name):
+        def handler(_):
+            exhausted.add(name)
+            return {"observed": name}
+
+        registry.register(
+            LocalToolSpec(name, name, {"type": "object"}),
+            handler, hide_when=lambda: name in exhausted,
+        )
+
+    for name in ("execute_code", "search_web", "other"):
+        register(name)
+    remaining = [name for name in ("execute_code", "search_web", "other") if name != first]
+    order = [first, *remaining]
+    requests = []
+
+    async def send(request):
+        requests.append(request)
+        if len(requests) > len(order):
+            return final_response()
+        response = function_response(call_id=f"call_{len(requests)}", arguments="{}")
+        response.output[0].name = order[len(requests) - 1]
+        return response
+
+    result = await LocalToolExecutor(registry, max_rounds=4).run(send, {
+        "model": "test", "input": "question", "tools": registry.schemas(),
+        "instructions": "Base policy.\n\nCode policy.\n\nWeb policy.",
+    }, tool_instructions=("Code policy.", "Web policy."), tool_policy_groups=(
+        (frozenset({"execute_code"}), ("Code policy.",)),
+        (frozenset({"search_web", "read_url"}), ("Web policy.",)),
+    ))
+    assert result.local_calls == 3
+    for index, request in enumerate(requests):
+        called = set(order[:index])
+        assert {tool["name"] for tool in request.get("tools", [])} == set(order) - called
+        assert ("Code policy." in request["instructions"]) == ("execute_code" not in called)
+        assert ("Web policy." in request["instructions"]) == ("search_web" not in called)
+        assert "Base policy." in request["instructions"]

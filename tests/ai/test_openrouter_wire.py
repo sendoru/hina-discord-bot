@@ -857,7 +857,8 @@ async def test_real_pdf_bytes_keep_native_media_and_current_text(wire):
     assert result._hina_reference_transport[0]["fallback"] == "unsupported_glyph"
 
 
-async def test_piston_execution_on_openrouter_wire(wire, monkeypatch, tmp_path):
+@pytest.mark.parametrize("maximum", [1, 2])
+async def test_piston_execution_on_openrouter_wire(wire, monkeypatch, tmp_path, maximum):
     from hina_bot.ai import piston_code_execution as piston
 
     posts, _, outputs = wire
@@ -889,7 +890,7 @@ async def test_piston_execution_on_openrouter_wire(wire, monkeypatch, tmp_path):
     settings = Settings(
         discord_token="fixture", provider="openrouter", model=MODEL, usage_log_path=str(log),
         output_repair_mode="off", web_search_backend="off", url_context_backend="off",
-        piston_api_url="http://piston.test:2000/api/v2",
+        piston_api_url="http://piston.test:2000/api/v2", code_execution_max_calls=maximum,
     )
     bot = LLM(settings, client=OpenRouterClient("fixture", settings=settings))
     store = Store.create(":memory:")
@@ -902,6 +903,10 @@ async def test_piston_execution_on_openrouter_wire(wire, monkeypatch, tmp_path):
         store.close()
     assert len(posts) == len(piston_requests) == 2
     assert [tool["name"] for tool in posts[0]["tools"]] == ["execute_code"]
+    assert [tool["name"] for tool in posts[1].get("tools", [])] == (
+        [] if maximum == 1 else ["execute_code"]
+    )
+    assert (piston.PISTON_CODE_POLICY in posts[1]["instructions"]) == (maximum > 1)
     assert posts[1]["provider"]["only"] == ["fixture"]
     tool_result = next(item for item in posts[1]["input"]
                        if item.get("type") == "function_call_output")
@@ -912,6 +917,9 @@ async def test_piston_execution_on_openrouter_wire(wire, monkeypatch, tmp_path):
     rows = [json.loads(line) for line in log.read_text().splitlines()]
     assert [row["code_execution_backend"] for row in rows if row["operation"] == "answer"] == [
         "piston", "piston",
+    ]
+    assert [row["code_execution_max_calls"] for row in rows if row["operation"] == "answer"] == [
+        maximum, maximum,
     ]
     execution, = [row for row in rows if row["operation"] == "code_execution.piston"]
     assert execution["piston_outcome"] == "success"

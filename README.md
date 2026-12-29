@@ -345,7 +345,8 @@ Discord에서 계속 제공합니다.
 
 OpenRouter 등에서 다중 언어 코드 실행을 지원하려면 별도의 self-hosted Piston API를
 `PISTON_API_URL`로 설정할 수 있습니다. `CODE_EXECUTION_MODE=auto`는 기존 native/delegated
-기능을 우선 유지하고 OpenRouter에서 Piston을 사용합니다. 자세한 설정과 주의점은
+기능을 우선 유지하고 OpenRouter에서 Piston을 사용합니다. `CODE_EXECUTION_MAX_CALLS`로 답변당
+Piston/위임 계산 실행 시도 횟수를 런타임에 조절할 수 있습니다. 자세한 설정과 주의점은
 [`docs/model-providers.md`](docs/model-providers.md#piston-코드-실행)를 참고하세요.
 
 ## Prompt와 보안 경계

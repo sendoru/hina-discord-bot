@@ -12,14 +12,17 @@ from time import monotonic, perf_counter
 
 import httpx
 
-from hina_bot.core.config import parse_piston_api_url
+from hina_bot.core.config import (
+    CODE_EXECUTION_CALL_LIMIT,
+    DEFAULT_CODE_EXECUTION_MAX_CALLS,
+    parse_piston_api_url,
+)
 
 from .local_tools import LocalToolError, LocalToolRegistry, LocalToolSpec
 from .prompts import load_prompt
 
 PISTON_CODE_POLICY = load_prompt("piston_code_execution.md")
 
-MAX_CALLS_PER_TURN = 2
 MAX_INPUT_BYTES = 32 * 1024
 MAX_HTTP_BYTES = 128 * 1024
 MAX_STREAM_BYTES = 4096
@@ -28,14 +31,14 @@ RUNTIME_TTL_SECONDS = 300
 _SLOTS = BoundedSemaphore(2)
 
 # A single deployment-owned endpoint per process; bounded and lazy (no HTTP on ordinary chat).
-_runtime_cache: tuple[str, float, dict[str, tuple[str, str]]] | None = None
+_runtime_cache: tuple[str, float, dict[str, tuple[str, frozenset[str]]]] | None = None
 _LANGUAGE = re.compile(r"[a-zA-Z0-9_+.#-]{1,64}")
 _FILENAME = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}")
 _DEFAULT_NAMES = {
-    "python": "main.py", "c": "main.c", "c++": "main.cpp",
+    "python": "main.py", "python2": "main.py", "c": "main.c", "c++": "main.cpp",
     "javascript": "main.js", "typescript": "main.ts", "ruby": "main.rb",
     "rust": "main.rs", "go": "main.go", "java": "Main.java",
-    "csharp": "Main.cs", "c#": "Main.cs", "bash": "main.sh",
+    "csharp": "Main.cs", "csharp.net": "Main.cs", "c#": "Main.cs", "bash": "main.sh",
 }
 
 PISTON_SPEC = LocalToolSpec(
@@ -104,15 +107,18 @@ async def _request(client: httpx.AsyncClient, method: str, url: str, **kwargs):
             raise LocalToolError("piston_invalid_response") from None
 
 
-async def _runtimes(client: httpx.AsyncClient, api_url: str) -> dict[str, tuple[str, str]]:
+async def _runtimes(
+    client: httpx.AsyncClient, api_url: str,
+) -> dict[str, tuple[str, frozenset[str]]]:
     global _runtime_cache
     if _runtime_cache and _runtime_cache[0] == api_url and _runtime_cache[1] > monotonic():
         return _runtime_cache[2]
     data = await _request(client, "GET", api_url + "/runtimes")
     if not isinstance(data, list):
         raise LocalToolError("piston_invalid_response")
-    canonical: dict[str, tuple[str, str]] = {}
-    aliases: dict[str, tuple[str, str]] = {}
+    canonical: dict[str, str] = {}
+    aliases: dict[str, str] = {}
+    matches: dict[str, set[str]] = {}
     for runtime in data:
         if not isinstance(runtime, dict):
             raise LocalToolError("piston_invalid_response")
@@ -125,11 +131,19 @@ async def _runtimes(client: httpx.AsyncClient, api_url: str) -> dict[str, tuple[
             or not isinstance(names, list)
         ):
             raise LocalToolError("piston_invalid_response")
-        canonical[language.lower()] = (language, language)
+        canonical[language.lower()] = language
+        matches.setdefault(language, set()).add(language)
         for name in names:
             if isinstance(name, str) and _LANGUAGE.fullmatch(name):
-                aliases.setdefault(name.lower(), (name, language))
-    mapping = {**aliases, **canonical}
+                aliases.setdefault(name.lower(), name)
+                matches.setdefault(name, set()).add(language)
+    # Piston itself resolves a name/alias against all matching installed runtimes.
+    # Several valid runtimes (e.g. csharp and csharp.net) share aliases. Do not
+    # reject a valid result merely because the server chose another matching runtime.
+    mapping = {
+        key: (wire_name, frozenset(matches[wire_name]))
+        for key, wire_name in {**aliases, **canonical}.items()
+    }
     _runtime_cache = (api_url, monotonic() + RUNTIME_TTL_SECONDS, mapping)
     return mapping
 
@@ -159,7 +173,8 @@ def _stage(value: object) -> dict:
     signal = value.get("signal")
     status = value.get("status")
     if (
-        "code" not in value or (code is not None and type(code) is not int)
+        "code" not in value
+        or (code is not None and (type(code) is not int or not -255 <= code <= 255))
         or (signal is not None and not isinstance(signal, str))
         or (status is not None and not isinstance(status, str))
         or (code is None and signal is None and not status)
@@ -189,8 +204,11 @@ def _successful(stage: dict) -> bool:
     return stage["exit_code"] == 0 and not stage["signal"] and not stage.get("status")
 
 
-def _result(data: object, language: str) -> dict:
-    if not isinstance(data, dict) or data.get("language") != language:
+def _result(data: object, languages: frozenset[str]) -> dict:
+    if not isinstance(data, dict):
+        raise LocalToolError("piston_invalid_response")
+    language = data.get("language")
+    if not isinstance(language, str) or language not in languages:
         raise LocalToolError("piston_invalid_response")
     version = data.get("version")
     if not isinstance(version, str) or not version or len(version) > 64:
@@ -220,10 +238,13 @@ async def _execute(api_url: str, timeout: float, arguments: tuple) -> dict:
                 runtimes = await _runtimes(client, api_url)
                 selection = runtimes.get(requested_language)
                 if selection is None:
-                    installed = ", ".join(sorted({lang for _, lang in runtimes.values()}))
+                    installed = ", ".join(sorted({
+                        lang for _, languages in runtimes.values() for lang in languages
+                    }))
                     raise LocalToolError("piston_language_unavailable", detail=installed[:512])
-                wire_language, language = selection
-                name = filename or _DEFAULT_NAMES.get(language.lower())
+                wire_language, languages = selection
+                default_names = {_DEFAULT_NAMES.get(lang.lower()) for lang in languages}
+                name = filename or (default_names.pop() if len(default_names) == 1 else None)
                 source = {"content": code}
                 if name:
                     source["name"] = name
@@ -235,7 +256,7 @@ async def _execute(api_url: str, timeout: float, arguments: tuple) -> dict:
                     "run_memory_limit": 256 * 1024 * 1024,
                 }
                 data = await _request(client, "POST", api_url + "/execute", json=payload)
-                return _result(data, language)
+                return _result(data, languages)
     except (TimeoutError, httpx.TimeoutException):
         raise LocalToolError("piston_timeout") from None
     except (httpx.HTTPError, OSError):
@@ -244,25 +265,27 @@ async def _execute(api_url: str, timeout: float, arguments: tuple) -> dict:
 
 def attach_piston_code_execution(
     original: LocalToolRegistry | None, *, api_url: str, timeout: float,
-    event: Callable[..., None],
+    event: Callable[..., None], max_calls: int = DEFAULT_CODE_EXECUTION_MAX_CALLS,
 ) -> LocalToolRegistry:
     """Request-local budgets, process-wide concurrency, no automatic retries."""
+    if type(max_calls) is not int or not 1 <= max_calls <= CODE_EXECUTION_CALL_LIMIT:
+        raise ValueError("max_calls is outside the supported range")
     api_url = parse_piston_api_url(api_url)
     if not api_url:
         raise ValueError("Piston API URL is required")
     registry = original.copy() if original is not None else LocalToolRegistry()
     attempts = 0
-    outcomes: dict[tuple, dict | LocalToolError] = {}
+    outcomes: dict[tuple, dict | tuple[str, str | None]] = {}
 
     async def handler(arguments: dict) -> dict:
         nonlocal attempts
         args = _arguments(arguments)
         if args in outcomes:
             cached = outcomes[args]
-            if isinstance(cached, LocalToolError):
-                raise cached
+            if isinstance(cached, tuple):
+                raise LocalToolError(cached[0], detail=cached[1])
             return cached
-        if attempts >= MAX_CALLS_PER_TURN:
+        if attempts >= max_calls:
             raise LocalToolError("code_execution_limit_exceeded")
         if not _SLOTS.acquire(blocking=False):
             raise LocalToolError("piston_busy")
@@ -286,7 +309,7 @@ def attach_piston_code_execution(
                 } else "unknown"
             return result
         except LocalToolError as exc:
-            outcomes[args] = exc
+            outcomes[args] = (exc.code, exc.detail)
             outcome = exc.code
             raise
         finally:
@@ -297,5 +320,5 @@ def attach_piston_code_execution(
                 piston_elapsed_ms=round((perf_counter() - started) * 1000),
             )
 
-    registry.register(PISTON_SPEC, handler)
+    registry.register(PISTON_SPEC, handler, hide_when=lambda: attempts >= max_calls)
     return registry

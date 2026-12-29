@@ -106,6 +106,7 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
         "GEMINI_STORE_SCOPES",
         "WEB_SEARCH_BACKEND",
         "CODE_EXECUTION_MODE",
+        "CODE_EXECUTION_MAX_CALLS",
         "PISTON_API_URL",
         "CHANNEL_CONTEXT_CHARS",
         "RECENT_CONTEXT_WINDOW_MINUTES",
@@ -125,6 +126,7 @@ def test_settings_load_uses_code_defaults_when_runtime_env_is_absent(monkeypatch
     assert settings.always_reply_channel_ids == frozenset()
     assert settings.web_search_backend == "native"
     assert settings.code_execution_mode == "auto"
+    assert settings.code_execution_max_calls == 2
     assert settings.piston_api_url == ""
     assert settings.community_lore is True
     assert settings.output_tokens == 1000
@@ -1333,16 +1335,17 @@ def test_migrate_openrouter_reasoning_db_rows():
         ))
 
 
-@pytest.mark.parametrize(("env", "attr", "maximum"), [
-    ("WEB_TOOL_MAX_CALLS", "web_tool_max_calls", 64),
-    ("LOCAL_TOOL_MAX_ROUNDS", "local_tool_max_rounds", 16),
+@pytest.mark.parametrize(("env", "attr", "maximum", "default"), [
+    ("WEB_TOOL_MAX_CALLS", "web_tool_max_calls", 64, 4),
+    ("LOCAL_TOOL_MAX_ROUNDS", "local_tool_max_rounds", 16, 4),
+    ("CODE_EXECUTION_MAX_CALLS", "code_execution_max_calls", 16, 2),
 ])
-def test_local_tool_budget_env_and_runtime(monkeypatch, tmp_path, env, attr, maximum):
+def test_local_tool_budget_env_and_runtime(monkeypatch, tmp_path, env, attr, maximum, default):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DISCORD_TOKEN", "token")
     monkeypatch.setenv("OPENAI_API_KEY", "key")
     monkeypatch.delenv(env, raising=False)
-    assert getattr(Settings.load(), attr) == 4
+    assert getattr(Settings.load(), attr) == default
     monkeypatch.setenv(env, "6")
     base = Settings.load()
     assert getattr(base, attr) == 6

@@ -274,7 +274,7 @@ OpenRouter는 Piston 주소가 있으면 Piston을 사용합니다. usage에는 
 세부 모드와 배포 조건은 아래 [Piston 코드 실행](#piston-코드-실행)을 참고하세요.
 
 위임 호출은 원래 미디어, 전체 대화 문맥, 다른 도구, interaction ID를 전달하지 않고
-저장 설정을 false로 지정합니다. 답변당 최대 2회, 동시 최대 4회, 20초와 기존 답변
+저장 설정을 false로 지정합니다. 답변당 기본 2회(`CODE_EXECUTION_MAX_CALLS`), 동시 최대 4회, 20초와 기존 답변
 timeout 중 짧은 제한, 입력/반환 데이터 각각 16 KiB, 최대 생성 4096 tokens를 적용합니다.
 동일 요청의 결과/실패는 한 답변 내 재사용하며 빈 결과 재시도를 하지 않습니다.
 실제 코드 실행 결과가 확인되지 않으면 실패로 반환합니다. `usage.jsonl`에는
@@ -292,6 +292,7 @@ timeout 중 짧은 제한, 입력/반환 데이터 각각 16 KiB, 최대 생성 
 
 ```dotenv
 CODE_EXECUTION_MODE=auto
+CODE_EXECUTION_MAX_CALLS=2
 PISTON_API_URL=http://10.0.1.20:2000/api/v2
 ```
 
@@ -304,17 +305,26 @@ PISTON_API_URL=http://10.0.1.20:2000/api/v2
 
 `PISTON_API_URL`은 시작 설정이며 Dashboard에서 변경할 수 없습니다. 빈 주소일 때는
 Piston 도구를 등록하지 않습니다. 모드는 Dashboard → Runtime config → Search & Tools에서
-변경할 수 있습니다. 이전에 제거한 `CODE_EXECUTION_BACKEND`는 재사용하지 않습니다
+변경할 수 있습니다. 같은 화면의 `CODE_EXECUTION_MAX_CALLS`는 Piston과 Gemini delegated에 공통 적용되는
+한 답변의 신규 실행 시도 상한(기본 2, 범위 1–16)입니다. Gemini/OpenAI native 코드 실행은
+provider 내부 동작이므로 이 값의 적용 대상이 아닙니다. 신규 시도에는 실행 실패도 포함하며,
+동일 입력의 캐시 재사용, 잘못된 인자 및 동시 실행 한도로 인한 거절에는 횟수를 차감하지 않습니다.
+한도를 소진하면 해당 도구와 사용 지침을
+다음 모델 요청에서 제거합니다. `LOCAL_TOOL_MAX_ROUNDS`는 코드 실행을 포함한 모든 local tool
+라운드에 별도로 적용되므로, 실제 실행 가능 횟수는 라운드 예산의 영향을 받습니다. 각 실행·모델
+요청에는 별도 timeout이 적용되므로, 높은 호출 상한은 전체 응답 지연과 서버 부하를 늘릴 수 있습니다.
+이전에 제거한 `CODE_EXECUTION_BACKEND`는 재사용하지 않습니다
 (기존 DB/env의 오래된 값은 계속 폐기).
 
 - `execute_code(language, code, stdin?, filename?)`: 단일 UTF-8 소스 파일 실행.
-  설치된 언어 및 별칭을 지원하며 실제 선택된 버전을 반환합니다.
+  설치된 언어 및 별칭을 지원하며 공유 별칭은 Piston 자체의 선택에 따릅니다.
+  실제 선택된 언어와 버전을 반환합니다. Piston은 stdin 마지막에 개행이 없으면 개행을 추가합니다.
 - 최초 호출 때만 설치 런타임을 조회하고 5분간 캐시합니다. 일반 대화에는 별도 HTTP 호출이
   없으며, 없는 언어는 설치 목록과 함께 오류를 반환합니다. 자동 설치/삭제·실행 재시도·다른 백엔드로
   자동 fallback은 하지 않습니다.
 - 컴파일/실행 결과, exit code, signal, timeout/output-limit 등의 상태와 (서버가 제공하면)
   CPU/벽시계 시간(ms)·메모리(bytes)를 구분합니다. 컴파일 실패 시 run은 null입니다.
-- 답변당 최대 2번의 새로운 실행 시도, 봇 프로세스당 동시 2개, 입력 코드+stdin 합산 32 KiB,
+- 답변당 기본 2번의 새로운 실행 시도(설정 가능), 봇 프로세스당 동시 2개, 입력 코드+stdin 합산 32 KiB,
   HTTP 응답 128 KiB, stdout/stderr 각각 최대 4 KiB(UTF-8/JSON 기준)로 제한합니다.
   동일한 입력의 실행 결과 또는 오류는 한 답변 내 재사용합니다. HTTP 전체 시간은 답변 timeout과
   20초 중 짧은 값이며, timeout 시 원격 작업의 즉시 중단을 보장하지 않습니다.

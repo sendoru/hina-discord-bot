@@ -223,6 +223,8 @@ def parse_openai_effort(value: str) -> str:
 GEMINI_THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
 WEB_TOOL_BACKENDS = frozenset({"auto", "native", "local", "off"})
 CODE_EXECUTION_MODES = frozenset({"auto", "native", "piston", "off"})
+DEFAULT_CODE_EXECUTION_MAX_CALLS = 2
+CODE_EXECUTION_CALL_LIMIT = 16
 DEFAULT_WEB_TOOL_MAX_CALLS = 4
 DEFAULT_LOCAL_TOOL_MAX_ROUNDS = 4
 WEB_TOOL_CALL_LIMIT = 64
@@ -512,6 +514,7 @@ class Settings:
     local_tool_max_rounds: int = DEFAULT_LOCAL_TOOL_MAX_ROUNDS
     brave_search_api_key: str = field(default="", repr=False)
     code_execution_mode: str = "auto"
+    code_execution_max_calls: int = DEFAULT_CODE_EXECUTION_MAX_CALLS
     # Startup-only: model and dashboard must not be able to redirect code execution.
     piston_api_url: str = field(default="", repr=False)
     rag_mode: str = "full"
@@ -885,6 +888,10 @@ class Settings:
             lore_max_chars=int(os.getenv("LORE_MAX_CHARS", "3200")),
             community_lore=community_lore == "true",
             code_execution_mode=parse_code_execution_mode(os.getenv("CODE_EXECUTION_MODE", "auto")),
+            code_execution_max_calls=parse_tool_budget(
+                os.getenv("CODE_EXECUTION_MAX_CALLS", str(DEFAULT_CODE_EXECUTION_MAX_CALLS)),
+                "CODE_EXECUTION_MAX_CALLS", CODE_EXECUTION_CALL_LIMIT,
+            ),
             piston_api_url=parse_piston_api_url(os.getenv("PISTON_API_URL", "")),
             web_search_backend=web_search_backend,
             url_context_backend=url_context_backend,

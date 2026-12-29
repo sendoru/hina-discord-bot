@@ -748,4 +748,6 @@ generation, total turn의 평균/p50/p95 및 관측 범위를 표시합니다. N
 Piston은 별도 LLM API 호출이 아니므로 위 Gemini worker 통계와 구분합니다.
 개별 Trace Timeline의 `code_execution.piston` 이벤트에서 실행 결과 유형, exit code,
 HTTP 포함 경과 시간(ms)을 확인할 수 있습니다. Runtime config의 Search & Tools에서
-`CODE_EXECUTION_MODE`를 변경할 수 있으며, 주소는 봇 시작 시 `PISTON_API_URL`로만 설정합니다.
+`CODE_EXECUTION_MODE`와 `CODE_EXECUTION_MAX_CALLS`(기본 2, 범위 1–16)를 변경할 수 있으며,
+주소는 봇 시작 시 `PISTON_API_URL`로만 설정합니다. 실행 시도 상한은 Piston과 Gemini 위임 계산에
+공통 적용되며 native 코드 실행과는 별개입니다.
