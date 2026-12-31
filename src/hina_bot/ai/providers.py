@@ -6,6 +6,7 @@ import mimetypes
 from functools import cached_property
 from types import SimpleNamespace as NS
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
@@ -43,6 +44,9 @@ from .pdf_transport import (
 )
 
 GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+GEMINI_GENERATE_CONTENT_URL = (
+    "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+)
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 SUPPORTED_PROVIDERS = SUPPORTED_MODEL_PROVIDERS
 log = logging.getLogger("hina")
@@ -266,11 +270,121 @@ def _gemini_input(value):
 
 
 
+def _gemini_generate_content_parts(value):
+    parts = []
+    for block in _gemini_content(value):
+        kind = block["type"]
+        if kind == "text":
+            parts.append({"text": block["text"]})
+            continue
+        if kind not in {"image", "audio", "video", "document"}:
+            continue
+        mime = block["mime_type"]
+        if block.get("data"):
+            part = {"inlineData": {"mimeType": mime, "data": block["data"]}}
+        elif block.get("uri"):
+            part = {"fileData": {"mimeType": mime, "fileUri": block["uri"]}}
+        else:
+            continue
+        if resolution := block.get("resolution"):
+            part["mediaResolution"] = {"level": "MEDIA_RESOLUTION_" + resolution.upper()}
+        if offset := block.get("processing", {}).get("end_offset"):
+            if kind == "audio":
+                part["audioMetadata"] = {"endOffset": offset}
+            elif kind == "video":
+                part["videoMetadata"] = {"endOffset": offset}
+                part["mediaProcessing"] = "STATIC"
+        parts.append(part)
+    return parts
+
+
+def _gemini_generate_content_contents(value):
+    if not isinstance(value, list):
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        return [{"role": "user", "parts": [{"text": text}]}]
+
+    contents = []
+    calls = {}
+
+    def append(role, parts):
+        if not parts:
+            return
+        if contents and contents[-1]["role"] == role:
+            contents[-1]["parts"].extend(parts)
+        else:
+            contents.append({"role": role, "parts": list(parts)})
+
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "_hina_generate_content_model":
+            # Model content is opaque: never reassemble/reorder signed parts.
+            contents.append({"role": "model", "parts": list(item["parts"])})
+            calls.update(item["call_ids"])
+        elif item.get("type") == "function_call_output":
+            call = calls.get(item.get("call_id"))
+            if not call:
+                raise ValueError("GenerateContent function response has no matching model part")
+            result = item.get("output", "")
+            if isinstance(result, str):
+                try:
+                    result = json.loads(result)
+                except ValueError:
+                    pass
+            if not isinstance(result, dict):
+                result = {"output": result}
+            response = {"name": call["name"], "response": result}
+            if call["id"]:
+                response["id"] = call["id"]
+            append("user", [{"functionResponse": response}])
+        elif item.get("type") == "function_call":
+            raise ValueError("GenerateContent requires original signed model parts")
+        else:
+            role = "model" if item.get("role") == "assistant" else "user"
+            append(role, _gemini_generate_content_parts(item.get("content", "")))
+    return contents
+
+
+def _gemini_actual_tier(response, data):
+    usage = _gemini_dict_field(data, "usageMetadata", "usage_metadata", default={}) or {}
+    raw = (response.headers.get("x-gemini-service-tier")
+           or _gemini_dict_field(usage, "serviceTier", "service_tier")
+           or _gemini_dict_field(data, "serviceTier", "service_tier"))
+    value = str(raw or "").strip().lower().removeprefix("service_tier_")
+    if value == "unspecified":
+        return "standard"
+    return value if value in {"standard", "flex", "priority"} else "unknown"
+
+
 def _gemini_dict_field(value: dict, *names: str, default=None):
     for name in names:
         if name in value:
             return value[name]
     return default
+
+
+def _gemini_grounding_citations(metadata: dict) -> list[tuple[str, str]]:
+    citations = []
+    seen_urls = set()
+    chunks = _gemini_dict_field(
+        metadata,
+        "groundingChunks",
+        "grounding_chunks",
+        default=[],
+    ) or []
+    for chunk in chunks:
+        if not isinstance(chunk, dict):
+            continue
+        web = chunk.get("web")
+        if not isinstance(web, dict):
+            continue
+        url = web.get("uri") or web.get("url")
+        if not isinstance(url, str) or not url or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        title = web.get("title") if isinstance(web.get("title"), str) else ""
+        citations.append((url, title))
+    return citations
 
 
 def _gemini_url_context_statuses(rows) -> list[str]:
@@ -341,6 +455,232 @@ def _citation_label(url: str) -> str:
     host = parsed.netloc.removeprefix("www.")
     path = parsed.path.rstrip("/")
     return (host + path) if host else url
+
+
+def _gemini_generate_content_output(data: dict):
+    candidates = data.get("candidates") or []
+    candidate = candidates[0] if candidates and isinstance(candidates[0], dict) else {}
+    content = candidate.get("content") if isinstance(candidate.get("content"), dict) else {}
+    parts = content.get("parts") or []
+    metadata = _gemini_dict_field(
+        candidate,
+        "groundingMetadata",
+        "grounding_metadata",
+        default={},
+    )
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    output = []
+    final_text_pieces = []
+    last_text_part = None
+    web_search_calls = 0
+    url_context_calls = 0
+    url_context_statuses = []
+    last_code_id = ""
+    tool_evidence = []
+    call_ids = {}
+
+    for index, part in enumerate(parts):
+        if not isinstance(part, dict) or part.get("thought") is True:
+            continue
+
+        tool_call = _gemini_dict_field(part, "toolCall", "tool_call")
+        if isinstance(tool_call, dict):
+            tool_type = str(
+                _gemini_dict_field(tool_call, "toolType", "tool_type", default="")
+            )
+            if tool_type.startswith("GOOGLE_SEARCH"):
+                output.append(NS(type="web_search_call"))
+                web_search_calls += 1
+            elif tool_type.startswith("URL_CONTEXT"):
+                output.append(NS(type="url_context_call"))
+                url_context_calls += 1
+            final_text_pieces = []
+            last_text_part = None
+            continue
+
+        tool_response = _gemini_dict_field(part, "toolResponse", "tool_response")
+        if isinstance(tool_response, dict):
+            tool_evidence.append({
+                "name": _gemini_dict_field(tool_response, "toolType", "tool_type"),
+                "result": _gemini_dict_field(tool_response, "result", "response"),
+            })
+            if str(_gemini_dict_field(tool_response, "toolType", "tool_type", default="")).startswith("URL_CONTEXT"):
+                url_context_statuses.extend(_gemini_url_context_statuses(
+                    _gemini_dict_field(tool_response, "result", "response", default=[])
+                ))
+            final_text_pieces = []
+            last_text_part = None
+            continue
+
+        executable = _gemini_dict_field(part, "executableCode", "executable_code")
+        if isinstance(executable, dict):
+            code_id = str(executable.get("id") or f"code_{index}")
+            last_code_id = code_id
+            output.append(NS(
+                type="code_execution_call",
+                id=code_id,
+                arguments={
+                    "code": executable.get("code") or "",
+                    "language": executable.get("language") or "",
+                },
+            ))
+            final_text_pieces = []
+            last_text_part = None
+            continue
+
+        code_result = _gemini_dict_field(
+            part,
+            "codeExecutionResult",
+            "code_execution_result",
+        )
+        if isinstance(code_result, dict):
+            tool_evidence.append({"name": "code_execution", "result": code_result})
+            outcome = str(code_result.get("outcome") or "")
+            call_id = str(code_result.get("id") or last_code_id)
+            output.append(NS(
+                type="code_execution_result",
+                call_id=call_id,
+                result=code_result.get("output") or "",
+                is_error=outcome != "OUTCOME_OK",
+            ))
+            final_text_pieces = []
+            last_text_part = None
+            continue
+
+        function_call = _gemini_dict_field(part, "functionCall", "function_call")
+        if isinstance(function_call, dict):
+            provider_id = str(function_call.get("id") or "")
+            call_id = provider_id or f"local_{uuid4().hex}"
+            name = str(function_call.get("name") or "")
+            if name:
+                call_ids[call_id] = {"id": provider_id, "name": name}
+                output.append(NS(
+                    type="function_call",
+                    id=call_id,
+                    call_id=call_id,
+                    name=name,
+                    arguments=json.dumps(
+                        function_call.get("args", {}),
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ),
+                ))
+            final_text_pieces = []
+            last_text_part = None
+            continue
+
+        text = part.get("text")
+        if not isinstance(text, str) or not text:
+            continue
+        normalized_part = NS(type="output_text", text=text, annotations=[])
+        output.append(NS(type="message", content=[normalized_part]))
+        final_text_pieces.append(text)
+        last_text_part = normalized_part
+
+    queries = _gemini_dict_field(
+        metadata,
+        "webSearchQueries",
+        "web_search_queries",
+        default=[],
+    ) or []
+    citations = _gemini_grounding_citations(metadata)
+    url_context_metadata = _gemini_dict_field(
+        candidate, "urlContextMetadata", "url_context_metadata", default={},
+    )
+    if not url_context_statuses:
+        url_context_statuses = _gemini_url_context_statuses(url_context_metadata)
+    if url_context_calls == 0 and url_context_statuses:
+        url_context_calls = 1
+        output.insert(0, NS(type="url_context_call"))
+    if web_search_calls == 0 and (queries or citations):
+        output.insert(0, NS(type="web_search_call"))
+        web_search_calls = 1
+
+    if last_text_part is not None and citations:
+        for url, title in citations:
+            suffix = f" ({_citation_label(url)})"
+            start = len(last_text_part.text)
+            last_text_part.text += suffix
+            last_text_part.annotations.append(NS(
+                type="url_citation",
+                start_index=start,
+                end_index=len(last_text_part.text),
+                url=url,
+                title=title,
+            ))
+        if final_text_pieces:
+            final_text_pieces[-1] = last_text_part.text
+
+    usage_data = _gemini_dict_field(
+        data,
+        "usageMetadata",
+        "usage_metadata",
+        default={},
+    )
+    if not isinstance(usage_data, dict):
+        usage_data = {}
+    usage = NS(
+        input_tokens=_gemini_dict_field(
+            usage_data,
+            "promptTokenCount",
+            "prompt_token_count",
+        ),
+        output_tokens=_gemini_dict_field(
+            usage_data,
+            "candidatesTokenCount",
+            "candidates_token_count",
+        ),
+        total_tokens=_gemini_dict_field(
+            usage_data,
+            "totalTokenCount",
+            "total_token_count",
+        ),
+        input_tokens_details=NS(cached_tokens=_gemini_dict_field(
+            usage_data,
+            "cachedContentTokenCount",
+            "cached_content_token_count",
+        )),
+        output_tokens_details=NS(reasoning_tokens=_gemini_dict_field(
+            usage_data,
+            "thoughtsTokenCount",
+            "thoughts_token_count",
+        )),
+    )
+
+    finish_reason = str(
+        _gemini_dict_field(candidate, "finishReason", "finish_reason", default="")
+    )
+    completed = bool(candidate) and finish_reason in {
+        "",
+        "STOP",
+        "FINISH_REASON_UNSPECIFIED",
+    }
+    response = NS(
+        status="completed" if completed else "incomplete",
+        model=_gemini_dict_field(data, "modelVersion", "model_version"),
+        output_text="".join(final_text_pieces),
+        output=output,
+        usage=usage,
+    )
+    # Preserve exact parts including thought signatures and server tool steps.
+    # Synthetic local IDs are kept out of the provider wire format.
+    response._hina_generate_content_turn = {
+        "type": "_hina_generate_content_model",
+        "parts": parts,
+        "call_ids": call_ids,
+    }
+    response._hina_modality_tokens = _gemini_modality_usage(usage_data)
+    response._hina_web_search_calls = web_search_calls
+    response._hina_url_context_calls = url_context_calls
+    response._hina_url_context_statuses = tuple(url_context_statuses)
+    response._hina_tool_evidence = tuple(tool_evidence)
+    block_reason = _gemini_dict_field(data.get("promptFeedback") or {}, "blockReason", "block_reason")
+    response._hina_error_codes = ([finish_reason] if not completed and finish_reason else
+                                  [str(block_reason)] if not completed and block_reason else [])
+    return response
+
 
 
 def _gemini_output(data: dict):
@@ -484,15 +824,17 @@ class _GeminiResponses:
         self.thinking_level = thinking_level
         self.settings = settings
 
-    async def _reference_transport(self, payload, kwargs):
+    async def _reference_transport(self, payload, kwargs, *, generate_content=False):
         domain = kwargs.get("_hina_operation_reference", "answer")
         if not pdf_enabled(self.settings, domain):
             return []
         code_execution = any(
-            tool.get("type") == "code_execution"
+            tool.get("type") == "code_execution" or "codeExecution" in tool
             for tool in payload.get("tools", ())
         )
         instructions = payload.get("system_instruction", "")
+        if generate_content:
+            instructions = kwargs.get("_hina_effective_instructions", "")
         projection = await project_reference_transport(
             kwargs.get("input"), instructions if isinstance(instructions, str) else "",
             operation_reference=kwargs.get("_hina_operation_reference"),
@@ -500,12 +842,100 @@ class _GeminiResponses:
             encoder=encode_reference,
         )
         if projection.has_pdf:
-            candidate = {**payload, "input": _gemini_input(projection.messages)}
-            if projection.instructions is not None and projection.instructions != instructions:
-                candidate["system_instruction"] = projection.instructions
+            if generate_content:
+                candidate = {**payload, "contents": _gemini_generate_content_contents(projection.messages)}
+                if projection.instructions is not None and projection.instructions != instructions:
+                    candidate["systemInstruction"] = {"parts": [{"text": projection.instructions}]}
+            else:
+                candidate = {**payload, "input": _gemini_input(projection.messages)}
+                if projection.instructions is not None and projection.instructions != instructions:
+                    candidate["system_instruction"] = projection.instructions
             if projection.accept_wire(candidate):
                 payload.update(candidate)
         return projection.observations
+
+    @staticmethod
+    def _instructions(kwargs, web_tools):
+        instructions = kwargs.get("instructions") or ""
+        if web_tools and kwargs.get("tool_choice") == "required":
+            # Forcing tool_choice=any can loop on server-side tools. Ask for search
+            # in the instructions instead; the API executes Google Search itself.
+            guidance = (
+                "이 요청은 외부 확인이 필수입니다. Google Search를 사용해 필요한 사실을 "
+                "확인한 뒤, 충분한 근거를 얻으면 검색을 반복하지 말고 최종 답변을 작성하세요."
+            )
+            instructions = (instructions + "\n\n" + guidance).strip()
+        return instructions
+
+    async def _generate_content(
+        self, *, web_tools, function_tools, code_execution_tools, url_context_tools, **kwargs,
+    ):
+        if kwargs.get("previous_interaction_id") or kwargs.get("_hina_history_media"):
+            raise ValueError("GenerateContent cannot replay a stored Interactions request")
+        function_tools = [tool for tool in function_tools
+                          if tool.get("name") != HISTORY_MEDIA_TOOL_NAME]
+        model = str(kwargs["model"]).removeprefix("models/")
+        thinking_level = kwargs.get("thinking_level", self.thinking_level)
+        if thinking_level not in {"minimal", "low", "medium", "high"}:
+            raise ValueError("Gemini thinking_level 값이 잘못되었습니다.")
+        instructions = self._instructions(kwargs, web_tools)
+        payload = {
+            "contents": _gemini_generate_content_contents(kwargs.get("input", "")),
+            "store": bool(kwargs.get("store", False)),
+            "serviceTier": "flex",
+            "generationConfig": {"thinkingConfig": {"thinkingLevel": thinking_level.upper()}},
+        }
+        if instructions:
+            payload["systemInstruction"] = {"parts": [{"text": instructions}]}
+        if isinstance(kwargs.get("max_output_tokens"), int):
+            payload["generationConfig"]["maxOutputTokens"] = kwargs["max_output_tokens"]
+        tools = []
+        if web_tools:
+            tools.append({"googleSearch": {}})
+        if url_context_tools:
+            tools.append({"urlContext": {}})
+        if code_execution_tools:
+            tools.append({"codeExecution": {}})
+        if function_tools:
+            # Preserve the canonical JSON schema, including additionalProperties.
+            tools.append({"functionDeclarations": [{
+                "name": tool["name"],
+                "description": tool.get("description", ""),
+                "parametersJsonSchema": tool.get("parameters") or {"type": "object", "properties": {}},
+            } for tool in function_tools]})
+        if tools:
+            payload["tools"] = tools
+        config = {}
+        if web_tools or url_context_tools:
+            config["includeServerSideToolInvocations"] = True
+        if kwargs.get("tool_choice") == "none":
+            config["functionCallingConfig"] = {"mode": "NONE"}
+        elif function_tools and model.startswith(("gemini-3", "gemini-4")):
+            config["functionCallingConfig"] = {"mode": "VALIDATED"}
+        if config:
+            payload["toolConfig"] = config
+        metrics = await self._reference_transport(
+            payload, {**kwargs, "_hina_effective_instructions": instructions}, generate_content=True,
+        )
+        response = await self.http.post(GEMINI_GENERATE_CONTENT_URL.format(model=model), json=payload)
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            error = (ProviderAPIError("gemini", response.status_code, code="document_request_failed")
+                     if any(o["transport"] == "pdf" for o in metrics)
+                     else _gemini_http_error(response))
+            error.gemini_api = "generate_content"
+            error.gemini_requested_service_tier = "flex"
+            error.reference_transport = metrics
+            log.warning("Provider request failed (%s)", error.safe_diagnostic)
+            raise error from exc
+        data = response.json()
+        normalized = _gemini_generate_content_output(data)
+        normalized._hina_gemini_api = "generate_content"
+        normalized._hina_reference_transport = metrics
+        normalized._hina_gemini_requested_service_tier = "flex"
+        normalized._hina_gemini_actual_service_tier = _gemini_actual_tier(response, data)
+        return normalized
 
     async def _interaction(
         self,
@@ -524,15 +954,7 @@ class _GeminiResponses:
         previous_interaction_id = kwargs.get("previous_interaction_id")
         if previous_interaction_id:
             payload["previous_interaction_id"] = str(previous_interaction_id)
-        instructions = kwargs.get("instructions") or ""
-        if web_tools and kwargs.get("tool_choice") == "required":
-            # Forcing tool_choice=any can loop on server-side tools. Ask for search
-            # in the instructions instead; the API executes Google Search itself.
-            guidance = (
-                "이 요청은 외부 확인이 필수입니다. Google Search를 사용해 필요한 사실을 "
-                "확인한 뒤, 충분한 근거를 얻으면 검색을 반복하지 말고 최종 답변을 작성하세요."
-            )
-            instructions = (instructions + "\n\n" + guidance).strip()
+        instructions = self._instructions(kwargs, web_tools)
         if instructions:
             payload["system_instruction"] = instructions
 
@@ -645,6 +1067,8 @@ class _GeminiResponses:
         # Callers resolve explicit operation scope; bare requests are answer calls.
         if "store" not in tool_kwargs:
             tool_kwargs["store"] = gemini_store_enabled(self.settings, "answer", provider="gemini")
+        if tool_kwargs.get("service_tier") == "flex":
+            return await self._generate_content(**tool_kwargs)
         return await self._interaction(**tool_kwargs)
 
 

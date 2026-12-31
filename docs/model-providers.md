@@ -36,8 +36,18 @@ MEMORY_MAX_OUTPUT_TOKENS=4096
 
 ### Gemini 직접 API
 
-Gemini 직접 호출은 Standard 등급과 Interactions API를 사용합니다. 검색 오류 시
-다른 API로 자동 재전송하지 않습니다. OpenRouter의 요청 옵션은 별도입니다.
+기본 Gemini 직접 호출은 Standard 등급과 Interactions API를 사용합니다.
+`GEMINI_FLEX_ENABLED=true` (기본 false, Runtime Config에서 변경 가능)를 설정하면
+일반 답변·기억 추출/요약·knowledge ingest만 GenerateContent + Flex로 전송합니다.
+classifier, output repair, Decision, Gemini 위임 계산 및 OpenRouter에는 적용하지 않습니다.
+같은 답변의 도구 후속 요청도 동일한 API와 tier를 유지하며 GenerateContent는 전체 문맥과
+원본 model parts/thought signatures를 재전송합니다. PDF, 현재 입력 미디어, 일반 local/native 도구는
+그대로 지원하지만 Interactions 전용 과거 원본 미디어 조회 도구는 Flex에서 노출하지 않습니다.
+원문 저장 범위는 기존 `GEMINI_STORE_SCOPES`를 따릅니다.
+Flex는 지연 및 429/503 가능성이 높고 기존 타임아웃 정책을 따릅니다. 자동 Standard 재시도는
+하지 않으며 Google이 보고한 요청/실제 tier(미보고 시 unknown)를 trace에 기록합니다.
+지원하지 않는 모델에 대해 Google 자체 Standard 처리 가능성이 있으므로 실제 tier를 확인하세요.
+[Flex 문서](https://ai.google.dev/gemini-api/docs/flex-inference).
 
 ## adaptive 모델 라우팅
 
@@ -747,7 +757,7 @@ restore the credential or remove the entire route override before restarting.
 - `PUBLIC_SERVER_MEMORY_IN_DM`는 본인 DM에서 항상 허용되며 기존 소유권,
   서버 allowlist, memory/chatlog read gate 및 원문 열람 권한은 유지합니다.
 - `GEMINI_SERVICE_TIER`, `GEMINI_SEARCH_API_MODE`, `CODE_EXECUTION_BACKEND`는
-  각각 Standard, Interactions, 자동 backend 선택으로 고정합니다.
+  폐기된 키로 유지합니다. 새 Flex opt-in은 `GEMINI_FLEX_ENABLED`이며, 기존 Flex 값은 자동 복원하지 않습니다.
 - 예전 `CHAT_WEB_SEARCH=false`는 `WEB_SEARCH_BACKEND=off`로,
   `AUDIO_INPUT_ENABLED=off`는 `AUDIO_MAX_ATTACHMENTS=0`으로 변환합니다.
 - 이전 Gemini 저장의 전역/영역별 값을 `GEMINI_STORE_SCOPES`로 합칩니다.

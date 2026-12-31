@@ -800,8 +800,13 @@ class RequestAssembler(BaseLLM):
                 messages,
                 instruction_parts=[part for part in document_instructions if part.source],
             )
+        provider_options = operation_options(
+            self.settings, "answer", model_plan.model, model_plan.tier,
+            thinking_level=model_plan.thinking_level,
+        )
         history_media_available = (
-            local_tool_registry is not None
+            provider_options.get("service_tier") != "flex"
+            and local_tool_registry is not None
             and supports_history_media(self.settings.provider, model_plan.model)
             and any(s["name"] == HISTORY_MEDIA_TOOL_NAME for s in local_tool_registry.schemas())
         )
@@ -981,10 +986,7 @@ class RequestAssembler(BaseLLM):
 
         request = {
             "model": model_plan.model,
-            **operation_options(
-                self.settings, "answer", model_plan.model, model_plan.tier,
-                thinking_level=model_plan.thinking_level,
-            ),
+            **provider_options,
             "instructions": instructions,
             "input": messages,
             "max_output_tokens": model_plan.max_output_tokens,
@@ -1059,6 +1061,10 @@ class RequestAssembler(BaseLLM):
                         for item in current_request["input"]
                     )
                     and current_request["model"] != self.settings.fast_model
+                    and (current_request.get("service_tier") != "flex" or not any(
+                        isinstance(item, dict) and item.get("type") == "_hina_generate_content_model"
+                        for item in current_request["input"]
+                    ))
                     and (self.settings.provider != "openai" or not any(
                         isinstance(item, dict) and item.get("type") == "function_call_output"
                         for item in current_request["input"]

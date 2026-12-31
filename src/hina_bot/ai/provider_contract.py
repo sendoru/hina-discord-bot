@@ -14,8 +14,11 @@ def operation_options(settings, domain, model, tier, *, provider=None, thinking_
             options["include"] = ["reasoning.encrypted_content"]
         else:
             options["_hina_openrouter_preserve_output"] = True
-    if provider == "gemini" and thinking_level is not None:
-        options["thinking_level"] = thinking_level
+    if provider == "gemini":
+        if thinking_level is not None:
+            options["thinking_level"] = thinking_level
+        if domain in {"answer", "memory", "knowledge"} and getattr(settings, "gemini_flex_enabled", False):
+            options["service_tier"] = "flex"
     if provider == "openai" and domain == "answer":
         options["include"] = ["reasoning.encrypted_content"]
     return options

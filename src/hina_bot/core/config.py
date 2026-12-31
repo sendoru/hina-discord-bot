@@ -502,6 +502,7 @@ class Settings:
     conversation_session_gap_minutes: int = DEFAULT_SESSION_GAP_MINUTES
     gemini_pdf_scope: str = "off"
     gemini_store_scopes: str = "off"
+    gemini_flex_enabled: bool = False
     special_dm_user_id: int | None = None
     bot_admin_ids: frozenset[int] = frozenset()
     lore_path: str = ""
@@ -765,6 +766,9 @@ class Settings:
         # The environment migration boundary has already parsed these values.
         pdf_scope = migrated_env.get("GEMINI_PDF_SCOPE", "off")
         store_scopes = migrated_env.get("GEMINI_STORE_SCOPES", "off")
+        gemini_flex = os.getenv("GEMINI_FLEX_ENABLED", "false").strip().lower()
+        if gemini_flex not in {"true", "false", "on", "off"}:
+            raise ValueError("GEMINI_FLEX_ENABLED must be true/false or on/off")
         personal_memory_cross_scope = os.getenv("PERSONAL_MEMORY_CROSS_SCOPE", "on").strip().lower()
         if personal_memory_cross_scope not in {"on", "off"}:
             raise ValueError("PERSONAL_MEMORY_CROSS_SCOPE must be on or off")
@@ -878,6 +882,7 @@ class Settings:
             conversation_session_gap_minutes=int(os.getenv("CONVERSATION_SESSION_GAP_MINUTES", str(DEFAULT_SESSION_GAP_MINUTES))),
             gemini_pdf_scope=pdf_scope,
             gemini_store_scopes=store_scopes,
+            gemini_flex_enabled=gemini_flex in {"true", "on"},
             history_turns=int(os.getenv("HISTORY_TURNS", str(DEFAULT_HISTORY_TURNS))),
             raw_retention_turns=int(os.getenv("RAW_RETENTION_TURNS", "1000")),
             history_max_chars=int(os.getenv("HISTORY_MAX_CHARS", str(DEFAULT_HISTORY_MAX_CHARS))),
