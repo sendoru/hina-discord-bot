@@ -117,37 +117,66 @@ async def test_vision_client_keeps_visual_only_turn_textless():
 
 
 @pytest.mark.asyncio
-async def test_vision_client_prefers_validated_remote_uri_over_inline_base64():
+@pytest.mark.parametrize("provider", ["gemini", "openai", "openrouter"])
+@pytest.mark.parametrize("historical", [False, True])
+async def test_vision_client_uses_collected_bytes_instead_of_remote_uri(provider, historical):
     create = AsyncMock(return_value=NS(status="completed"))
     raw = NS(
-        responses=NS(create=create),
+        responses=NS(create=create, media_support=AsyncMock(return_value={"image": True})),
         close=AsyncMock(),
-        provider_name="gemini",
+        provider_name=provider,
     )
     client = VisionClient(raw)
-    visual = VisualInput(
-        b"\x89PNG\r\n\x1a\nabc",
-        "image/png",
-        "attachment",
-        "test.png",
-        uri="https://cdn.discordapp.com/attachments/1/2/test.png?ex=signed",
+    metadata = {
+        "context_kind": "recent_channel_message" if historical else "current_message",
+        "reference_strength": "passive_recent" if historical else "current_message",
+        "message_id": "123",
+    }
+    visuals = (
+        # The attachment was compressed locally: the URI still points to the original PNG.
+        VisualInput(
+            b"RIFF" + b"\x00" * 4 + b"WEBPcompressed", "image/webp", "attachment",
+            uri="https://cdn.discordapp.com/attachments/1/2/test.png?ex=signed",
+            **metadata,
+        ),
+        VisualInput(
+            b"GIF89aemoji", "image/gif", "emoji",
+            uri="https://cdn.discordapp.com/emojis/123.gif", **metadata,
+        ),
+        VisualInput(
+            b"GIF89asticker", "image/gif", "sticker",
+            uri="https://media.discordapp.net/stickers/1362508068386115846.gif", **metadata,
+        ),
+        VisualInput(
+            b"\x89PNG\r\n\x1a\npreview", "image/png", "embed",
+            uri="https://images-ext-1.discordapp.net/external/test/image.png", **metadata,
+        ),
     )
+    messages = [
+        {"role": "user", "content": "신뢰할 수 없는 참고 데이터(JSON):\n{}"},
+        {"role": "user", "content": "이거 뭐야?"},
+    ]
 
-    visual_token = CURRENT_VISUAL_INPUTS.set((visual,))
+    visual_token = CURRENT_VISUAL_INPUTS.set(visuals)
     active_token = VISION_REQUEST_ACTIVE.set(True)
     try:
         await client.responses.create(
             model="test",
             instructions="base policy",
-            input=[{"role": "user", "content": "이거 뭐야?"}],
+            input=messages,
         )
     finally:
         VISION_REQUEST_ACTIVE.reset(active_token)
         CURRENT_VISUAL_INPUTS.reset(visual_token)
 
-    content = create.await_args.kwargs["input"][-1]["content"]
-    assert content[2]["image_url"].startswith("https://cdn.discordapp.com/")
-    assert "base64" not in content[2]["image_url"]
+    result = create.await_args.kwargs["input"]
+    content = result[0 if historical else 1]["content"]
+    images = [block["image_url"] for block in content if block["type"] == "input_image"]
+    assert images == [visual.data_url() for visual in visuals]
+    assert all(visual.uri not in str(result) for visual in visuals)
+    assert messages[1]["content"] == "이거 뭐야?"
+    if historical:
+        assert result[1]["content"] == "이거 뭐야?"
 
 
 @pytest.mark.asyncio
@@ -479,7 +508,7 @@ async def test_partitioned_reference_retains_historical_visual_in_reference_step
 
 
 @pytest.mark.asyncio
-async def test_vision_reference_emoji_metadata_omits_id_without_touching_asset_uri():
+async def test_vision_reference_emoji_metadata_omits_id_and_preserves_image_bytes():
     create = AsyncMock(return_value=NS(status="completed"))
     raw = NS(responses=NS(create=create), close=AsyncMock(), provider_name="gemini")
     client = VisionClient(raw)
@@ -509,7 +538,7 @@ async def test_vision_reference_emoji_metadata_omits_id_without_touching_asset_u
     reference = messages[0]["content"]
     assert '"message_content":"이거 :hello:"' in reference[2]["text"]
     assert raw_emoji not in reference[2]["text"]
-    assert "1495269226938630315" in reference[4]["image_url"]
+    assert reference[4]["image_url"] == visual.data_url()
     assert reference[3]["text"].startswith("명시적 답장 대상 메시지의")
     assert not reference[3]["text"].startswith("[")
     assert not reference[3]["text"].endswith("]")

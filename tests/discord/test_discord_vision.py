@@ -3,10 +3,12 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
+import httpx
 import pytest
 from PIL import Image
 
-from hina_bot.ai.vision import CURRENT_VISUAL_INPUTS
+from hina_bot.ai.providers import _OpenRouterResponses
+from hina_bot.ai.vision import CURRENT_VISUAL_INPUTS, VISION_REQUEST_ACTIVE, VisionClient
 from hina_bot.core.config import Settings
 from hina_bot.core.routing import Scope
 from hina_bot.core.store import Store
@@ -171,6 +173,79 @@ async def test_collects_custom_emoji_once_and_raster_sticker():
     assert visuals[1].mime_type == "image/png"
     assert visuals[1].uri == "https://cdn.discordapp.com/stickers/456.png"
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sticker_available", [True, False])
+async def test_openrouter_recent_sticker_uses_local_bytes_or_is_skipped(sticker_available):
+    # Reproduce the failing historical sticker path with a real two-frame GIF.
+    stream = BytesIO()
+    frames = [Image.new("RGB", (8, 8), color) for color in ("red", "blue")]
+    frames[0].save(stream, "GIF", save_all=True, append_images=frames[1:])
+    gif = stream.getvalue()
+    sticker_url = "https://media.discordapp.net/stickers/1362508068386115846.gif"
+    sticker = NS(name="animated sticker", url=sticker_url, format=NS(name="gif"))
+    attachment = NS(
+        size=len(PNG), content_type="image/png", filename="photo.png",
+        url="https://cdn.discordapp.com/attachments/1/2/photo.png?ex=signed",
+        read=AsyncMock(return_value=PNG),
+    )
+    historical = NS(id=40, content="", attachments=[], stickers=[sticker])
+    message = NS(
+        id=41, content="ordinary question", attachments=[attachment], stickers=[],
+    )
+    downloader = AsyncMock(return_value=gif)
+    if not sticker_available:
+        request = httpx.Request("GET", sticker_url)
+        downloader.side_effect = httpx.HTTPStatusError(
+            "Forbidden", request=request, response=httpx.Response(403, request=request),
+        )
+
+    diagnostics = {}
+    visuals = await collect_visual_inputs(
+        message,
+        context_refs=[VisualContextRef("40", "recent_channel_message", "passive_recent")],
+        fetched_messages={"40": historical},
+        downloader=downloader,
+        diagnostics=diagnostics,
+    )
+    downloader.assert_awaited_once_with(sticker_url)
+    assert diagnostics == ({} if sticker_available else {"download_failed": 1})
+    assert [visual.source for visual in visuals] == (
+        ["attachment", "sticker"] if sticker_available else ["attachment"]
+    )
+
+    create = AsyncMock(return_value=NS(status="completed"))
+    responses = _OpenRouterResponses(NS(create=create))
+    responses.media_support = AsyncMock(return_value={"image": True})
+    client = VisionClient(NS(responses=responses, provider_name="openrouter"))
+    token = CURRENT_VISUAL_INPUTS.set(tuple(visuals))
+    active = VISION_REQUEST_ACTIVE.set(True)
+    try:
+        result = await client.responses.create(
+            model="google/gemini-3.8-flash",
+            input=[
+                {"role": "user", "content": "신뢰할 수 없는 참고 데이터(JSON):\n{}"},
+                {"role": "user", "content": message.content},
+            ],
+        )
+    finally:
+        VISION_REQUEST_ACTIVE.reset(active)
+        CURRENT_VISUAL_INPUTS.reset(token)
+
+    assert result.status == "completed"
+    create.assert_awaited_once()
+    messages = create.await_args.kwargs["input"]
+    images = [
+        block["image_url"]
+        for item in messages if isinstance(item["content"], list)
+        for block in item["content"] if block["type"] == "input_image"
+    ]
+    expected = [visual.data_url() for visual in reversed(visuals)]
+    assert images == expected
+    assert sticker_url not in str(messages)
+    assert attachment.url not in str(messages)
+    assert messages[-1]["content"][0]["text"] == message.content
 
 
 @pytest.mark.asyncio
@@ -1051,8 +1126,9 @@ async def test_oversize_current_attachment_is_compressed_and_total_budget_is_res
     data = _large_png()
     attachments = [
         NS(size=len(data), content_type="image/png", filename="photo.png",
+           url=f"https://cdn.discordapp.com/attachments/1/{index}/photo.png",
            read=AsyncMock(return_value=data))
-        for _ in range(2)
+        for index in range(2)
     ]
     message = NS(id=123, content="", attachments=attachments, stickers=[])
     limits = VisionLimits(max_image_bytes=8192, max_total_bytes=8192)
@@ -1061,6 +1137,7 @@ async def test_oversize_current_attachment_is_compressed_and_total_budget_is_res
     assert diagnostics == {"lossless": 2}
     assert len(result) == 2
     assert all(item.mime_type == "image/webp" for item in result)
+    assert all(item.input_url() == item.data_url() for item in result)
     assert all(item.reference_strength == "current_message" for item in result)
     assert sum(len(item.data) for item in result) <= 8192
     for attachment in attachments:

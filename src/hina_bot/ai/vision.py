@@ -113,11 +113,10 @@ class VisualInput:
         return f"data:{self.mime_type};base64,{encoded}"
 
     def input_url(self) -> str:
-        # Discord proxy and forwarded links can expire or refer to the original
-        # channel; use the validated bytes already fetched for these sources.
-        if self.source == "embed" or self.forwarded:
-            return self.data_url()
-        return self.uri if self.uri.startswith("https://") else self.data_url()
+        # Use the bytes that passed collection and transfer-budget checks.
+        # A provider may not be able to fetch the Discord URL (403/expiry),
+        # and the original URL would also bypass local image compression.
+        return self.data_url()
 
     def media_resolution(self) -> str:
         if self.source in {"emoji", "sticker"}:
