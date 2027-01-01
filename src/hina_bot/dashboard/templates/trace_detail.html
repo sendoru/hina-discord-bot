@@ -456,6 +456,9 @@
         · {{ coverage.get("documents", "—") }} documents · {{ coverage.pages }} pages · {{ coverage.pdf_bytes }} bytes · {{ coverage.encode_ms }} ms
       </p>
       {% endif %}
+      {% if item.row.get("gemini_requested_service_tier") %}
+      <p>Gemini API: {{ item.row.get("gemini_api") }} · requested {{ item.row.get("gemini_requested_service_tier") }} · actual {{ item.row.get("gemini_actual_service_tier", "unknown") }}</p>
+      {% endif %}
       {% if item.row.get("provider_modality_tokens") %}
       <p>Provider-reported modality tokens (may be cumulative):
       {{ item.row.get("provider_modality_tokens") }}</p>

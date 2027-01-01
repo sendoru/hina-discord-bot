@@ -87,6 +87,9 @@ def _response_diagnostic_fields(response, *, has_visible_text: bool | None = Non
         **({"pdf_coverage": transport_coverage(observations)} if observations else {}),
         **({"provider_modality_tokens": response._hina_modality_tokens}
            if getattr(response, "_hina_modality_tokens", None) else {}),
+        **({"gemini_requested_service_tier": response._hina_gemini_requested_service_tier,
+            "gemini_actual_service_tier": response._hina_gemini_actual_service_tier}
+           if getattr(response, "_hina_gemini_requested_service_tier", None) else {}),
         **({"gemini_api": response._hina_gemini_api}
            if getattr(response, "_hina_gemini_api", None) else {}),
         **({"context_transport": "pdf" if any(item["transport"] == "pdf" for item in observations)
@@ -106,7 +109,7 @@ def _response_diagnostic_fields(response, *, has_visible_text: bool | None = Non
 def _provider_error_fields(exc: BaseException) -> dict:
     """Return only adapter-approved diagnostics; never serialize arbitrary exception strings."""
     fields = {}
-    if getattr(exc, "gemini_api", None) == "interactions":
+    if getattr(exc, "gemini_api", None) in {"interactions", "generate_content"}:
         fields["gemini_api"] = exc.gemini_api
     reference_transport = getattr(exc, "reference_transport", None)
     observations = reference_transport or ()
@@ -418,6 +421,9 @@ class UsageLogger:
             "extract_memory_items_shadow", "summarize_shared", "knowledge_ingest",
         }:
             kwargs["_hina_operation_reference"] = "knowledge" if operation == "knowledge_ingest" else "memory"
+        if provider == "gemini" and kwargs.get("service_tier") == "flex":
+            row.update(gemini_api="generate_content", gemini_requested_service_tier="flex",
+                       gemini_actual_service_tier="unknown")
         responses = []
         previous_interaction_id = str(kwargs.get("previous_interaction_id") or "")
         cumulative_baseline = (

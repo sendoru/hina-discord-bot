@@ -345,7 +345,12 @@ def continuation_request(
         interaction_steps = tuple(
             getattr(response, "_hina_interaction_steps", ()) or ()
         )
-        if interaction_steps:
+        generate_content_turn = getattr(response, "_hina_generate_content_turn", None)
+        if provider == "gemini" and isinstance(generate_content_turn, dict):
+            next_input.append(generate_content_turn)
+            next_input.extend(result.provider_input(include_name=True, native_media=False)
+                              for result in results)
+        elif interaction_steps:
             next_input.extend(
                 dict(step)
                 for step in interaction_steps

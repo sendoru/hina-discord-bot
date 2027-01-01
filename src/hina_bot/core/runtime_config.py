@@ -75,6 +75,7 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "url_context_backend": "URL 조회 실행 방식입니다. auto는 native 우선, 미지원 provider에서는 local입니다.",
     "web_tool_max_calls": "한 답변에서 local 웹 검색과 URL 조회를 합산한 최대 실행 시도 횟수입니다. Native 도구에는 적용하지 않습니다.",
     "local_tool_max_rounds": "한 답변에서 모든 local function의 최대 실행 라운드 수입니다. 마지막 라운드 이후 도구 없이 최종 답변을 요청합니다.",
+    "gemini_flex_enabled": "Gemini 답변·기억·지식 등록을 GenerateContent Flex로 전송합니다. off는 기존 Standard Interactions입니다. 지연·오류 및 문맥 재전송이 늘 수 있습니다.",
     "gemini_store_scopes": "Gemini 호출 저장 범위: off, all 또는 answer,memory,classifier,output_repair,knowledge 중 쉼표 구분 선택.",
     "gemini_pdf_scope": "PDF 전송 범위: off, all 또는 answer,memory,knowledge,decisions 중 쉼표로 구분한 선택. decisions는 Native Gemini만 지원합니다.",
     "rag_mode": "RAG 모드입니다. full(기본)은 검수된 정적 lore 전체를 compact 고정 문맥으로 보내고 runtime knowledge만 제한적으로 검색합니다. tool은 LLM이 필요할 때 search_lore를 호출해 정적 lore와 동적 지식을 로컬 키워드 검색합니다. decision은 메인 provider의 Decision 선택을 적용하고, off는 지식 검색을 끕니다.",
@@ -200,6 +201,7 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
     "local_tool_max_rounds": _runtime_spec(
         "local_tool_max_rounds", "LOCAL_TOOL_MAX_ROUNDS", "int", minimum=1, maximum=LOCAL_TOOL_ROUND_LIMIT,
     ),
+    "gemini_flex_enabled": _runtime_spec("gemini_flex_enabled", "GEMINI_FLEX_ENABLED", "bool"),
     "gemini_store_scopes": _runtime_spec("gemini_store_scopes", "GEMINI_STORE_SCOPES", "string"),
     "gemini_pdf_scope": _runtime_spec(
         "gemini_pdf_scope", "GEMINI_PDF_SCOPE", "string",

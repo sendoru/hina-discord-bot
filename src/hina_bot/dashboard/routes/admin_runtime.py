@@ -76,6 +76,7 @@ RUNTIME_CONFIG_SECTIONS = (
             "openai_reasoning_effort",
             "openai_fast_reasoning_effort",
             "openai_smart_reasoning_effort",
+            "gemini_flex_enabled",
             "gemini_thinking_level",
             "gemini_fast_thinking_level",
             "gemini_smart_thinking_level",
@@ -160,8 +161,8 @@ RUNTIME_CONFIG_SECTIONS = (
     ),
     (
         "logging",
-        "Interactions Logging",
-        "Gemini interactions storage scopes",
+        "Gemini Logging",
+        "Gemini request storage scopes",
         (
             "gemini_store_scopes",
         ),
