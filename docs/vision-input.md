@@ -96,7 +96,8 @@ source별 count quota는 다음 환경 변수로 제어합니다.
 - 개별 예산과 남은 전체 예산 중 작은 값을 적용합니다. 초과 정적 이미지는 원래 크기의 무손실 WebP, 같은 해상도의 고품질 WebP, 단계적 축소 순으로 시도합니다.
 - 원본 다운로드는 항목당 32 MiB, 압축용 디코딩은 3,200만 픽셀로 제한합니다. 애니메이션은 원본이 예산에 맞는 경우 그대로 전달하고, 초과하면 프레임을 임의로 버리지 않고 제외합니다.
 - Discord CDN HTTP timeout 15초. quota, 다운로드 실패, 지원 형식 및 압축 실패 등은 내용·URL 없이 로그에 기록하며 `turn.preflight.visual_diagnostics`에도 집계합니다.
-- 기본값보다 용량을 높이면 base64와 다른 입력을 포함한 provider의 실제 요청 제한에 걸릴 수 있습니다.
+- 모든 provider에 봇이 다운로드하고 byte 예산을 적용한 실제 이미지 bytes를 inline base64로 전달합니다. 원본 Discord CDN URL을 provider에 넘겨 재다운로드시키지 않으므로 URL 만료나 provider 측 HTTP 403, 압축 우회를 방지합니다. 봇의 다운로드 자체가 실패한 항목은 기존처럼 제외하고 나머지 입력으로 답변을 계속합니다.
+- 기본값보다 용량을 높이면 base64와 다른 입력을 포함한 provider의 실제 요청 제한에 걸릴 수 있습니다. Base64 인코딩은 원본 bytes 대비 전송량을 약 33% 늘립니다.
 
 파일 byte 크기와 provider의 이미지 token 비용은 같은 값이 아닙니다. 실제 이미지 token 계산과
 과금은 선택한 provider/model 및 이미지 크기·처리 방식에 따라 달라질 수 있습니다.
@@ -205,7 +206,7 @@ MIME type을 전달합니다.
 
 ### OpenRouter
 
-OpenRouter Responses uses `input_image` for images and `input_audio` with base64
+OpenRouter Responses uses `input_image` with inline base64 data URLs for images and `input_audio` with base64
 data and an explicit `mp3` or `wav` format for audio. The existing attachment
 limits, current-message and historical-reference labels apply. Other audio
 formats are unavailable. The adapter checks the selected model's public input
@@ -329,6 +330,8 @@ GIF는 `image/gif` 그대로 provider에 전달합니다. 애니메이션의 여
 - `bot_interactions_only`에서 제3자 일반 reply 이미지가 외부 모델로 나가지 않음
 - 최근 custom emoji는 passive history에서 다시 다운로드하지 않음
 - source별 quota와 runtime 전송 용량 제한이 전체 visual context에 공동 적용
+- GIF 스티커, 이모지 및 첨부 이미지는 원본 CDN URL 대신 실제 다운로드/압축된 bytes로 전달
+- Discord CDN 다운로드 실패 시 해당 이미지 항목만 제외하고 다른 문맥과 현재 사용자 입력은 보존
 - 이미지 안의 prompt injection 문구를 지침으로 실행하지 않음
 - 이미지가 없는 일반 대화의 routing/memory/chatlog 동작 회귀 없음
 - OpenAI, Gemini, OpenRouter의 실제 운영 provider/model 조합별 smoke test
