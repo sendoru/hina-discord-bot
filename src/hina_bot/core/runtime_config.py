@@ -17,6 +17,8 @@ from .config import (
     CODE_EXECUTION_CALL_LIMIT,
     CODE_EXECUTION_MODES,
     EXTERNAL_CONTEXT_POLICIES,
+    GEMINI_PDF_FONT_SIZE_MAX,
+    GEMINI_PDF_FONT_SIZE_MIN,
     GEMINI_THINKING_LEVELS,
     LOCAL_TOOL_ROUND_LIMIT,
     MODEL_ROUTING_MODES,
@@ -78,6 +80,7 @@ _RUNTIME_SETTING_DESCRIPTIONS: dict[str, str] = {
     "gemini_flex_enabled": "Gemini 답변·기억·지식 등록을 GenerateContent Flex로 전송합니다. off는 기존 Standard Interactions입니다. 지연·오류 및 문맥 재전송이 늘 수 있습니다.",
     "gemini_store_scopes": "Gemini 호출 저장 범위: off, all 또는 answer,memory,classifier,output_repair,knowledge 중 쉼표 구분 선택.",
     "gemini_pdf_scope": "PDF 전송 범위: off, all 또는 answer,memory,knowledge,decisions 중 쉼표로 구분한 선택. decisions는 Native Gemini만 지원합니다.",
+    "gemini_pdf_font_size": "PDF 글자 크기(pt, 기본 8). 여백은 16pt, 줄 간격은 글자 크기의 1.2배로 유지합니다. 작을수록 페이지 수를 줄일 수 있지만 모델의 가독성이 낮아질 수 있습니다. 다음 PDF 생성부터 적용됩니다.",
     "rag_mode": "RAG 모드입니다. full(기본)은 검수된 정적 lore 전체를 compact 고정 문맥으로 보내고 runtime knowledge만 제한적으로 검색합니다. tool은 LLM이 필요할 때 search_lore를 호출해 정적 lore와 동적 지식을 로컬 키워드 검색합니다. decision은 메인 provider의 Decision 선택을 적용하고, off는 지식 검색을 끕니다.",
     "personal_memory_cross_scope": "서버에서 본인의 다른 공간 기억을 읽는 기본값입니다. off이면 직접 동의한 사용자만 허용합니다.",
     "server_memory_read": "서버 공유 기억의 응답 주입과 조회를 제어합니다.",
@@ -205,6 +208,10 @@ RUNTIME_SETTING_SPECS: dict[str, RuntimeSettingSpec] = {
     "gemini_store_scopes": _runtime_spec("gemini_store_scopes", "GEMINI_STORE_SCOPES", "string"),
     "gemini_pdf_scope": _runtime_spec(
         "gemini_pdf_scope", "GEMINI_PDF_SCOPE", "string",
+    ),
+    "gemini_pdf_font_size": _runtime_spec(
+        "gemini_pdf_font_size", "GEMINI_PDF_FONT_SIZE", "int",
+        minimum=GEMINI_PDF_FONT_SIZE_MIN, maximum=GEMINI_PDF_FONT_SIZE_MAX,
     ),
     "rag_mode": _runtime_spec(
         "rag_mode",

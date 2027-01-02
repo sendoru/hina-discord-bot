@@ -57,7 +57,7 @@ from .managed_tools import (
 )
 from .model_routing import ModelPlan, fixed_model_plan
 from .openai_capabilities import reasoning_options
-from .pdf_transport import InstructionReferenceText, pdf_enabled, prepare_answer_references
+from .pdf_transport import InstructionReferenceText, pdf_enabled, pdf_font_size, prepare_answer_references
 from .piston_code_execution import PISTON_CODE_POLICY, PISTON_SPEC, attach_piston_code_execution
 from .prompts import load_prompt
 from .provider_contract import operation_options
@@ -799,6 +799,7 @@ class RequestAssembler(BaseLLM):
             messages, has_pdf = await prepare_answer_references(
                 messages,
                 instruction_parts=[part for part in document_instructions if part.source],
+                font_pt=pdf_font_size(self.settings),
             )
         provider_options = operation_options(
             self.settings, "answer", model_plan.model, model_plan.tier,

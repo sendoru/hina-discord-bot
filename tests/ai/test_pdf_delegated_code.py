@@ -40,9 +40,13 @@ def mock_encoder(monkeypatch, success):
 async def test_pdf_answer_prepares_before_tools_and_preserves_wire_compatibility(
     tmp_path, monkeypatch, success,
 ):
+    from hina_bot.ai import request_assembly
+
     encoder = mock_encoder(monkeypatch, success)
+    prepare = AsyncMock(wraps=request_assembly.prepare_answer_references)
+    monkeypatch.setattr(request_assembly, "prepare_answer_references", prepare)
     config = Settings(
-        gemini_pdf_scope="all",
+        gemini_pdf_scope="all", gemini_pdf_font_size=10,
         discord_token="test", provider="gemini", gemini_api_key="test",
         model="gemini-test", fast_model="gemini-test", smart_model="gemini-test",
         db_path=str(tmp_path / "admin.sqlite3"),
@@ -113,6 +117,7 @@ async def test_pdf_answer_prepares_before_tools_and_preserves_wire_compatibility
     assert "request_computation" in serialized
     assert not any(tool.get("type") == "code_execution" for tool in body.get("tools", []))
     assert encoder.await_count > 0
+    assert prepare.await_args.kwargs["font_pt"] == 10
 
 
 @pytest.mark.asyncio

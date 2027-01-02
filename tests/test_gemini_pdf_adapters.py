@@ -67,11 +67,15 @@ async def test_reference_transport_requires_local_marker_and_preserves_original(
     from hina_bot.ai.providers import _GeminiResponses
     from hina_bot.ai.reference_context_blocks import PDFReferenceText
 
+    import io
+
+    from pypdf import PdfReader
+
     reference = PDFReferenceText(type="input_text", text="abc123")
     messages = [{"role": "user", "content": [reference, dict(reference)]}]
     kwargs = {"input": messages}
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: None)) as http:
-        settings = SimpleNamespace(gemini_pdf_scope="all")
+        settings = SimpleNamespace(gemini_pdf_scope="all", gemini_pdf_font_size=10)
         adapter = _GeminiResponses(http, settings=settings)
         for mode, stored, expected in [("all", False, True), ("off", False, False), ("memory", False, False), ("all", True, True)]:
             settings.gemini_pdf_scope = mode
@@ -81,6 +85,12 @@ async def test_reference_transport_requires_local_marker_and_preserves_original(
             assert (first["type"] == "document") == expected
             assert second == {"type": "text", "text": "abc123"}
             assert bool(metrics) == expected
+            if expected:
+                sizes = []
+                PdfReader(io.BytesIO(base64.b64decode(first["data"]))).pages[0].extract_text(
+                    visitor_text=lambda text, _cm, _tm, _font, size: sizes.append(size) if text.strip() else None,
+                )
+                assert sizes and set(sizes) == {10}
     assert messages[0]["content"] == [reference, dict(reference)]
 
 

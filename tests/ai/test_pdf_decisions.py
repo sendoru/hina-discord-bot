@@ -1,5 +1,6 @@
 import asyncio
 import json
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -26,6 +27,8 @@ async def test_decision_pdf_preserves_question_and_candidate_ids_and_sends_once(
         return pdf, obs
 
     monkeypatch.setattr(decisions, "encode_reference", encode)
+    consolidate = AsyncMock(wraps=decisions.consolidate_references)
+    monkeypatch.setattr(decisions, "consolidate_references", consolidate)
     if mode == "timeout":
         monkeypatch.setattr(decisions, "PDF_PREP_TIMEOUT", 0.01)
 
@@ -55,8 +58,9 @@ async def test_decision_pdf_preserves_question_and_candidate_ids_and_sends_once(
         result = await decisions.DecisionsClient(http).evaluate(
             api_key="fixture", domain="memory", query={"message": "now"},
             candidates={"original.a": {"id": "A"}, "original.b": {"id": "B"}},
-            pdf_transport=True,
+            pdf_transport=True, pdf_font_pt=12,
         )
+    assert consolidate.await_args.kwargs["font_pt"] == 12
     assert len(sent) == 1
     if mode != "timeout":
         assert encoded == [{"candidates": {"c1": {"id": "A"}, "c2": {"id": "B"}}}] or mode == "failed"

@@ -339,6 +339,9 @@ def canonical_memory_read_mode(value: str) -> str:
 
 
 GEMINI_PDF_SCOPES = ("answer", "memory", "knowledge", "decisions")
+DEFAULT_GEMINI_PDF_FONT_SIZE = 8
+GEMINI_PDF_FONT_SIZE_MIN = 6
+GEMINI_PDF_FONT_SIZE_MAX = 14
 
 
 def canonical_scopes(selected, domains) -> str:
@@ -361,6 +364,16 @@ def parse_scopes(value: str, domains, variable: str) -> str:
 
 def parse_pdf_scope(value: str) -> str:
     return parse_scopes(value, GEMINI_PDF_SCOPES, "GEMINI_PDF_SCOPE")
+
+
+def parse_pdf_font_size(value: str) -> int:
+    try:
+        size = int(value)
+    except ValueError as exc:
+        raise ValueError("GEMINI_PDF_FONT_SIZE는 정수여야 합니다.") from exc
+    if not GEMINI_PDF_FONT_SIZE_MIN <= size <= GEMINI_PDF_FONT_SIZE_MAX:
+        raise ValueError(f"GEMINI_PDF_FONT_SIZE는 {GEMINI_PDF_FONT_SIZE_MIN}~{GEMINI_PDF_FONT_SIZE_MAX}여야 합니다.")
+    return size
 
 
 def parse_store_scopes(value: str) -> str:
@@ -501,6 +514,7 @@ class Settings:
     recent_context_window_minutes: int = 60
     conversation_session_gap_minutes: int = DEFAULT_SESSION_GAP_MINUTES
     gemini_pdf_scope: str = "off"
+    gemini_pdf_font_size: int = DEFAULT_GEMINI_PDF_FONT_SIZE
     gemini_store_scopes: str = "off"
     gemini_flex_enabled: bool = False
     special_dm_user_id: int | None = None
@@ -881,6 +895,9 @@ class Settings:
             recent_context_window_minutes=int(os.getenv("RECENT_CONTEXT_WINDOW_MINUTES", "60")),
             conversation_session_gap_minutes=int(os.getenv("CONVERSATION_SESSION_GAP_MINUTES", str(DEFAULT_SESSION_GAP_MINUTES))),
             gemini_pdf_scope=pdf_scope,
+            gemini_pdf_font_size=parse_pdf_font_size(
+                os.getenv("GEMINI_PDF_FONT_SIZE", str(DEFAULT_GEMINI_PDF_FONT_SIZE)),
+            ),
             gemini_store_scopes=store_scopes,
             gemini_flex_enabled=gemini_flex in {"true", "on"},
             history_turns=int(os.getenv("HISTORY_TURNS", str(DEFAULT_HISTORY_TURNS))),

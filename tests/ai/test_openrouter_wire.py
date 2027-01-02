@@ -827,7 +827,7 @@ async def test_real_pdf_bytes_keep_native_media_and_current_text(wire):
     from pypdf import PdfReader
 
     posts, _, _ = wire
-    settings = Settings(discord_token="fixture", gemini_pdf_scope="all")
+    settings = Settings(discord_token="fixture", gemini_pdf_scope="all", gemini_pdf_font_size=6)
     client = OpenRouterClient("fixture", settings=settings)
     native = [
         {"type": "input_text", "text": "current text"},
@@ -849,7 +849,12 @@ async def test_real_pdf_bytes_keep_native_media_and_current_text(wire):
     assert len(posts) == 3
     file = pdf_wire_parts(posts[0])[0]
     pdf = PdfReader(BytesIO(base64.b64decode(file["file_data"].split(",", 1)[1])))
-    assert "previous reference" in "".join(page.extract_text() for page in pdf.pages)
+    sizes = []
+    extracted = pdf.pages[0].extract_text(
+        visitor_text=lambda text, _cm, _tm, _font, size: sizes.append(size) if text.strip() else None,
+    )
+    assert "previous reference" in extracted
+    assert sizes and set(sizes) == {6}
     assert posts[0]["input"][0]["content"][1:] == native
     assert response._hina_reference_transport[0]["transport"] == "pdf"
     assert "plugins" not in posts[1] and posts[1]["input"][0]["content"] == native

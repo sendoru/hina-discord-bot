@@ -203,7 +203,7 @@ async def test_cancelled_encoder_waiter_does_not_start_render(monkeypatch):
     release = Event()
     calls = []
 
-    def render(source, *, cancelled):
+    def render(source, *, cancelled, **kwargs):
         calls.append(source)
         entered.set()
         release.wait(timeout=2)
@@ -231,7 +231,7 @@ async def test_cancelled_active_renderer_releases_lock_cooperatively(monkeypatch
     entered = Event()
     exited = Event()
 
-    def render(source, *, cancelled):
+    def render(source, *, cancelled, **kwargs):
         if source == "slow":
             entered.set()
             cancelled.wait(timeout=2)

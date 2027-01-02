@@ -91,6 +91,7 @@ RUNTIME_CONFIG_SECTIONS = (
             "conversation_session_gap_minutes",
             "history_max_chars",
             "gemini_pdf_scope",
+            "gemini_pdf_font_size",
         ),
     ),
     (
