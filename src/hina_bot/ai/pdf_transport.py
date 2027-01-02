@@ -18,7 +18,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
-from hina_bot.core.config import GEMINI_PDF_SCOPES
+from hina_bot.core.config import DEFAULT_GEMINI_PDF_FONT_SIZE, GEMINI_PDF_SCOPES
 
 from .reference_context_blocks import REFERENCE_PREFIX, REFERENCE_SECTION_NAMES, PDFReferenceText
 
@@ -137,9 +137,14 @@ class _RequestLayoutCache:
         self.chars += len(paragraph)
 
 
-DEFAULT_FONT_PT = 8
+DEFAULT_FONT_PT = DEFAULT_GEMINI_PDF_FONT_SIZE
 DEFAULT_MARGIN_PT = 16
-DEFAULT_LEADING_PT = 9.6
+LEADING_RATIO = 1.2
+DEFAULT_LEADING_PT = DEFAULT_FONT_PT * LEADING_RATIO
+
+
+def pdf_font_size(settings):
+    return getattr(settings, "gemini_pdf_font_size", DEFAULT_FONT_PT)
 
 
 def _encode(
@@ -260,7 +265,7 @@ def _encode(
 ENCODER_LOCK_POLL_SECONDS = 0.02
 
 
-async def encode_reference(source, *, layout_cache=None):
+async def encode_reference(source, *, layout_cache=None, font_pt=DEFAULT_FONT_PT):
     started = perf_counter()
     cancelled = Event()
 
@@ -268,9 +273,10 @@ async def encode_reference(source, *, layout_cache=None):
         try:
             if cancelled.is_set():
                 return None, "encode_deadline"
-            if layout_cache is None:
-                return _encode(source, cancelled=cancelled)
-            return _encode(source, cancelled=cancelled, layout_cache=layout_cache)
+            return _encode(
+                source, size=font_pt, leading=font_pt * LEADING_RATIO,
+                cancelled=cancelled, layout_cache=layout_cache,
+            )
         except Exception:  # noqa: BLE001 - pre-send fallback at renderer boundary
             # Font, renderer and parser errors must never emit source or PDF bytes.
             return None, "encode_error"
@@ -593,7 +599,7 @@ def strip_document_instructions(instructions, sources):
     return result.rstrip() + "\n\n" + DOCUMENT_GUIDANCE
 
 
-async def consolidate_references(parts, *, encoder=None, deadline_seconds=None):
+async def consolidate_references(parts, *, encoder=None, deadline_seconds=None, font_pt=DEFAULT_FONT_PT):
     """Prepare at most one verified document, retaining a completed partial on deadline.
 
     The original mappings remain available for full wire-size or configuration
@@ -602,7 +608,7 @@ async def consolidate_references(parts, *, encoder=None, deadline_seconds=None):
     """
     encoder = encoder or encode_reference
     if encoder is _BUILTIN_ENCODER:
-        encoder = partial(encoder, layout_cache=_RequestLayoutCache())
+        encoder = partial(encoder, layout_cache=_RequestLayoutCache(), font_pt=font_pt)
     if not parts:
         return []
     started = perf_counter()
@@ -733,7 +739,7 @@ async def consolidate_references(parts, *, encoder=None, deadline_seconds=None):
     return result
 
 
-async def prepare_answer_references(messages, *, instruction_parts=(), encoder=None):
+async def prepare_answer_references(messages, *, instruction_parts=(), encoder=None, font_pt=DEFAULT_FONT_PT):
     """Prepare one request-local PDF before code-tool registration.
 
     Preserve message order and native current-turn parts. PDF-eligible references
@@ -765,7 +771,7 @@ async def prepare_answer_references(messages, *, instruction_parts=(), encoder=N
                 continue
             slots.append((content, index, part))
     prepared = await consolidate_references(
-        [part for _, _, part in slots], encoder=encoder,
+        [part for _, _, part in slots], encoder=encoder, font_pt=font_pt,
     )
     for (content, index, _), part in zip(slots, prepared, strict=True):
         content[index] = part
@@ -849,6 +855,7 @@ class ReferenceProjection:
 
 async def project_reference_transport(
     messages, instructions, *, operation_reference=None, native_reason="", encoder=None,
+    font_pt=DEFAULT_FONT_PT,
 ):
     """Project authorized references, retaining full originals in the caller.
 
@@ -872,7 +879,7 @@ async def project_reference_transport(
         return ReferenceProjection([], instructions, [])
 
     if not native_reason:
-        messages, _ = await prepare_answer_references(messages, encoder=encoder)
+        messages, _ = await prepare_answer_references(messages, encoder=encoder, font_pt=font_pt)
     projected = []
     metrics = []
     sources = []

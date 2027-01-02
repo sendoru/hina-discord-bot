@@ -12,7 +12,7 @@ from hina_bot.core.memory_selection import SelectedMemory, decision_memory_candi
 from .decisions import MIN_PROBABILITY, DecisionResult
 from .discord_emoji_input import normalize_custom_emoji_text
 from .egress_policy import filter_channel_context
-from .pdf_transport import pdf_enabled
+from .pdf_transport import pdf_enabled, pdf_font_size
 from .structured_memory_context import (
     REPLY_CHAIN_KINDS,
     personal_memory_fields,
@@ -174,7 +174,10 @@ async def select_with_decisions(llm, store, scope, rows, memory_kwargs, *, lore_
     policy = llm.settings.external_context_policy
     key = llm.settings.api_key_for(llm.decisions_client.provider)
     evaluate = llm.decisions_client.evaluate
-    transport_options = {"pdf_transport": True} if pdf_enabled(llm.settings, "decisions") else {}
+    transport_options = (
+        {"pdf_transport": True, "pdf_font_pt": pdf_font_size(llm.settings)}
+        if pdf_enabled(llm.settings, "decisions") else {}
+    )
     decision_model = llm.decisions_client.model
     if llm.decisions_client.provider == "openai":
         transport_options = {}

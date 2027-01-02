@@ -184,6 +184,30 @@ async def test_compact_default_reduces_pages_preserves_korean_json(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_configured_font_size_reduces_pages_and_preserves_source(unicode_font):
+    rows = [{"id": str(10**18 + i), "content": "reference 😀: identifier"} for i in range(400)]
+    source = json.dumps({"records": rows}, ensure_ascii=False, separators=(",", ":"))
+    messages = [{"role": "user", "content": [text(source)]}]
+    documents = {}
+    for size in (6, 10):
+        projected, has_pdf = await pdf.prepare_answer_references(messages, font_pt=size)
+        assert has_pdf
+        document = projected[0]["content"][0].document
+        explicit, reason = pdf._encode(source, size=size, margin=16, leading=size * 1.2)
+        assert explicit is not None, reason
+        assert document.pdf == explicit.pdf
+        recovered = "".join(
+            line
+            for page in PdfReader(io.BytesIO(document.pdf)).pages
+            for line in page.extract_text().splitlines()
+        )
+        assert recovered == source
+        documents[size] = document
+    assert documents[6].pages < documents[10].pages
+    assert messages[0]["content"][0]["text"] == source
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("char", ["\u2002", "\u2003", "\u202f"])
 async def test_unicode_space_is_encoded_only_with_exact_roundtrip(unicode_font, char):
     assert unicode_font.face.charToGlyph.get(ord(char))

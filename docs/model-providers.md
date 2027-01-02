@@ -463,15 +463,19 @@ provider 선택은 실제 Discord 답변, 장기 기억 요약, runtime knowledg
 operations; a comma-separated selection from answer, memory, knowledge, decisions
 enables only those scopes. Startup, stored runtime overrides and environment
 normalization share the same canonical parser.
-`GEMINI_PDF_FONT` remains a local TrueType font path (restart required);
-no new profile or per-section switches are introduced. The existing GEMINI-prefixed
+`GEMINI_PDF_FONT_SIZE` controls the font size in integer points (6–14,
+default 8), as a startup environment value or runtime override in the dashboard.
+It applies to the next newly prepared PDF without a restart, including Decisions.
+`GEMINI_PDF_FONT` remains a local TrueType font path (restart required); The existing GEMINI-prefixed
 keys apply to both native Gemini and explicit OpenRouter Gemini models that
 advertise file input in OpenRouter's model catalog. OpenAI and other OpenRouter
 models retain text transport. The decisions scope stays native-Gemini-only.
 
 The explicit pdf setting collects eligible original text in input order and
 renders one consolidated PDF. Tiny sections share the same pages and embedded
-fonts. The default renderer uses A4, 8 pt, 16 pt margins and 9.6 pt leading.
+fonts. The renderer uses A4, fixed 16 pt margins and leading of 1.2 times the
+configured font size (9.6 pt at the default 8 pt). Smaller font sizes can
+reduce pages further, but may impair model readability; measure before adopting them.
 The denser layout reduces pages without changing the selected source text, or
 setting a lower provider resolution. The same exact extraction guard applies.
 An offline extraction roundtrip guards against silent glyph or line loss.

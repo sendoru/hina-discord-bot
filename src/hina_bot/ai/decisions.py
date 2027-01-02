@@ -10,6 +10,7 @@ from time import perf_counter
 import httpx
 
 from .pdf_transport import (
+    DEFAULT_FONT_PT,
     DecisionCandidateReference,
     consolidate_references,
     encode_reference,
@@ -157,7 +158,7 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-async def _candidate_pdf_input(shared, *, deadline_seconds=None):
+async def _candidate_pdf_input(shared, *, deadline_seconds=None, font_pt=DEFAULT_FONT_PT):
     control = {key: value for key, value in shared.items() if key != "candidates"}
     blocks = [{
         "type": "text",
@@ -167,7 +168,9 @@ async def _candidate_pdf_input(shared, *, deadline_seconds=None):
     # Try the complete map first; if it cannot be represented, split by intact
     # candidate records and render only the successful pieces into one document.
     whole = DecisionCandidateReference(type="input_text", text=_json({"candidates": shared["candidates"]}))
-    prepared = await consolidate_references([whole], encoder=encode_reference, deadline_seconds=deadline_seconds)
+    prepared = await consolidate_references(
+        [whole], encoder=encode_reference, deadline_seconds=deadline_seconds, font_pt=font_pt,
+    )
     observations = []
     for part in prepared:
         for fragment, document, obs in part.segments:
@@ -179,13 +182,13 @@ async def _candidate_pdf_input(shared, *, deadline_seconds=None):
     return blocks, observations
 
 
-async def _prepare_decision_body(payload, shared, original_body, deadline):
+async def _prepare_decision_body(payload, shared, original_body, deadline, *, font_pt=DEFAULT_FONT_PT):
     """Pre-send opt-in only; never make a second provider call."""
     started = perf_counter()
     # The planner owns the deadline so a verified partial document can survive
     # expiry. Keep the existing separate HTTP timeout for the actual Decision.
     blocks, observations = await _candidate_pdf_input(
-        shared, deadline_seconds=min(PDF_PREP_TIMEOUT, deadline),
+        shared, deadline_seconds=min(PDF_PREP_TIMEOUT, deadline), font_pt=font_pt,
     )
     coverage = transport_coverage(observations)
     meta = {
@@ -232,6 +235,7 @@ class DecisionsClient:
         self, *, api_key: str, domain: str, query: dict, candidates: dict[str, dict],
         timeout_seconds: float | None = None,
         pdf_transport: bool = False,
+        pdf_font_pt: int = DEFAULT_FONT_PT,
     ) -> DecisionResult:
         started = perf_counter()
         count = len(candidates)
@@ -282,7 +286,7 @@ class DecisionsClient:
 
         deadline = TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
         if pdf_transport and self.provider == "gemini":
-            body, transport = await _prepare_decision_body(payload, shared, body, deadline)
+            body, transport = await _prepare_decision_body(payload, shared, body, deadline, font_pt=pdf_font_pt)
             request_meta.update(request_bytes=len(body), transport=transport)
         if self.http is None:
             self.http = httpx.AsyncClient()

@@ -1369,6 +1369,43 @@ def test_local_tool_budget_env_and_runtime(monkeypatch, tmp_path, env, attr, max
             Settings.load()
 
 
+def test_pdf_font_size_env_and_runtime_override(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "token")
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    env = "GEMINI_PDF_FONT_SIZE"
+    monkeypatch.delenv(env, raising=False)
+    assert Settings.load().gemini_pdf_font_size == 8
+    monkeypatch.setenv(env, "10")
+    base = Settings.load()
+    assert base.gemini_pdf_font_size == 10
+    with closing(Store.create(":memory:")) as store:
+        runtime = RuntimeSettings(base, store)
+        for value in ("6", "14"):
+            assert runtime.set_text(env, value) == int(value)
+            assert runtime.gemini_pdf_font_size == int(value)
+        runtime.reload()
+        assert runtime.gemini_pdf_font_size == 14
+        with runtime.pin_provider_route():
+            runtime.set_text(env, "6")
+            assert runtime.gemini_pdf_font_size == 14
+        assert runtime.gemini_pdf_font_size == 6
+        runtime.set_text(env, "14")
+        for invalid in ("5", "15", "8.5", "abc", ""):
+            with pytest.raises(ValueError):
+                runtime.set_text(env, invalid)
+            assert runtime.gemini_pdf_font_size == 14
+        assert runtime.reset(env) == 10
+        assert runtime.gemini_pdf_font_size == 10
+    for value in ("6", "14"):
+        monkeypatch.setenv(env, value)
+        assert Settings.load().gemini_pdf_font_size == int(value)
+    for invalid in ("5", "15", "8.5", "abc", ""):
+        monkeypatch.setenv(env, invalid)
+        with pytest.raises(ValueError, match=env):
+            Settings.load()
+
+
 def test_related_context_caps_runtime_overrides(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DISCORD_TOKEN", "token")

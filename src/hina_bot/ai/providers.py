@@ -40,6 +40,7 @@ from .pdf_transport import (
     instruction_original,
     original_reference_messages,
     pdf_enabled,
+    pdf_font_size,
     project_reference_transport,
 )
 
@@ -839,7 +840,7 @@ class _GeminiResponses:
             kwargs.get("input"), instructions if isinstance(instructions, str) else "",
             operation_reference=kwargs.get("_hina_operation_reference"),
             native_reason="code_execution_incompatible" if code_execution else "",
-            encoder=encode_reference,
+            encoder=encode_reference, font_pt=pdf_font_size(self.settings),
         )
         if projection.has_pdf:
             if generate_content:
@@ -1205,7 +1206,7 @@ class _OpenRouterResponses:
             projection = await project_reference_transport(
                 messages, request.get("instructions") or "",
                 operation_reference=operation_reference, native_reason=reason,
-                encoder=encode_reference,
+                encoder=encode_reference, font_pt=pdf_font_size(self._settings),
             )
             metrics = projection.observations
             if projection.has_pdf:
